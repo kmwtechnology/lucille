@@ -98,21 +98,101 @@ public class RevocationRaceReproductionTest {
    */
   @Test
   public void testLateVersionedDeleteByIdRemovesDocumentRecreatedWithTheSameVersion() throws Exception {
-    reproduce(false);
+    reproduce(false, 0);
+  }
+
+  /** The wait gives up when it reaches its bound, and the race is then as it was. */
+  @Test
+  public void testRevocationWaitThatExpiresDoesNotPreventTheLoss() throws Exception {
+    reproduce(false, 300);
+  }
+
+  @Test
+  public void testRevocationWaitKeepsDocumentRecreatedWithTheSameVersion() throws Exception {
+    waitPreventsTheLoss(false);
+  }
+
+  @Test
+  public void testRevocationWaitKeepsDocumentWrittenAfterADeleteByQuery() throws Exception {
+    waitPreventsTheLoss(true);
+  }
+
+  /**
+   * With kafka.revocationWaitMs set, pair A does not give up its partitions until its batch has been applied, so pair B
+   * writes after A's delete, not before it.
+   */
+  private void waitPreventsTheLoss(boolean deleteByQuery) throws Exception {
+    int n = ++counter;
+    String topic = "revocation_race_" + n;
+    String group = "revocation_race_group_" + n;
+    embeddedKafka.addTopics(new NewTopic(topic, 2, (short) 1));
+    Config config = config(topic, group, 20000);
+
+    for (int p = 0; p < 2; p++) {
+      send(topic, p, upload(p, "r0", deleteByQuery ? null : 1L));
+    }
+    for (int p = 0; p < 2; p++) {
+      send(topic, p, delete(p, "r1", deleteByQuery));
+    }
+    producer.flush();
+
+    WorkerIndexer pairA = new WorkerIndexer();
+    WorkerIndexer pairB = new WorkerIndexer();
+    try {
+      pairA.start(config, "pipeline1", new LinkedBlockingQueue<>(), false, CounterUtils.getThreadSafeSet());
+      assertTrue("A's send was never held", SimulatedIndexer.HELD.await(WAIT_MS, TimeUnit.MILLISECONDS));
+      assertTrue("inconclusive: the held batch does not hold both deletes: " + SimulatedIndexer.heldBatch,
+          SimulatedIndexer.heldBatch.containsAll(List.of("p0-r1", "p1-r1")));
+      for (int p = 0; p < 2; p++) {
+        send(topic, p, upload(p, "r2", deleteByQuery ? null : 2L));
+      }
+      producer.flush();
+
+      pairB.start(config, "pipeline1", new LinkedBlockingQueue<>(), false, CounterUtils.getThreadSafeSet());
+      Indexer indexerA = pairA.getIndexer();
+      Indexer indexerB = pairB.getIndexer();
+
+      // A is waiting in its revocation, so the rebalance has not completed and B has no partition to write from.
+      Thread.sleep(3000);
+      assertEquals("B wrote while A's batch was still in flight", List.of(), SimulatedIndexer.applied());
+
+      SimulatedIndexer.GATE.countDown();
+      await("offsets were not committed past R2 on both partitions", () -> committed(group, topic, 0) == 3
+          && committed(group, topic, 1) == 3);
+
+      List<String> applied = SimulatedIndexer.applied();
+      System.out.println("KAF-32 with kafka.revocationWaitMs (" + (deleteByQuery ? "delete-by-query" : "versioned delete by id")
+          + "). Applied, in order (A=" + System.identityHashCode(indexerA) + ", B=" + System.identityHashCode(indexerB) + "):");
+      applied.forEach(line -> System.out.println("  " + line));
+
+      // A's batch finished its records before the hand-off, so they were committed and nobody applied them again
+      assertEquals(2, applied.stream().filter(line -> line.contains("-r0 ")).count());
+      assertEquals(2, applied.stream().filter(line -> line.contains("-r1 ")).count());
+      // B took one partition and wrote only what came after the delete
+      List<String> byB = applied.stream().filter(line -> line.startsWith(System.identityHashCode(indexerB) + " ")).toList();
+      assertEquals(byB.toString(), 1, byB.size());
+      assertTrue(byB.toString(), byB.get(0).contains("-r2 "));
+      assertTrue(SimulatedIndexer.isLive("file0"));
+      assertTrue(SimulatedIndexer.isLive("file1"));
+    } finally {
+      SimulatedIndexer.GATE.countDown();
+      pairA.stop();
+      pairB.stop();
+    }
   }
 
   /** The general case: an unversioned delete-by-query on a directory, then a new file in that directory. */
   @Test
   public void testLateDeleteByQueryRemovesDocumentWrittenAfterIt() throws Exception {
-    reproduce(true);
+    reproduce(true, 0);
   }
 
-  private void reproduce(boolean deleteByQuery) throws Exception {
+  private void reproduce(boolean deleteByQuery, int revocationWaitMs) throws Exception {
     int n = ++counter;
     String topic = "revocation_race_" + n;
     String group = "revocation_race_group_" + n;
     embeddedKafka.addTopics(new NewTopic(topic, 2, (short) 1));
-    Config config = config(topic, group);
+    Config config = config(topic, group, revocationWaitMs);
 
     // Per partition: R0 writes the file, R1 deletes it (by id, or by a query on its directory).
     for (int p = 0; p < 2; p++) {
@@ -174,7 +254,7 @@ public class RevocationRaceReproductionTest {
     }
   }
 
-  private static Config config(String topic, String group) {
+  private static Config config(String topic, String group, int revocationWaitMs) {
     return ConfigFactory.parseString(String.join("\n",
         "connectors: []",
         "pipelines: [{name: \"pipeline1\", stages: [{class: \"com.kmwllc.lucille.stage.NopStage\"}]}]",
@@ -194,6 +274,7 @@ public class RevocationRaceReproductionTest {
         "  maxRequestSize: 250000000",
         "  pollIntervalMs: 100",
         "  events: false",
+        "  revocationWaitMs: " + revocationWaitMs,
         "  consumer: { heartbeat.interval.ms: 100 }",
         "}"));
   }

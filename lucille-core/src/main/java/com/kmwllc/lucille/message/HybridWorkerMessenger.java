@@ -31,11 +31,10 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -100,7 +99,8 @@ public class HybridWorkerMessenger implements WorkerMessenger {
   private final OffsetCommitTracker offsetCommitTracker;
   private final ConsumerRebalanceListener trackerListener;
   // The paired Indexer's reports of completed batches and of batches it did not send, waiting for the worker thread
-  private final Queue<BatchResult> batchResults = new ConcurrentLinkedQueue<>();
+  // A blocking queue, so that a revocation can wait on it (see awaitInFlight).
+  private final BlockingQueue<BatchResult> batchResults = new LinkedBlockingQueue<>();
 
   // The record the worker is processing: returned by the last poll, which the worker has not yet followed with another
   // poll or a commit. Worker thread only.
@@ -115,6 +115,11 @@ public class HybridWorkerMessenger implements WorkerMessenger {
   // As in KafkaIndexerMessenger: once the worker has gone max.poll.interval.ms without polling it has left its group, so
   // ownsInput stops confirming ownership. Written on the worker thread, read from the Indexer's send threads.
   private final long maxPollIntervalNanos;
+  // kafka.revocationWaitMs: how long a revocation waits for the Indexer to report the revoked partitions' documents it
+  // has already taken. 0, the default, is no wait.
+  private final long revocationWaitNanos;
+  // set by close(), whose consumer.close() also revokes the partitions: a shutdown does not wait
+  private boolean closing;
   private volatile long lastReturnedPollStartNanos = System.nanoTime();
 
   private final Config config;
@@ -141,6 +146,7 @@ public class HybridWorkerMessenger implements WorkerMessenger {
       this.config = config;
       this.pollInterval = KafkaUtils.getPollInterval(config);
       this.maxPollIntervalNanos = KafkaUtils.getMaxPollInterval(config).toNanos();
+      this.revocationWaitNanos = KafkaUtils.getRevocationWait(config).toNanos();
       this.pipelineName = pipelineName;
       this.pipelineDest = pipelineDest;
       this.consumerMetrics = KafkaConsumerMetrics.forWorker(pipelineName);
@@ -283,19 +289,74 @@ public class HybridWorkerMessenger implements WorkerMessenger {
   private void drainBatchResults() {
     BatchResult result;
     while ((result = batchResults.poll()) != null) {
-      for (Document doc : result.documents()) {
-        PolledRecord source = outputs.remove(doc);
-        if (source == null) {
-          // removed from the queue when its partition was given up, or already reported
-          continue;
-        }
-        if (result.sent()) {
-          release(source);
-        } else if (isCurrent(source)) {
-          // Not released, so the record stays unfinished: its partition is rewound to it after the next poll.
-          offsetCommitTracker.recordNotSent(source.partition, source.offset);
+      applyBatchResult(result);
+    }
+  }
+
+  private void applyBatchResult(BatchResult result) {
+    for (Document doc : result.documents()) {
+      PolledRecord source = outputs.remove(doc);
+      if (source == null) {
+        // removed from the queue when its partition was given up, or already reported
+        continue;
+      }
+      if (result.sent()) {
+        release(source);
+      } else if (isCurrent(source)) {
+        // Not released, so the record stays unfinished: its partition is rewound to it after the next poll.
+        offsetCommitTracker.recordNotSent(source.partition, source.offset);
+      }
+    }
+  }
+
+  // How many documents from the given partitions the Indexer has taken and not yet reported.
+  private int countUnreported(Collection<TopicPartition> partitions) {
+    synchronized (outputs) {
+      int count = 0;
+      for (PolledRecord source : outputs.values()) {
+        if (partitions.contains(source.partition)) {
+          count++;
         }
       }
+      return count;
+    }
+  }
+
+  // Before the given partitions are handed to their next owner, waits up to kafka.revocationWaitMs for the Indexer to
+  // report every document from them that it has already taken, so that a request it has on the wire is applied before
+  // the next owner starts writing, not after. The partitions' documents still in the queue are removed first, so the
+  // Indexer takes no more of them. The partitions' epochs are not advanced until the wait is over: a batch reported
+  // meanwhile finishes its records, which the commit that follows the wait then covers, and the next owner starts after
+  // them. On the worker thread, inside the consumer's poll, so the consumer does not poll while this waits.
+  private void awaitInFlight(Collection<TopicPartition> partitions) {
+    removeQueued(partitions);
+    int unreported = countUnreported(partitions);
+    if (unreported == 0) {
+      return;
+    }
+    log.info("Partitions {} revoked while the indexer holds {} of their documents; waiting up to {} ms for it to report them.",
+        partitions, unreported, TimeUnit.NANOSECONDS.toMillis(revocationWaitNanos));
+    long deadline = System.nanoTime() + revocationWaitNanos;
+    while (unreported > 0) {
+      long remaining = deadline - System.nanoTime();
+      if (remaining <= 0) {
+        log.warn("Gave up waiting after kafka.revocationWaitMs ({} ms) for the indexer to report {} documents from revoked "
+            + "partitions {}. A request still in flight may be applied after the partitions' next owner has written.",
+            TimeUnit.NANOSECONDS.toMillis(revocationWaitNanos), unreported, partitions);
+        return;
+      }
+      try {
+        BatchResult result = batchResults.poll(remaining, TimeUnit.NANOSECONDS);
+        if (result != null) {
+          applyBatchResult(result);
+        }
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        log.warn("Interrupted while waiting for the indexer to report {} documents from revoked partitions {}.",
+            unreported, partitions);
+        return;
+      }
+      unreported = countUnreported(partitions);
     }
   }
 
@@ -342,6 +403,13 @@ public class HybridWorkerMessenger implements WorkerMessenger {
     if (partitions.isEmpty()) {
       return;
     }
+    removeQueued(partitions);
+    for (TopicPartition partition : partitions) {
+      epochs.merge(partition, 1, Integer::sum);
+    }
+  }
+
+  private void removeQueued(Collection<TopicPartition> partitions) {
     pipelineDest.removeIf(doc -> {
       if (!partitions.contains(partitionOf(doc))) {
         return false;
@@ -350,9 +418,6 @@ public class HybridWorkerMessenger implements WorkerMessenger {
       outputs.remove(doc);
       return true;
     });
-    for (TopicPartition partition : partitions) {
-      epochs.merge(partition, 1, Integer::sum);
-    }
   }
 
   private record BatchResult(boolean sent, List<Document> documents) {
@@ -381,6 +446,10 @@ public class HybridWorkerMessenger implements WorkerMessenger {
     public void onPartitionsRevoked(Collection<TopicPartition> partitions) {
       // record the batches completed so far, so the tracker commits them before the partitions are handed off
       drainBatchResults();
+      // Not for lost partitions, which already have another owner, and not on close.
+      if (revocationWaitNanos > 0 && !closing && !partitions.isEmpty()) {
+        awaitInFlight(partitions);
+      }
       purge(partitions);
       trackerListener.onPartitionsRevoked(partitions);
     }
@@ -463,6 +532,7 @@ public class HybridWorkerMessenger implements WorkerMessenger {
 
   @Override
   public void close() {
+    closing = true;
     if (sourceConsumer != null) {
       // commit the batches completed but not yet committed, so a clean shutdown does not force their re-delivery
       // the tracker is null only when the constructor failed before creating it

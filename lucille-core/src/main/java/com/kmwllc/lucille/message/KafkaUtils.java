@@ -75,7 +75,7 @@ public class KafkaUtils {
           "producerPropertiesPath", "adminPropertiesPath", "securityProtocol", "sourceTopic", "sourceTopicPattern",
           "eventTopic",
           "failTopic", "onDeserializationError")
-      .optionalNumber("metadataMaxAgeMs", "pollIntervalMs", "maxConsecutiveDeserializationErrors",
+      .optionalNumber("metadataMaxAgeMs", "pollIntervalMs", "revocationWaitMs", "maxConsecutiveDeserializationErrors",
           "eventTopicReplicationFactor", "eventTopicMinInsyncReplicas")
       .optionalParent("consumer", new TypeReference<Map<String, Object>>(){})
       .optionalParent("producer", new TypeReference<Map<String, Object>>(){})
@@ -166,6 +166,29 @@ public class KafkaUtils {
     }
 
     props.putAll(merged);
+  }
+
+  /**
+   * Returns <code>kafka.revocationWaitMs</code>: how long a WorkerIndexer's consumer waits, when partitions are revoked
+   * from it, for its Indexer to finish the requests it has in flight for them. 0 when not set, which is no wait.
+   *
+   * @throws IllegalArgumentException if it is negative, or not less than the consumer's max.poll.interval.ms.
+   */
+  static Duration getRevocationWait(Config config) {
+    if (!config.hasPath("kafka.revocationWaitMs")) {
+      return Duration.ZERO;
+    }
+    long waitMs = config.getLong("kafka.revocationWaitMs");
+    long maxPollIntervalMs = getMaxPollInterval(config).toMillis();
+    if (waitMs < 0) {
+      throw new IllegalArgumentException("Invalid kafka.revocationWaitMs " + waitMs + ": it can't be negative.");
+    }
+    if (waitMs >= maxPollIntervalMs) {
+      throw new IllegalArgumentException("Invalid kafka.revocationWaitMs " + waitMs + ": it must be less than "
+          + "max.poll.interval.ms (" + maxPollIntervalMs + "), since a consumer that waits that long in a rebalance is "
+          + "removed from its group.");
+    }
+    return Duration.ofMillis(waitMs);
   }
 
   /**
