@@ -47,7 +47,7 @@ indexer {
 
 Mismatched or unused settings, such as a placeholder count that doesn't match `params`, fail at startup.
 
-**Limitations:** the Database Indexer does not support `indexer.indexOverrideField`, `indexer.includeFields`, `indexer.excludeFields`, `indexer.deleteByQuery`, or `indexer.maxConcurrentBatches` greater than 1. Use `params` to choose what is written. Child documents are not written.
+**Limitations:** the Database Indexer does not support `indexer.indexOverrideField`, `indexer.includeFields`, `indexer.excludeFields`, `indexer.deleteByQuery`, `indexer.retryableStatusCodes` (use `retryableSqlStates`), or `indexer.maxConcurrentBatches` greater than 1. Use `params` to choose what is written. Child documents are not written.
 
 ---
 
@@ -80,7 +80,7 @@ A `?` inside a string literal, quoted identifier or comment isn't a parameter. O
 
 ## Writing the Statement
 
-Write the statement as an upsert, so a retry or a re-run updates the row instead of failing on a duplicate key.
+The statement must have the same effect when it runs twice for the same document. Lucille may send a document more than once: after a retry, after a failure whose outcome is unknown, or in a re-run. A plain `INSERT` then fails with a duplicate key, or writes the row twice if the table has no key. Write it as an upsert instead.
 
 PostgreSQL:
 
@@ -111,7 +111,7 @@ WHEN NOT MATCHED THEN INSERT (id, title) VALUES (s.id, s.title);
 
 Each batch is sent in document order as one transaction, so a write and a delete of the same document apply in the order they arrived.
 
-If the database rejects a document, for example for a constraint violation, only that document fails; the rest of the batch is committed. A failure with one of the `retryableSqlStates` rolls back the whole batch instead, and it is retried when `indexer.maxRetries` is set. Any other failure is not retried.
+If the database rejects a document, for example for a constraint violation, only that document fails; the rest of the batch is committed. This needs a driver that supports savepoints; on one that doesn't, a rejected document fails the whole batch. A failure with one of the `retryableSqlStates` rolls back the whole batch instead, and it is retried when `indexer.maxRetries` is set. Any other failure is not retried.
 
 ---
 

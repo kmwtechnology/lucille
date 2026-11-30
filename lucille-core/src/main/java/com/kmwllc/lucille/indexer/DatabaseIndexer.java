@@ -201,10 +201,11 @@ public class DatabaseIndexer extends Indexer {
   protected String getIndexerConfigKey() { return "database"; }
 
   // params decide what is written, so a field filter has nothing to apply to; a table override and delete-by-query would
-  // need SQL the user hasn't written
+  // need SQL the user hasn't written. SQL failures have no status code, so retryableStatusCodes could only turn retries
+  // off; retryableSqlStates chooses what is retried instead
   @Override
   protected Set<String> getUnsupportedSettings() {
-    return Set.of("indexOverrideField", "includeFields", "excludeFields", "deleteByQuery");
+    return Set.of("indexOverrideField", "includeFields", "excludeFields", "deleteByQuery", "retryableStatusCodes");
   }
 
   private Connection getOrOpenConnection() throws SQLException {
