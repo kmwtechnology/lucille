@@ -169,6 +169,8 @@ public class KafkaUtils {
     if (config.hasPath("kafka.consumerPropertiesPath")) {
       props = loadExternalProps(config.getString("kafka.consumerPropertiesPath"), config);
       props.put(ConsumerConfig.CLIENT_ID_CONFIG, clientId);
+      // applied before kafka.consumer is merged, as the default below is, so that an override there still wins
+      defaultOffsetResetToEarliest(props);
     } else {
       props = new Properties();
 
@@ -242,25 +244,33 @@ public class KafkaUtils {
   private static KafkaConsumer<String, KafkaDocument> createDocumentConsumer(Properties consumerProps, Config config) {
     requireAutoCommitDisabled(consumerProps);
     requireOneRecordPerPoll(consumerProps);
-    defaultOffsetResetToEarliest(consumerProps);
+    warnIfOffsetResetLatest(consumerProps);
     String deserializerClass = ConfigUtils.getStringOrDefault(config, "kafka.documentDeserializer", KafkaDocumentDeserializer.class.getName());
     consumerProps.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, deserializerClass);
     return new KafkaConsumer<>(consumerProps);
   }
 
   /**
-   * Sets {@code auto.offset.reset} to {@code earliest} on a document consumer's properties when it is unset, so that a
-   * consumer group with no committed offset starts at the beginning of its topic and processes the records already
-   * there. The non-property-file path sets it, but a {@code kafka.consumerPropertiesPath} that omits it would otherwise
-   * get the kafka-clients default of {@code latest}, and a new group would skip every record written before it first
-   * polled. A value that is set is kept; {@code latest} is logged as a warning.
+   * Sets {@code auto.offset.reset} to {@code earliest} on properties loaded from a {@code kafka.consumerPropertiesPath}
+   * file that leaves it unset, so that a consumer group with no committed offset starts at the beginning of its topic
+   * and processes the records already there. The non-property-file path sets it, but a file that omits it would
+   * otherwise get the kafka-clients default of {@code latest}, and a new group would skip every record written before
+   * it first polled. This applies to every consumer built from {@link #createConsumerProps}, the KafkaConnector's
+   * included. A value that is set is kept.
    */
-  // access set to package so unit tests can check the resolved value without initializing a Consumer
-  static void defaultOffsetResetToEarliest(Properties consumerProps) {
+  private static void defaultOffsetResetToEarliest(Properties consumerProps) {
+    consumerProps.putIfAbsent(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
+  }
+
+  /**
+   * Logs a warning when a document consumer's {@code auto.offset.reset} resolves to {@code latest}, which is kept. Only
+   * the Workers' and Indexers' consumers are checked: for them a skipped record is a document that is never processed
+   * or indexed, whereas a KafkaConnector may be set to {@code latest} on purpose.
+   */
+  // access set to package so unit tests can check the warning without initializing a Consumer
+  static void warnIfOffsetResetLatest(Properties consumerProps) {
     Object offsetReset = consumerProps.get(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG);
-    if (offsetReset == null) {
-      consumerProps.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
-    } else if ("latest".equalsIgnoreCase(offsetReset.toString().trim())) {
+    if (offsetReset != null && "latest".equalsIgnoreCase(offsetReset.toString().trim())) {
       log.warn("{} is set to latest (in kafka.consumerPropertiesPath or kafka.consumer.{}). A consumer group with no "
           + "committed offset will start at the end of its topic and skip the records already there, and records "
           + "written to a new partition before the group notices it. Lucille's default is earliest.",

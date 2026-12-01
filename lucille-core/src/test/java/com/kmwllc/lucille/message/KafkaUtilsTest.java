@@ -389,15 +389,14 @@ public class KafkaUtilsTest {
     // group skip the records already in its topic
     Config unsetInFile = ConfigFactory.parseString("kafka.consumerPropertiesPath: "
         + "\"classpath:KafkaUtilsTest/consumer-conf/consumer-no-offset-reset.properties\"");
+    // createConsumerProps applies the default itself, so the KafkaConnector, which builds its consumer from these
+    // properties directly, gets it as Workers do
     Properties props = KafkaUtils.createConsumerProps(unsetInFile, "test-client");
-    assertNull(props.get("auto.offset.reset"));
-
-    KafkaUtils.defaultOffsetResetToEarliest(props);
     assertEquals("earliest", props.get("auto.offset.reset"));
-    // the Indexer's consumer is built from the same properties
-    Properties indexerProps = KafkaUtils.createIndexerConsumerProps(unsetInFile, "test-client");
-    KafkaUtils.defaultOffsetResetToEarliest(indexerProps);
-    assertEquals("earliest", indexerProps.get("auto.offset.reset"));
+    assertTrue(offsetResetWarnings(props).isEmpty());
+    // the Indexer's and the Runner's event consumers are built from the same properties
+    assertEquals("earliest", KafkaUtils.createIndexerConsumerProps(unsetInFile, "test-client").get("auto.offset.reset"));
+    assertEquals("earliest", KafkaUtils.createEventConsumerProps(unsetInFile, "test-client").get("auto.offset.reset"));
     KafkaUtils.createDocumentConsumer(unsetInFile, "test-client").close();
   }
 
@@ -440,14 +439,14 @@ public class KafkaUtilsTest {
     assertEquals("earliest", props.get("auto.offset.reset"));
   }
 
-  // Applies the offset reset default to the given properties and returns what KafkaUtils logged while doing so.
+  // Returns what KafkaUtils logs about the offset reset of the given properties when a document consumer is built from them.
   private static List<String> offsetResetWarnings(Properties props) {
     StoringAppender appender = new StoringAppender();
     appender.start();
     Logger logger = (Logger) LogManager.getLogger(KafkaUtils.class);
     logger.addAppender(appender);
     try {
-      KafkaUtils.defaultOffsetResetToEarliest(props);
+      KafkaUtils.warnIfOffsetResetLatest(props);
     } finally {
       logger.removeAppender(appender);
     }
