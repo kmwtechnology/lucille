@@ -113,6 +113,8 @@ Deletion is by ID only, using the generic `indexer.deletionMarker` setting (see 
 
 HTTP 429 (rate limit) and 5xx responses and network errors are retryable. Set `indexer.maxRetries` to retry them with exponential backoff. Other failures are not retried: HTTP 402 (`storage_limit_exceeded`) means the organization's storage quota is full, and 401 means the API key is invalid.
 
+When an operation on a document ID fails and will be retried, the later operations on the same ID in the batch are held back and sent on the retry, after the failed operation. So a retried upsert can't be applied after a later delete of the same document, or the reverse.
+
 ---
 
 ## Example: CSV to Relevan

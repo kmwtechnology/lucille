@@ -215,6 +215,51 @@ public class RelevanIndexerTest {
     assertEquals(Event.Type.FINISH, event("a").getType());
   }
 
+  private List<String> calls() {
+    return relevan.requests().stream().map(r -> r.method() + " " + r.path()).collect(Collectors.toList());
+  }
+
+  private static Document deletion(String id) {
+    Document doc = Document.create(id, "run1");
+    doc.setField("is_deleted", "true");
+    return doc;
+  }
+
+  @Test
+  public void testDeleteIsHeldBackBehindRetriedUpsertOfSameId() throws Exception {
+    relevan.reply("POST", "/_bulk", 429, "{\"message\":\"Too many requests\"}");
+
+    index(indexer("", "maxRetries: 2\n retryWaitDurationMs: 1\n deletionMarker { field: \"is_deleted\", value: \"true\" }"),
+        doc("a", "A"), deletion("a"));
+
+    assertEquals(List.of("POST " + BULK, "POST " + BULK, "DELETE /v1/test-org/indexes/songs/documents/a"), calls());
+  }
+
+  @Test
+  public void testUpsertIsHeldBackBehindRetriedDeleteOfSameId() throws Exception {
+    relevan.reply("DELETE", "/documents/a", 503, "{\"message\":\"Service Unavailable\"}");
+
+    index(indexer("", "maxRetries: 2\n retryWaitDurationMs: 1\n retryableStatusCodes: [503]\n"
+            + " deletionMarker { field: \"is_deleted\", value: \"true\" }"),
+        deletion("a"), doc("a", "A"), doc("b", "B"));
+
+    assertEquals(List.of("DELETE /v1/test-org/indexes/songs/documents/a", "POST " + BULK,
+        "DELETE /v1/test-org/indexes/songs/documents/a", "POST " + BULK), calls());
+    List<Request> bulks = relevan.requests("POST", BULK);
+    assertEquals(List.of("b"), ids(bulks.get(0)));
+    assertEquals(List.of("a"), ids(bulks.get(1)));
+    assertEquals(Map.of("a", Event.Type.FINISH, "b", Event.Type.FINISH), eventTypes());
+  }
+
+  @Test
+  public void testNothingIsHeldBackWithoutRetries() throws Exception {
+    relevan.reply("POST", "/_bulk", 429, "{\"message\":\"Too many requests\"}");
+
+    index(indexer("", "deletionMarker { field: \"is_deleted\", value: \"true\" }"), doc("a", "A"), deletion("a"));
+
+    assertEquals(List.of("POST " + BULK, "DELETE /v1/test-org/indexes/songs/documents/a"), calls());
+  }
+
   @Test
   public void testServerErrorFailsWithoutRetriesConfigured() throws Exception {
     relevan.reply("POST", "/_bulk", 503, "<html>Service Unavailable</html>");

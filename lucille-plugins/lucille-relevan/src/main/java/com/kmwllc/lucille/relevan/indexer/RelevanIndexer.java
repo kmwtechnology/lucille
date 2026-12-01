@@ -19,6 +19,7 @@ import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,7 +44,8 @@ import org.slf4j.LoggerFactory;
  * ({@code indexer.deleteByQuery}) is not supported.
  *
  * <p> HTTP 429 and 5xx responses and network errors are reported as {@link IndexerRetryableException}s, so they are
- * retried when {@code indexer.maxRetries} is set.
+ * retried when {@code indexer.maxRetries} is set. When an operation on a document ID fails and will be retried, later
+ * operations on the same ID in the batch are held back until the retry, so they are not applied before it.
  *
  * <p>
  * Config Parameters -
@@ -161,7 +163,7 @@ public class RelevanIndexer extends Indexer {
 
     List<IndexerFailure> failures = new ArrayList<>();
     for (Map.Entry<String, List<Document>> entry : documentsByIndex.entrySet()) {
-      sendToRelevanIndex(entry.getKey(), entry.getValue(), failures);
+      sendToRelevanIndex(entry.getKey(), entry.getValue(), !send.isFinal(), failures);
     }
     return failures;
   }
@@ -171,9 +173,13 @@ public class RelevanIndexer extends Indexer {
    * into bulk requests and deletes are sent together. A pending operation is flushed before another operation on the
    * same ID is queued, so operations on any one ID are applied in the order the documents arrived. This also keeps
    * duplicate IDs, which Relevan rejects, out of a single bulk request.
+   *
+   * <p> When {@code holdBack} is true and an operation fails with an error that will be retried, later documents with
+   * the same ID are not sent. They are reported as {@link IndexerFailure#notSent not sent}, so they go out on the next
+   * attempt, after the failed operation.
    */
-  private void sendToRelevanIndex(String indexName, List<Document> documents, List<IndexerFailure> failures)
-      throws IndexerException {
+  private void sendToRelevanIndex(String indexName, List<Document> documents, boolean holdBack,
+      List<IndexerFailure> failures) throws IndexerException {
     Map<String, String> fieldKinds = null;
     if (dropUnmappedFields || coerceTypes) {
       try {
@@ -187,6 +193,8 @@ public class RelevanIndexer extends Indexer {
     String indexPath = indexPath(indexName);
     Map<String, PendingUpsert> pendingUpserts = new LinkedHashMap<>();
     Map<String, Document> pendingDeletes = new LinkedHashMap<>();
+    // IDs with an operation that failed and will be retried; null when no retry can follow this send
+    Set<String> heldIds = holdBack ? new HashSet<>() : null;
 
     for (Document doc : documents) {
       String id = getDestinationId(doc);
@@ -197,30 +205,37 @@ public class RelevanIndexer extends Indexer {
         continue;
       }
 
+      if (pendingUpserts.containsKey(id)) {
+        flushUpserts(indexPath, pendingUpserts, heldIds, failures);
+      }
+      if (pendingDeletes.containsKey(id)) {
+        flushDeletes(indexPath, pendingDeletes, heldIds, failures);
+      }
+      if (heldIds != null && heldIds.contains(id)) {
+        failures.add(IndexerFailure.notSent(doc));
+        continue;
+      }
+
       if (isMarkedForDeletion(doc)) {
-        if (pendingUpserts.containsKey(id)) {
-          flushUpserts(indexPath, pendingUpserts, failures);
-        }
-        if (pendingDeletes.containsKey(id)) {
-          flushDeletes(indexPath, pendingDeletes, failures);
-        }
         pendingDeletes.put(id, doc);
       } else {
-        if (pendingDeletes.containsKey(id)) {
-          flushDeletes(indexPath, pendingDeletes, failures);
-        }
-        if (pendingUpserts.containsKey(id)) {
-          flushUpserts(indexPath, pendingUpserts, failures);
-        }
         pendingUpserts.put(id, new PendingUpsert(doc, id, content(doc, fieldKinds)));
         if (pendingUpserts.size() >= MAX_BULK_DOCUMENTS) {
-          flushUpserts(indexPath, pendingUpserts, failures);
+          flushUpserts(indexPath, pendingUpserts, heldIds, failures);
         }
       }
     }
 
-    flushUpserts(indexPath, pendingUpserts, failures);
-    flushDeletes(indexPath, pendingDeletes, failures);
+    flushUpserts(indexPath, pendingUpserts, heldIds, failures);
+    flushDeletes(indexPath, pendingDeletes, heldIds, failures);
+  }
+
+  /** Fails a document, and holds back its ID when the failure will be retried and {@code heldIds} is not null. */
+  private void fail(Document doc, String id, Exception cause, Set<String> heldIds, List<IndexerFailure> failures) {
+    failures.add(new IndexerFailure(doc, cause));
+    if (heldIds != null && isRetryable(cause)) {
+      heldIds.add(id);
+    }
   }
 
   private record PendingUpsert(Document doc, String id, Map<String, Object> content) {}
@@ -229,7 +244,8 @@ public class RelevanIndexer extends Indexer {
    * Sends the pending upserts in one bulk request. When Relevan rejects documents that fail validation, nothing
    * is written, so those documents are failed and the rest are sent again. Each round removes at least one document.
    */
-  private void flushUpserts(String indexPath, Map<String, PendingUpsert> pending, List<IndexerFailure> failures) {
+  private void flushUpserts(String indexPath, Map<String, PendingUpsert> pending, Set<String> heldIds,
+      List<IndexerFailure> failures) {
     List<PendingUpsert> remaining = new ArrayList<>(pending.values());
     pending.clear();
 
@@ -244,7 +260,7 @@ public class RelevanIndexer extends Indexer {
         response = client.post(indexPath + "/documents/_bulk", Map.of("documents", items));
       } catch (IOException e) {
         Exception failure = new IndexerRetryableException("Error sending documents to Relevan: " + reason(e), e);
-        remaining.forEach(upsert -> failures.add(new IndexerFailure(upsert.doc(), failure)));
+        remaining.forEach(upsert -> fail(upsert.doc(), upsert.id(), failure, heldIds, failures));
         return;
       }
 
@@ -255,7 +271,7 @@ public class RelevanIndexer extends Indexer {
       Map<Integer, List<String>> rejections = validationErrors(response, remaining.size());
       if (rejections.isEmpty()) {
         Exception failure = failureFor(response, "bulk ingest");
-        remaining.forEach(upsert -> failures.add(new IndexerFailure(upsert.doc(), failure)));
+        remaining.forEach(upsert -> fail(upsert.doc(), upsert.id(), failure, heldIds, failures));
         return;
       }
 
@@ -296,7 +312,8 @@ public class RelevanIndexer extends Indexer {
   }
 
   /** Deletes the pending documents by ID. A document that is already gone counts as deleted. */
-  private void flushDeletes(String indexPath, Map<String, Document> pending, List<IndexerFailure> failures) {
+  private void flushDeletes(String indexPath, Map<String, Document> pending, Set<String> heldIds,
+      List<IndexerFailure> failures) {
     List<Map.Entry<String, Document>> deletes = new ArrayList<>(pending.entrySet());
     pending.clear();
 
@@ -307,15 +324,17 @@ public class RelevanIndexer extends Indexer {
         responses.add(client.deleteAsync(indexPath + "/documents/" + RelevanClient.segment(delete.getKey())));
       }
       for (int i = 0; i < wave.size(); i++) {
+        String id = wave.get(i).getKey();
         Document doc = wave.get(i).getValue();
         try {
           Response response = responses.get(i).join();
           if (!response.isSuccess() && response.status() != 404) {
-            failures.add(new IndexerFailure(doc, failureFor(response, "delete of document '" + wave.get(i).getKey() + "'")));
+            fail(doc, id, failureFor(response, "delete of document '" + id + "'"), heldIds, failures);
           }
         } catch (CompletionException e) {
           Throwable cause = e.getCause() != null ? e.getCause() : e;
-          failures.add(new IndexerFailure(doc, new IndexerRetryableException("Error deleting document from Relevan: " + reason(cause), cause)));
+          fail(doc, id, new IndexerRetryableException("Error deleting document from Relevan: " + reason(cause), cause),
+              heldIds, failures);
         }
       }
     }
