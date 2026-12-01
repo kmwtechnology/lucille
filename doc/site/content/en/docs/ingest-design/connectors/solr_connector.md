@@ -62,6 +62,9 @@ connectors: [
 | `postActions` | List\<String\> | No | Solr update requests to send after the query (see below). |
 | `useXml` | Boolean | No | If `true`, sends action requests as XML instead of JSON. Default: `false`. |
 | `lowercaseFields` | Boolean | No | If `true`, lowercases each field name before setting it on the Document (see [Document Fields](#document-fields)). Default: `false`. |
+| `readChildrenAsNested` | Boolean | No | If `true`, reads nested (block-join) child documents into Lucille children (see [Nested Documents](#nested-documents)). Default: `false`. |
+| `parentFilter` | String | No | With `readChildrenAsNested`, the filter query that selects parent documents. Default: `-_nest_path_:*`, which needs a schema with the `_nest_path_` field. |
+| `childLimit` | Integer | No | With `readChildrenAsNested`, the most children returned for each parent. Default: `-1` (no limit). Solr's own default is 10. |
 
 ### `solr` Connection Parameters
 
@@ -82,11 +85,49 @@ connectors: [
 
 ## Document Fields
 
-Each Solr result becomes a Document whose ID is `docIdPrefix` (if set) followed by the value of `idField`. Every other returned field is copied with its type, under its Solr name. A result whose `idField` value is missing or blank is skipped and logged, and the number of skipped results is logged at the end. The `idField` field is not copied, and neither are fields named after Lucille's reserved fields (`id`, `run_id`, `___children`, `___dropped`, `___skipped`). These names are case-sensitive, so a field such as `ID` or `RUN_ID` is copied as an ordinary field. Nested child documents are not read.
+Each Solr result becomes a Document whose ID is `docIdPrefix` (if set) followed by the value of `idField`. Every other returned field is copied with its type, under its Solr name. A result whose `idField` value is missing or blank is skipped and logged, and the number of skipped results is logged at the end. The `idField` field is not copied, and neither are fields named after Lucille's reserved fields (`id`, `run_id`, `___children`, `___dropped`, `___skipped`). These names are case-sensitive, so a field such as `ID` or `RUN_ID` is copied as an ordinary field. Nested child documents are read only as described in [Nested Documents](#nested-documents).
 
 With `lowercaseFields: true`, each field name is lowercased before it is set on the Document, and the reserved-field check applies to the lowercased name. A field such as `ID` then becomes `id` and is not copied. Fields whose names differ only in case end up with the same name, and the last one overwrites the others.
 
-Solr returns `_version_` with every document. Remove it with a `DeleteFields` stage before indexing the documents into Solr, or Solr rejects each one with a 409 version conflict.
+Solr returns `_version_` with every document. Remove it with a `DeleteFields` stage before indexing the documents into Solr, or Solr rejects each one with a 409 version conflict. With `readChildrenAsNested`, children carry `_version_` too; `DeleteFields` removes it only from the parent, and that is enough, as Solr checks the version only on the parent of a nested block.
+
+## Nested Documents
+
+With `readChildrenAsNested: true`, each parent's nested child documents are read into Lucille children, so a parent comes out of Solr with its children attached instead of losing them. The connector changes the query in two ways:
+
+- It adds `parentFilter` as a filter query, so only parents are returned at the top level. Without it, children also match the query and would be published as separate Documents.
+- It adds `[child limit={childLimit}]` to `fl` (after `*` when `fl` is not set), so Solr returns each parent's children with it.
+
+```hocon
+connectors: [
+  {
+    name: "solr-source"
+    class: "com.kmwllc.lucille.solr.connector.SolrConnector"
+    pipeline: "my-pipeline"
+    solr {
+      url: ["http://localhost:8983/solr"]
+      defaultCollection: "orders"
+    }
+    readChildrenAsNested: true
+    solrParams {
+      q: "*:*"
+    }
+  }
+]
+```
+
+An order indexed with two line items under `items` is published as one Document, `order1`, with children `item1` and `item2`. Grandchildren are read too, as children of their child.
+
+Children are read like parents: `idField`, `docIdPrefix`, `lowercaseFields` and the reserved-field rules all apply. A child whose `idField` value is missing or blank is skipped and logged, along with its own children; its parent is still published. With `readChildrenAsNested`, Solr's `_root_`, `_nest_path_` and `_nest_parent_` fields are not copied; without it, any that Solr returns are copied like other fields.
+
+Things to know:
+
+- **Child labels are not kept.** Solr groups children under field names (for example `items` and `notes`). A Lucille Document holds all its children in one unnamed list, so the name each child came from is lost.
+- **`fl` applies to children.** `[child]` returns the fields named in `fl`, so a narrow `fl` such as `id,title` narrows the children's fields too.
+- **Your own `[child]` is kept.** If `fl` already contains `[child ...]`, it is left as given, so it can set its own `childFilter`, `fl` or `limit`; `childLimit` is then ignored. Children returned by a `[child]` in `solrParams` are read as children even when `readChildrenAsNested` is `false`.
+- **Schemas without `_nest_path_`** need a `parentFilter` that only parents match (for example `doc_type:order`), and a `[child parentFilter=doc_type:order]` in `fl`.
+- **Anonymous children on a nested schema cannot be read.** On a schema with `_nest_path_`, Solr returns only children indexed under a field name. Children indexed without one, as the Solr Indexer writes them, are not returned with their parent, and the default `parentFilter` lets them through as separate top-level Documents.
+- **Reading back what Lucille wrote.** The Solr Indexer sends a Document's children as anonymous child documents, one level deep. So Solr → Lucille → Solr works, but the children cannot then be read back from that second collection with this connector if its schema has `_nest_path_`, and grandchildren are not sent at all.
 
 ## Query Parameters (`solrParams`)
 

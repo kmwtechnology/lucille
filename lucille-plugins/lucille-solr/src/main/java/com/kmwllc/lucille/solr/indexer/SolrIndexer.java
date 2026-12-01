@@ -49,6 +49,8 @@ import org.slf4j.LoggerFactory;
  *   <li>password (String, Optional) : Password for HTTP authentication.</li>
  *   <li>acceptInvalidCert (Boolean, Optional) : Allow invalid TLS certificates. Defaults to false.</li>
  * </ul>
+ * <p><b>Children:</b> a Document's children are sent as anonymous Solr child documents, one level deep. Children of
+ * children are not sent, and no child is given a label (a field name to nest under).
  */
 @AutoService(Indexer.class)
 @IndexerType("Solr")
