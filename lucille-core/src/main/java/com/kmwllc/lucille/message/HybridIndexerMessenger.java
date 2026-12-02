@@ -50,28 +50,24 @@ public class HybridIndexerMessenger implements IndexerMessenger {
       HybridWorkerMessenger workerMessenger,
       Set<String> idSet,
       String pipelineName) {
-    this.pipelineDest = pipelineDest;
-    this.workerMessenger = workerMessenger;
-    this.idSet = idSet;
-    this.kafkaEventProducer = KafkaUtils.createEventProducer(config);
-    this.failTopic = KafkaUtils.getFailTopicName(config, pipelineName);
-    this.failTopicProducer = KafkaUtils.indexerFailTopicEnabled(config) ? KafkaUtils.createDocumentProducer(config) : null;
-    this.pipelineName = pipelineName;
-    this.config = config;
-    this.eventFieldConfig = EventFieldConfig.fromConfig(config);
+    // Everything is built inside one guard: a failure part way through (an invalid topic name or setting, a missing
+    // fail topic) leaves the caller no messenger to close, so the clients built so far are closed here.
+    try {
+      this.pipelineDest = pipelineDest;
+      this.workerMessenger = workerMessenger;
+      this.idSet = idSet;
+      this.kafkaEventProducer = KafkaUtils.createEventProducer(config);
+      this.failTopic = KafkaUtils.getFailTopicName(config, pipelineName);
+      this.failTopicProducer = KafkaUtils.indexerFailTopicEnabled(config) ? KafkaUtils.createDocumentProducer(config) : null;
+      this.pipelineName = pipelineName;
+      this.config = config;
+      this.eventFieldConfig = EventFieldConfig.fromConfig(config);
 
-    if (failTopicProducer != null) {
-      try {
+      if (failTopicProducer != null) {
         KafkaUtils.requireFailTopic(failTopicProducer, failTopic, config, KafkaUtils.indexerFailTopicSettings());
-      } catch (RuntimeException e) {
-        // the caller gets no messenger to close
-        try {
-          close();
-        } catch (Exception closeException) {
-          e.addSuppressed(closeException);
-        }
-        throw e;
       }
+    } catch (RuntimeException e) {
+      throw KafkaUtils.closeAfterFailedConstruction(e, this::close);
     }
   }
 

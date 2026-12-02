@@ -96,7 +96,7 @@ public class WorkerPoolTest {
     AtomicInteger created = new AtomicInteger();
     WorkerMessengerFactory factory = () -> {
       if (created.incrementAndGet() > 1) {
-        throw new IllegalStateException("The fail topic \"pipeline3_fail\" could not be found");
+        throw new IllegalStateException("Could not confirm that the fail topic \"pipeline3_fail\" exists");
       }
       return new TestMessenger();
     };

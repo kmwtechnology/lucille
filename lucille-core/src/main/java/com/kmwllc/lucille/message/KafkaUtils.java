@@ -521,8 +521,9 @@ public class KafkaUtils {
    * @param failTopic The fail topic's name, from {@link #getFailTopicName}.
    * @param config The Lucille config.
    * @param enabledBy The settings that enabled the fail topic, for the message.
-   * @throws IllegalStateException if the topic can't be found. It names the topic, the settings that enabled it and
-   * what to do.
+   * @throws IllegalStateException if the topic can't be confirmed to exist: it is missing, the broker can't be reached,
+   * or this client is not allowed to use it. It names the topic, the underlying error, the settings that enabled the
+   * topic and what to do.
    */
   static synchronized void requireFailTopic(Producer<?, ?> producer, String failTopic, Config config, String enabledBy) {
     // the same topic name on another cluster is another topic
@@ -540,13 +541,38 @@ public class KafkaUtils {
       if (!(e instanceof KafkaException)) {
         throw e;
       }
-      throw new IllegalStateException("The fail topic \"" + failTopic + "\" could not be found (" + e.getMessage()
-          + "). It is enabled by " + enabledBy + ", and without it a document that fails would be written nowhere. "
-          + "Create the topic, or set kafka.failTopic to the name of an existing topic. Lucille does not create the "
-          + "fail topic; a broker with auto.create.topics.enable=true does.", e);
+      // the lookup fails the same way for a topic that is missing (a timeout waiting for its metadata) as for a broker
+      // that can't be reached, and differently when the client is not authorized, so the message does not pick one
+      throw new IllegalStateException("Could not confirm that the fail topic \"" + failTopic + "\" exists ("
+          + e.getClass().getSimpleName() + ": " + e.getMessage() + "). It is enabled by " + enabledBy
+          + ", and without it a document that fails would be written nowhere. The topic may be missing, the broker may "
+          + "be unreachable, or this client may not be permitted to use the topic. If it is missing, create it or set "
+          + "kafka.failTopic to the name of an existing topic. Lucille does not create the fail topic; a broker with "
+          + "auto.create.topics.enable=true does.", e);
     }
     CONFIRMED_FAIL_TOPICS.add(key);
     log.info("Fail topic {} exists.", failTopic);
+  }
+
+  /**
+   * Closes a messenger whose constructor failed, and returns the failure for the constructor to throw. The caller of
+   * a constructor that throws gets no messenger to close, so the Kafka clients built before the failure would
+   * otherwise stay open. A failure to close is added to the given failure as a suppressed exception.
+   *
+   * <p>The messenger's <code>close()</code> runs on a partly built messenger, so it must allow for fields that were
+   * never assigned.
+   *
+   * @param failure What the constructor failed with.
+   * @param close The messenger's <code>close()</code>.
+   * @return The given failure.
+   */
+  static RuntimeException closeAfterFailedConstruction(RuntimeException failure, AutoCloseable close) {
+    try {
+      close.close();
+    } catch (Exception closeException) {
+      failure.addSuppressed(closeException);
+    }
+    return failure;
   }
 
   /**

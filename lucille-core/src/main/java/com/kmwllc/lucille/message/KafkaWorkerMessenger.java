@@ -52,32 +52,29 @@ public class KafkaWorkerMessenger implements WorkerMessenger {
 
   // takes the source consumer, so tests can supply one
   KafkaWorkerMessenger(Config config, String pipelineName, Consumer<String, KafkaDocument> sourceConsumer) {
-    this.config = config;
-    this.pollInterval = KafkaUtils.getPollInterval(config);
-    this.pipelineName = pipelineName;
-    this.eventFieldConfig = EventFieldConfig.fromConfig(config);
-    this.failTopic = KafkaUtils.getFailTopicName(config, pipelineName);
-    this.kafkaDocumentProducer = KafkaUtils.createDocumentProducer(config);
-    this.kafkaEventProducer = KafkaUtils.createEventProducer(config);
-    this.sourceConsumer = sourceConsumer;
-    this.sourceConsumer.subscribe(Collections.singletonList(KafkaUtils.getSourceTopicName(pipelineName, config)));
-    this.deserializationErrorHandler =
-        new DeserializationErrorHandler(config, sourceConsumer);
-    this.consumerMetrics = KafkaConsumerMetrics.forWorker(pipelineName);
+    // Everything is built inside one guard: a failure part way through (an invalid topic name or setting, a missing
+    // fail topic) leaves the caller no messenger to close, so the clients built so far are closed here.
+    try {
+      // the consumer first, so that it is closed whatever fails after this
+      this.sourceConsumer = sourceConsumer;
+      this.config = config;
+      this.pollInterval = KafkaUtils.getPollInterval(config);
+      this.pipelineName = pipelineName;
+      this.eventFieldConfig = EventFieldConfig.fromConfig(config);
+      this.failTopic = KafkaUtils.getFailTopicName(config, pipelineName);
+      this.kafkaDocumentProducer = KafkaUtils.createDocumentProducer(config);
+      this.kafkaEventProducer = KafkaUtils.createEventProducer(config);
+      this.sourceConsumer.subscribe(Collections.singletonList(KafkaUtils.getSourceTopicName(pipelineName, config)));
+      this.deserializationErrorHandler =
+          new DeserializationErrorHandler(config, sourceConsumer);
+      this.consumerMetrics = KafkaConsumerMetrics.forWorker(pipelineName);
 
-    // this messenger always has a document producer, but only sends to the fail topic when it is enabled
-    if (KafkaUtils.workerFailTopicEnabled(config)) {
-      try {
+      // this messenger always has a document producer, but only sends to the fail topic when it is enabled
+      if (KafkaUtils.workerFailTopicEnabled(config)) {
         KafkaUtils.requireFailTopic(kafkaDocumentProducer, failTopic, config, KafkaUtils.workerFailTopicSettings(config));
-      } catch (RuntimeException e) {
-        // the caller gets no messenger to close
-        try {
-          close();
-        } catch (Exception closeException) {
-          e.addSuppressed(closeException);
-        }
-        throw e;
       }
+    } catch (RuntimeException e) {
+      throw KafkaUtils.closeAfterFailedConstruction(e, this::close);
     }
   }
 

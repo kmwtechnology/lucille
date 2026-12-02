@@ -133,38 +133,35 @@ public class HybridWorkerMessenger implements WorkerMessenger {
   HybridWorkerMessenger(Config config, String pipelineName,
       BlockingQueue<Document> pipelineDest,
       Consumer<String, KafkaDocument> sourceConsumer) {
-    this.config = config;
-    this.pollInterval = KafkaUtils.getPollInterval(config);
-    this.maxPollIntervalNanos = KafkaUtils.getMaxPollInterval(config).toNanos();
-    this.pipelineName = pipelineName;
-    this.pipelineDest = pipelineDest;
-    this.sourceConsumer = sourceConsumer;
-    this.consumerMetrics = KafkaConsumerMetrics.forWorker(pipelineName);
-    this.offsetCommitTracker = new OffsetCommitTracker(sourceConsumer, consumerMetrics);
-    this.trackerListener = offsetCommitTracker.rebalanceListener();
-    KafkaUtils.subscribeToSource(sourceConsumer, KafkaUtils.getSourceTopicName(pipelineName, config), new RebalanceListener());
-    this.kafkaEventProducer = KafkaUtils.createEventProducer(config);
-    this.failTopic = KafkaUtils.getFailTopicName(config, pipelineName);
-    this.failTopicProducer = KafkaUtils.workerFailTopicEnabled(config) ? KafkaUtils.createDocumentProducer(config) : null;
-    this.eventFieldConfig = EventFieldConfig.fromConfig(config);
-    this.deserializationErrorHandler =
-        new DeserializationErrorHandler(config, sourceConsumer);
+    // Everything is built inside one guard: a failure part way through (an invalid topic name or setting, a missing
+    // fail topic) leaves the caller no messenger to close, so the clients built so far are closed here.
+    try {
+      // the consumer first, so that it is closed whatever fails after this
+      this.sourceConsumer = sourceConsumer;
+      this.config = config;
+      this.pollInterval = KafkaUtils.getPollInterval(config);
+      this.maxPollIntervalNanos = KafkaUtils.getMaxPollInterval(config).toNanos();
+      this.pipelineName = pipelineName;
+      this.pipelineDest = pipelineDest;
+      this.consumerMetrics = KafkaConsumerMetrics.forWorker(pipelineName);
+      this.offsetCommitTracker = new OffsetCommitTracker(sourceConsumer, consumerMetrics);
+      this.trackerListener = offsetCommitTracker.rebalanceListener();
+      KafkaUtils.subscribeToSource(sourceConsumer, KafkaUtils.getSourceTopicName(pipelineName, config), new RebalanceListener());
+      this.kafkaEventProducer = KafkaUtils.createEventProducer(config);
+      this.failTopic = KafkaUtils.getFailTopicName(config, pipelineName);
+      this.failTopicProducer = KafkaUtils.workerFailTopicEnabled(config) ? KafkaUtils.createDocumentProducer(config) : null;
+      this.eventFieldConfig = EventFieldConfig.fromConfig(config);
+      this.deserializationErrorHandler =
+          new DeserializationErrorHandler(config, sourceConsumer);
 
-    MetricRegistry metrics = SharedMetricRegistries.getOrCreate(LogUtils.METRICS_REG);
-    this.indexerQueueFull = metrics.meter(pipelineName + INDEXER_QUEUE_FULL_SUFFIX);
+      MetricRegistry metrics = SharedMetricRegistries.getOrCreate(LogUtils.METRICS_REG);
+      this.indexerQueueFull = metrics.meter(pipelineName + INDEXER_QUEUE_FULL_SUFFIX);
 
-    if (failTopicProducer != null) {
-      try {
+      if (failTopicProducer != null) {
         KafkaUtils.requireFailTopic(failTopicProducer, failTopic, config, KafkaUtils.workerFailTopicSettings(config));
-      } catch (RuntimeException e) {
-        // the caller gets no messenger to close
-        try {
-          close();
-        } catch (Exception closeException) {
-          e.addSuppressed(closeException);
-        }
-        throw e;
       }
+    } catch (RuntimeException e) {
+      throw KafkaUtils.closeAfterFailedConstruction(e, this::close);
     }
   }
 
@@ -465,8 +462,11 @@ public class HybridWorkerMessenger implements WorkerMessenger {
   public void close() {
     if (sourceConsumer != null) {
       // commit the batches completed but not yet committed, so a clean shutdown does not force their re-delivery
-      drainBatchResults();
-      offsetCommitTracker.commitOnClose();
+      // the tracker is null only when the constructor failed before creating it
+      if (offsetCommitTracker != null) {
+        drainBatchResults();
+        offsetCommitTracker.commitOnClose();
+      }
       sourceConsumer.close();
     }
     if (kafkaEventProducer != null) {

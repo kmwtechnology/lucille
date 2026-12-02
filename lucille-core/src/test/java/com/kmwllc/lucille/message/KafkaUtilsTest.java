@@ -1,12 +1,16 @@
 package com.kmwllc.lucille.message;
 
 import com.kmwllc.lucille.core.Document;
+import com.kmwllc.lucille.core.KafkaDocument;
 import com.typesafe.config.Config;
 import com.kmwllc.lucille.core.ConfigValidator;
 import com.typesafe.config.ConfigFactory;
 import org.apache.kafka.common.PartitionInfo;
 import org.apache.kafka.common.KafkaException;
+import org.apache.kafka.clients.consumer.MockConsumer;
+import org.apache.kafka.clients.consumer.OffsetResetStrategy;
 import org.apache.kafka.clients.producer.MockProducer;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
@@ -517,6 +521,66 @@ public class KafkaUtilsTest {
     producer.failure = null;
     KafkaUtils.requireFailTopic(producer, "missing_fail", config, "worker.maxRetries");
     assertEquals(2, producer.lookups);
+  }
+
+  @Test
+  public void testFailTopicCheckDoesNotClaimTheTopicIsMissing() {
+    // the lookup also fails when the broker can't be reached or the client is not authorized, so the message says
+    // what failed rather than that the topic was not found
+    Config config = ConfigFactory.parseString(BASE_KAFKA);
+    CountingProducer producer = new CountingProducer();
+    producer.failure = new org.apache.kafka.common.errors.TopicAuthorizationException("Not authorized to access topics: [denied_fail]");
+
+    IllegalStateException e = assertThrows(IllegalStateException.class,
+        () -> KafkaUtils.requireFailTopic(producer, "denied_fail", config, "indexer.sendFailedDocsToTopic"));
+    assertTrue(e.getMessage(), e.getMessage().startsWith("Could not confirm that the fail topic \"denied_fail\" exists"));
+    assertTrue(e.getMessage(), e.getMessage().contains("TopicAuthorizationException: Not authorized to access topics"));
+    assertFalse(e.getMessage(), e.getMessage().contains("could not be found"));
+    assertSame(producer.failure, e.getCause());
+  }
+
+  @Test
+  public void testCloseAfterFailedConstruction() {
+    RuntimeException failure = new IllegalArgumentException("bad setting");
+    boolean[] closed = {false};
+    assertSame(failure, KafkaUtils.closeAfterFailedConstruction(failure, () -> closed[0] = true));
+    assertTrue(closed[0]);
+    assertEquals(0, failure.getSuppressed().length);
+
+    // a failure to close does not replace what the constructor failed with
+    Exception closeFailure = new IllegalStateException("close failed");
+    assertSame(failure, KafkaUtils.closeAfterFailedConstruction(failure, () -> {
+      throw closeFailure;
+    }));
+    assertSame(closeFailure, failure.getSuppressed()[0]);
+  }
+
+  @Test
+  public void testAMessengerThatFailsToBeConstructedClosesItsConsumer() {
+    // two settings a messenger only reads after it has its consumer: neither is a missing fail topic, and both used to
+    // leave the consumer open
+    for (String invalid : List.of("kafka.failTopic: \"fail topic\"", "kafka.onDeserializationError: \"bogus\"")) {
+      Config config = ConfigFactory.parseString(BASE_KAFKA + "kafka.events: false\n" + invalid);
+
+      MockConsumer<String, KafkaDocument> workerConsumer = new MockConsumer<>(OffsetResetStrategy.EARLIEST);
+      assertThrows(invalid, IllegalArgumentException.class, () -> new KafkaWorkerMessenger(config, "pipeline1", workerConsumer));
+      assertTrue(invalid, workerConsumer.closed());
+
+      MockConsumer<String, KafkaDocument> hybridConsumer = new MockConsumer<>(OffsetResetStrategy.EARLIEST);
+      assertThrows(invalid, IllegalArgumentException.class,
+          () -> new HybridWorkerMessenger(config, "pipeline1", new LinkedBlockingQueue<>(), hybridConsumer));
+      assertTrue(invalid, hybridConsumer.closed());
+
+      MockConsumer<String, KafkaDocument> indexerConsumer = new MockConsumer<>(OffsetResetStrategy.EARLIEST);
+      assertThrows(invalid, IllegalArgumentException.class, () -> new KafkaIndexerMessenger(config, "pipeline1", indexerConsumer));
+      assertTrue(invalid, indexerConsumer.closed());
+
+    }
+
+    // this one has no consumer; it must still throw what the setting failed with
+    Config invalidFailTopic = ConfigFactory.parseString(BASE_KAFKA + "kafka.events: false\nkafka.failTopic: \"fail topic\"");
+    assertThrows(IllegalArgumentException.class,
+        () -> new HybridIndexerMessenger(invalidFailTopic, new LinkedBlockingQueue<>(), null, null, "pipeline1"));
   }
 
   @Test
