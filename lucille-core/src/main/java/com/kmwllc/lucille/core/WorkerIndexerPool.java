@@ -45,7 +45,7 @@ public class WorkerIndexerPool {
   private final String pipelineName;
   private Integer numWorkers = null;
   private boolean started = false;
-  // whether stop() has logged its summary, which a second call does not repeat
+  // whether stop() has run, which a second call does not repeat
   private boolean stopped = false;
   private final int logSeconds;
   private Timer logTimer;
@@ -131,11 +131,20 @@ public class WorkerIndexerPool {
    * of the two groups. The wait is shared by the pairs, so the call returns within about twice that time however many
    * pairs there are. See {@link WorkerIndexer#stop(long)} for what happens to documents that were still queued.
    *
-   * <p>Safe to call more than once.
+   * <p>An interrupt does not shorten either wait, so that the Workers still get to commit; the calling thread's
+   * interrupt flag is set again before this returns.
+   *
+   * <p>Safe to call more than once. Only the first call stops and waits: a later one returns at once, even if threads
+   * were still running when the first gave up on them, so that a process which stops its pool and then exits does not
+   * wait a second time in its shutdown hook. A call made while another is in progress waits for that one to finish.
    *
    * @param timeoutMs How long to wait for the Indexers, and then for the Workers, to stop, in milliseconds.
    */
   public synchronized void stop(long timeoutMs) throws Exception {
+    if (stopped) {
+      return;
+    }
+    stopped = true;
     log.debug("Stopping {} worker threads", workerIndexers.size());
     if (logTimer != null) {
       logTimer.cancel();
@@ -148,21 +157,30 @@ public class WorkerIndexerPool {
     for (WorkerIndexer workerIndexer : workerIndexers) {
       workerIndexer.terminateIndexer();
     }
-    long indexerDeadline = WorkerIndexer.deadlineAfter(timeoutMs);
+    // an interrupt is remembered rather than left set: a set flag would end every later join at once
+    boolean interrupted = false;
+    long indexerDeadline = WorkerIndexer.deadlineNanosFromNow(timeoutMs);
     for (WorkerIndexer workerIndexer : workerIndexers) {
-      workerIndexer.joinIndexer(indexerDeadline);
+      interrupted |= workerIndexer.joinIndexer(indexerDeadline);
     }
     for (WorkerIndexer workerIndexer : workerIndexers) {
       workerIndexer.terminateWorker();
     }
-    long workerDeadline = WorkerIndexer.deadlineAfter(timeoutMs);
+    // free every Worker blocked on a full queue at once, so they all stop in parallel rather than each staying blocked,
+    // and using up the shared deadline, until the pairs before it have been joined
     for (WorkerIndexer workerIndexer : workerIndexers) {
-      workerIndexer.joinWorker(workerDeadline);
+      workerIndexer.clearQueue();
     }
-    if (workerIndexers.isEmpty() || stopped) {
+    long workerDeadline = WorkerIndexer.deadlineNanosFromNow(timeoutMs);
+    for (WorkerIndexer workerIndexer : workerIndexers) {
+      interrupted |= workerIndexer.joinWorker(workerDeadline);
+    }
+    if (interrupted) {
+      Thread.currentThread().interrupt();
+    }
+    if (workerIndexers.isEmpty()) {
       return;
     }
-    stopped = true;
     // a final summary, after the last commits; the queues are no longer in use, so their capacity is left out
     log.info("WorkerIndexerPool for pipeline {} stopped. {}", pipelineName, statusMessage(false));
     // tell one of the threads to log its metrics;
