@@ -40,7 +40,7 @@ export LUCILLE_API_PASSWORD=<password>
 java -jar target/lucille-api-plugin.jar server conf/api.yml
 ```
 
-The server listens on port `8080` by default. Swagger UI is available at `http://localhost:8080/swagger`.
+The server listens on port `8080` by default, over plain HTTP. For HTTPS, see [What changes when you run HTTPS](https://github.com/kmwtechnology/lucille/blob/main/lucille-plugins/lucille-api/README.md#what-changes-when-you-run-https). Swagger UI is available at `http://localhost:8080/swagger`.
 
 ### Logging
 

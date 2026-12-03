@@ -87,7 +87,7 @@ The `lucille-all` image includes the Admin API, so the UI can use every componen
 docker run --env LUCILLE_ROLE=api --env LUCILLE_API_PASSWORD=<password> -p 8080:8080 lucille-all:latest
 ```
 
-The UI is at `http://localhost:8080/admin`. Configs are POSTed to the API instead of passed in `LUCILLE_CONF`, and file paths and hosts in them are resolved inside the container. `localhost` there is the container itself, so reach a service running on your machine via `host.docker.internal` (Docker Desktop), or run both containers on a shared Docker network and use the container name.
+The UI is at `http://localhost:8080/admin`. For HTTPS, see [What changes when you run HTTPS](https://github.com/kmwtechnology/lucille/blob/main/lucille-plugins/lucille-api/README.md#what-changes-when-you-run-https). Configs are POSTed to the API instead of passed in `LUCILLE_CONF`, and file paths and hosts in them are resolved inside the container. `localhost` there is the container itself, so reach a service running on your machine via `host.docker.internal` (Docker Desktop), or run both containers on a shared Docker network and use the container name.
 
 ## Adding a Plugin to the Core Image
 
