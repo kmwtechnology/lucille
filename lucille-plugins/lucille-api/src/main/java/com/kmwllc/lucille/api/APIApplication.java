@@ -37,6 +37,7 @@ import io.dropwizard.core.server.SimpleServerFactory;
 import io.dropwizard.core.setup.Bootstrap;
 import io.dropwizard.core.setup.Environment;
 import io.dropwizard.jetty.ConnectorFactory;
+import io.dropwizard.jetty.HttpConnectorFactory;
 import io.dropwizard.jetty.HttpsConnectorFactory;
 import io.federecio.dropwizard.swagger.SwaggerBundle;
 import io.federecio.dropwizard.swagger.SwaggerBundleConfiguration;
@@ -199,6 +200,33 @@ public class APIApplication extends Application<LucilleAPIConfiguration> {
     env.jersey().register(new AuthInfoResource(authEnabled));
 
     registerAdminUi(env);
+    restrictAdminConnectors(config);
+  }
+
+  /** The address the Dropwizard admin connectors are bound to when the configuration does not set a bindHost. */
+  static final String DEFAULT_ADMIN_BIND_HOST = "127.0.0.1";
+
+  /**
+   * Binds each Dropwizard admin connector that has no {@code bindHost} to localhost. The admin servlet serves metrics,
+   * thread dumps, health checks and tasks without authentication, and with no bindHost Dropwizard listens on every
+   * interface. An explicit bindHost, such as {@code 0.0.0.0}, is kept. Dropwizard builds the server after
+   * {@code run} returns, so changing the factories here takes effect.
+   * <p>
+   * With {@code server.type: simple} the admin servlet shares the application connector and cannot be bound
+   * separately, so only {@code type: default} is handled.
+   * @param config the application configuration
+   */
+  private static void restrictAdminConnectors(LucilleAPIConfiguration config) {
+    if (!(config.getServerFactory() instanceof DefaultServerFactory defaultFactory)) {
+      return;
+    }
+    for (ConnectorFactory connector : defaultFactory.getAdminConnectors()) {
+      if (connector instanceof HttpConnectorFactory httpConnector && httpConnector.getBindHost() == null) {
+        httpConnector.setBindHost(DEFAULT_ADMIN_BIND_HOST);
+        log.info("Dropwizard admin connector on port {} had no bindHost; binding it to {}. Set bindHost under "
+            + "server.adminConnectors to change this.", httpConnector.getPort(), DEFAULT_ADMIN_BIND_HOST);
+      }
+    }
   }
 
   /**
