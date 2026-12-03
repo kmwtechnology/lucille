@@ -520,4 +520,71 @@ public class XmlFileHandlerTest {
       }
     }
   }
+
+  @Test
+  public void testRecordIsFoundByElementNotByNameSearch() throws Exception {
+    // a wrapper whose name starts with the record's name is not a record
+    Map<String, Object> items = Map.of("xmlRootPath", "/items/item", "xmlIdPath", "/items/item/id", "xmlField", "xml");
+    List<Document> wrapped = publishXml(items, "<items><item><id>1</id></item></items>");
+    assertEquals(List.of("1"), wrapped.stream().map(Document::getId).toList());
+    assertEquals("<item><id>1</id></item>", wrapped.get(0).getString("xml"));
+
+    // an element with the record's name inside the record does not end it
+    Map<String, Object> list = Map.of("xmlRootPath", "/list/item", "xmlIdPath", "/list/item/id", "xmlField", "xml");
+    List<Document> nested = publishXml(list, "<list><item><id>1</id><item><id>x</id></item></item></list>");
+    assertEquals(List.of("1"), nested.stream().map(Document::getId).toList());
+    assertEquals("<item><id>1</id><item><id>x</id></item></item>", nested.get(0).getString("xml"));
+
+    // a self-closing record is a record of its own, and a closing tag with a space before '>' still ends one
+    List<Document> selfClosing = publishXml(list, "<list><item/><item><id>2</id></item ></list>");
+    assertEquals(2, selfClosing.size());
+    assertEquals("<item/>", selfClosing.get(0).getString("xml"));
+    assertEquals("<item><id>2</id></item >", selfClosing.get(1).getString("xml"));
+
+    // a '>' inside an attribute value is part of the start tag
+    List<Document> attribute = publishXml(list, "<list><item a=\"x>y\"><id>3</id></item></list>");
+    assertEquals("<item a=\"x>y\"><id>3</id></item>", attribute.get(0).getString("xml"));
+  }
+
+  @Test
+  public void testRecordsKeepTheirLineEndingsExactly() throws Exception {
+    // CRLF and a lone CR both end a line; the record text is kept as it is in the file
+    Map<String, Object> list = Map.of("xmlRootPath", "/list/item", "xmlIdPath", "/list/item/id", "xmlField", "xml");
+    List<Document> docs = publishXml(list, "<list>\r\n<item><id>5</id>\r\n</item>\r<item><id>6</id></item>\r</list>");
+    assertEquals(List.of("5", "6"), docs.stream().map(Document::getId).toList());
+    assertEquals("<item><id>5</id>\r\n</item>", docs.get(0).getString("xml"));
+    assertEquals("<item><id>6</id></item>", docs.get(1).getString("xml"));
+  }
+
+  @Test
+  public void testUtf8ByteOrderMarkIsSkipped() throws Exception {
+    Map<String, Object> list = Map.of("xmlRootPath", "/list/item", "xmlIdPath", "/list/item/id", "xmlField", "xml");
+    List<Document> docs = publishXml(list, "\uFEFF<list><item><id>7</id></item></list>");
+    assertEquals(List.of("7"), docs.stream().map(Document::getId).toList());
+    assertEquals("<item><id>7</id></item>", docs.get(0).getString("xml"));
+  }
+
+  @Test
+  public void testManyRecordsWithMixedLineEndingsAcrossReads() throws Exception {
+    // thousands of records, each spanning lines, with a mix of line endings, so that they cross the 8 KB reads and the
+    // handler drops old lines as it goes
+    String[] endings = {"\n", "\r\n", "\r"};
+    StringBuilder xml = new StringBuilder("<list>");
+    List<String> expected = new java.util.ArrayList<>();
+    for (int i = 0; i < 5000; i++) {
+      String eol = endings[i % endings.length];
+      String record = "<item>" + eol + "<id>" + i + "</id>" + eol + "<v>é" + "x".repeat(i % 5) + "</v>" + eol + "</item>";
+      expected.add(record);
+      xml.append(record).append(endings[(i + 1) % endings.length]);
+    }
+    xml.append("</list>");
+
+    List<Document> docs = publishXml(Map.of("xmlRootPath", "/list/item", "xmlIdPath", "/list/item/id", "xmlField", "xml"),
+        xml.toString());
+    assertEquals(expected.size(), docs.size());
+    for (int i = 0; i < expected.size(); i++) {
+      assertEquals(String.valueOf(i), docs.get(i).getId());
+      assertEquals(expected.get(i), docs.get(i).getString("xml"));
+    }
+  }
 }

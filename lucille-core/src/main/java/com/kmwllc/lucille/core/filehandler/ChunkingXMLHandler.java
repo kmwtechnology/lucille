@@ -59,7 +59,9 @@ class ChunkingXMLHandler implements ContentHandler, DeclHandler {
 
   // applies the handler's docIdPrefix; see BaseFileHandler.createDocId
   private UnaryOperator<String> docIdCreator = UnaryOperator.identity();
-  private RecordingInputStream ris;
+  private RecordingReader recorder;
+  // the parser's position, for finding where each record starts and ends
+  private Locator locator;
 
   // the file's internal general entities, name to replacement text; only collected when a DOCTYPE is allowed
   private final Map<String, String> entities = new LinkedHashMap<>();
@@ -72,6 +74,7 @@ class ChunkingXMLHandler implements ContentHandler, DeclHandler {
 
   @Override
   public void setDocumentLocator(Locator locator) {
+    this.locator = locator;
   }
 
   @Override
@@ -103,11 +106,7 @@ class ChunkingXMLHandler implements ContentHandler, DeclHandler {
         docIdBuilder = new StringBuilder();
       }
 
-      try {
-        ris.clearUpTo("<" + qName);
-      } catch (IOException e) {
-        log.error("IOException caught", e);
-      }
+      recorder.beginRecord(positionOfEvent());
     }
 
     if (path.equals(docIdPathStr)) {
@@ -124,7 +123,7 @@ class ChunkingXMLHandler implements ContentHandler, DeclHandler {
       String id = null;
 
       try {
-        xml = withEntityDeclarations(ris.returnUpTo("</" + qName + ">"), qName);
+        xml = withEntityDeclarations(recorder.endRecord(positionOfEvent()), qName);
 
         // we have the full XML object. if using xpath, run it to get the ID
         if (docIdExpression != null) {
@@ -231,6 +230,11 @@ class ChunkingXMLHandler implements ContentHandler, DeclHandler {
     }
   }
 
+  // where the event just reported ends, as a position among the file's characters
+  private long positionOfEvent() {
+    return recorder.offsetOf(locator.getLineNumber(), locator.getColumnNumber());
+  }
+
   @Override
   public void characters(char[] ch, int start, int length) throws SAXException {
     if (inDocIdPath) {
@@ -270,12 +274,8 @@ class ChunkingXMLHandler implements ContentHandler, DeclHandler {
     this.docIdCreator = docIdCreator;
   }
 
-  public RecordingInputStream getRis() {
-    return ris;
-  }
-
-  public void setRis(RecordingInputStream ris) {
-    this.ris = ris;
+  public void setRecorder(RecordingReader recorder) {
+    this.recorder = recorder;
   }
 
   public void setPublisher(Publisher publisher) {
