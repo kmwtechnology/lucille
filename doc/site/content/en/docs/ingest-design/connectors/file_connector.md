@@ -316,7 +316,7 @@ Streams an XML file and publishes one Document per element found at `xmlRootPath
 | `xmlIdPath` | String | No | Absolute slash-separated path to the element whose text becomes the Document ID, e.g. `/Company/Staff/id`. |
 | `xpathIdPath` | String | No | XPath expression, evaluated against each element, that produces the Document ID (e.g. an attribute such as `@id`). Slower than `xmlIdPath`, but more flexible. |
 | `xmlField` | String | No | Field for the element's XML. Default: `xml`. |
-| `encoding` | String | No | Character encoding of the files. Default: `utf-8`. |
+| `encoding` | String | No | Character encoding of the files. Default: `utf-8`. A leading byte order mark is removed. |
 | `skipEmptyId` | Boolean | No | Skip an element whose ID is empty or blank. When `false`, such an element gets a random UUID as its ID. Default: `false`. |
 | `docIdPrefix` | String | No | Prefix prepended to every Document ID. |
 | `maxRecordBytes` | Integer | No | Maximum number of bytes held in memory while reading a single record. Must be positive. If exceeded, processing of the file stops with an error; records before it are still published. The limit is approximate (bytes read ahead by the parser count too) and also applies to content before the first record. No limit by default. |

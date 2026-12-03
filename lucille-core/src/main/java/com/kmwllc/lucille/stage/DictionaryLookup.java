@@ -9,6 +9,7 @@ import com.kmwllc.lucille.core.Stage;
 import com.kmwllc.lucille.core.StageException;
 import com.kmwllc.lucille.core.UpdateMode;
 import com.kmwllc.lucille.core.spec.SpecBuilder;
+import com.kmwllc.lucille.util.FileContentFetcher;
 import com.kmwllc.lucille.stage.util.DictionaryManager;
 import com.kmwllc.lucille.util.StageUtils;
 import com.typesafe.config.Config;
@@ -62,7 +63,8 @@ public class DictionaryLookup extends Stage {
       .requiredString("dictionaryPath")
       .optionalBoolean("usePayloads", "ignoreCase", "setOnly", "useAnyMatch", "ignoreMissingSource")
       .optionalString("updateMode")
-      .include(FileConnector.STORAGE_SPEC).build();
+      .include(FileConnector.STORAGE_SPEC)
+      .include(FileContentFetcher.SPEC).build();
 
   private final List<String> sourceFields;
   private final List<String> destFields;

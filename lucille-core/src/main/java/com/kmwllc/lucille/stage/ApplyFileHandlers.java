@@ -65,6 +65,7 @@ public class ApplyFileHandlers extends Stage {
   public static final Spec SPEC = SpecBuilder.stage()
       .requiredParent("fileHandlers", new TypeReference<Map<String, Map<String, Object>>>(){})
       .include(FileConnector.STORAGE_SPEC)
+      .include(FileContentFetcher.SPEC)
       .optionalString("filePathField", "fileContentField").build();
 
   private static final Logger log = LoggerFactory.getLogger(ApplyFileHandlers.class);
