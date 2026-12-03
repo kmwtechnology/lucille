@@ -2,7 +2,7 @@ import { useNavigate } from "react-router-dom"
 import { Link } from "@/components/ui/link/link"
 import { Link as LinkIcon, Play } from "lucide-react"
 import { useFetch } from "@/hooks/use-fetch"
-import { formatDurationSeconds, formatInstant, toEpochMs } from "@/lib/utils"
+import { formatDuration, formatInstant, toEpochMs } from "@/lib/utils"
 import { RUN_POLL_INTERVAL_MS } from "@/lib/constants"
 import type { ConnectorResult, Run } from "@/types/api"
 import { RunStatusBadge } from "@/components/run-status/run-status"
@@ -68,7 +68,7 @@ function RunRow({ run }: { run: Run }) {
       <td className={styles.numeric}>{totalDocs(run, "numFailed")}</td>
       <td className={styles.numeric}>{totalDocs(run, "numDropped")}</td>
       <td className={styles.numeric}>
-        {run.done ? formatDurationSeconds(run.startTime, run.endTime) : "In progress"}
+        {run.done ? formatDuration(run.startTime, run.endTime) : "In progress"}
       </td>
     </tr>
   )

@@ -5,7 +5,6 @@ import {
   errorMessageFrom,
   formatBytes,
   formatDuration,
-  formatDurationSeconds,
   formatInstant,
   toEpochMs,
 } from "@/lib/utils"
@@ -83,58 +82,35 @@ describe("formatDuration", () => {
     expect(formatDuration("", 123)).toBe("—")
   })
 
-  // Under a minute is shown as plain seconds.
-  it("formats sub-minute durations in seconds", () => {
-    expect(formatDuration(1000, 1030)).toBe("30s")
+  it("formats sub-minute durations as fractional seconds", () => {
+    expect(formatDuration(1000, 1030)).toBe("30.000s")
+    expect(formatDuration(1000, 1000.25)).toBe("0.250s")
   })
 
-  // A minute or more adds a minutes component.
   it("formats minute-scale durations", () => {
-    expect(formatDuration(1000, 1090)).toBe("1m 30s")
+    expect(formatDuration(1000, 1090.5)).toBe("1m 30.500s")
   })
 
-  // An hour or more adds an hours component (seconds are dropped at this scale).
   it("formats hour-scale durations", () => {
-    expect(formatDuration(1000, 1000 + 3661)).toBe("1h 1m")
+    expect(formatDuration(1000, 1000 + 3661.25)).toBe("1h 1m 1.250s")
+  })
+
+  it("does not show 60 seconds", () => {
+    expect(formatDuration(1000, 1059.9999)).toBe("1m 0.000s")
+  })
+
+  it("handles ISO strings", () => {
+    expect(formatDuration("2023-12-20T14:48:00.000Z", "2023-12-20T14:48:01.250Z")).toBe("1.250s")
   })
 
   // An end before the start clamps to 0 rather than showing a negative duration.
   it("clamps negative durations to zero", () => {
-    expect(formatDuration(1030, 1000)).toBe("0s")
+    expect(formatDuration(1030, 1000)).toBe("0.000s")
   })
 
   // An unparseable endpoint yields a dash instead of a bogus number.
   it("returns a dash when start or end cannot be parsed", () => {
     expect(formatDuration("bad", 1000)).toBe("—")
-  })
-})
-
-describe("formatDurationSeconds", () => {
-  // Sub-second precision is kept, to three decimal places.
-  it("formats fractional seconds", () => {
-    expect(formatDurationSeconds(1000, 1012.345)).toBe("12.345s")
-  })
-
-  // Long durations stay in seconds rather than rolling over into minutes.
-  it("does not roll over into minutes", () => {
-    expect(formatDurationSeconds(1000, 1090.5)).toBe("90.500s")
-  })
-
-  // ISO-8601 instants are parsed too.
-  it("handles ISO strings", () => {
-    expect(formatDurationSeconds("2023-12-20T14:48:00.000Z", "2023-12-20T14:48:01.250Z")).toBe("1.250s")
-  })
-
-  // An end before the start clamps to 0 rather than showing a negative duration.
-  it("clamps negative durations to zero", () => {
-    expect(formatDurationSeconds(1030, 1000)).toBe("0.000s")
-  })
-
-  // Either endpoint missing or unparseable yields a dash.
-  it("returns a dash when start or end is absent or invalid", () => {
-    expect(formatDurationSeconds(null, 1000)).toBe("—")
-    expect(formatDurationSeconds(1000, null)).toBe("—")
-    expect(formatDurationSeconds("bad", 1000)).toBe("—")
   })
 })
 
