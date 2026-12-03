@@ -60,6 +60,7 @@ kafka {
 
   # TLS/SASL — provide Java properties files for detailed Kafka client config.
   # consumer.properties must set enable.auto.commit=false and leave max.poll.records unset or 1.
+  # If it leaves auto.offset.reset unset, Lucille sets it to earliest, as it does without a file.
   securityProtocol: "SSL"
   consumerPropertiesPath: "/path/to/consumer.properties"
   producerPropertiesPath: "/path/to/producer.properties"

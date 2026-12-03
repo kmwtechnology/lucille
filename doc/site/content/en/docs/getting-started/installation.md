@@ -57,14 +57,14 @@ Everything that pulls in a large or backend-specific dependency lives in its own
 | Module | Provides |
 |---|---|
 | `lucille-solr` | `SolrIndexer`, `SolrConnector` |
-| `lucille-opensearch` | `OpenSearchIndexer`, `QueryOpensearch` stage |
+| `lucille-opensearch` | `OpenSearchIndexer`, `QueryOpenSearch` stage |
 | `lucille-elasticsearch` | `ElasticsearchIndexer`, `ElasticsearchLookup` stage |
 | `lucille-pinecone` | `PineconeIndexer` |
 | `lucille-weaviate` | `WeaviateIndexer` |
 | `lucille-parquet` | Parquet connector/file handler |
-| `lucille-tika` | `TextExtractor` stage |
-| `lucille-ocr` | `ApplyOCR` stage |
-| `lucille-jlama` | `JlamaEmbed` stage |
+| `lucille-tika` | `ExtractText` stage |
+| `lucille-ocr` | `ApplyOcr` stage |
+| `lucille-jlama` | `EmbedTextJlama` stage |
 | `lucille-entity-extraction` | `ApplyOpenNLPNameFinders` stage |
 
 To use a component from a plugin module, add that module as a Maven dependency (the BOM manages the version):
@@ -89,7 +89,7 @@ indexer {
 }
 ```
 
-Stages and connectors are always referenced by their fully-qualified `class` (e.g. `com.kmwllc.lucille.opensearch.stage.QueryOpensearch`). Each component's documentation page lists its exact `class`, module, and Maven dependency.
+Stages and connectors are always referenced by their fully-qualified `class` (e.g. `com.kmwllc.lucille.opensearch.stage.QueryOpenSearch`). Each component's documentation page lists its exact `class`, module, and Maven dependency.
 
 > **Classpath note for command-line runs:** an indexer's block name or `indexer.type` is resolved from a service file on the classpath, so the plugin JAR must be on the runtime classpath, not just a compile dependency. Plugin modules have no `target/lib/` of their own. After a source build, `lucille-all/target/lib/` contains lucille-core, lucille-logging, every plugin, and all their dependencies (see below); when you assemble a classpath yourself, make sure the plugin JAR and its dependencies are included.
 
@@ -125,7 +125,7 @@ If you're contributing to Lucille or developing new components that will be part
 To build and run Lucille from source, you need:
 
 * **Java 21+ JDK** (not just a JRE)
-* **Maven** (recent version)
+* **Maven 3.6.3+** (3.9.x recommended)
 
 ## Java Setup (JDK 21+ Required)
 
@@ -178,7 +178,9 @@ export PATH="$JAVA_HOME/bin:$PATH"
 mvn -v
 ```
 
-You should see a recent Maven version and your Java home. If `mvn` is not found, install Maven using **one** of the options below.
+You should see **Maven 3.6.3** or newer (3.9.x recommended) and your Java home. If `mvn` is not found, or reports an older version, install Maven using **one** of the options below.
+
+Lucille doesn't check the Maven version itself, but several plugins in its build require Maven 3.6.3 or newer. On older versions the build fails with a plugin error saying it `requires Maven version 3.6.3`.
 
 ### Install Options
 
