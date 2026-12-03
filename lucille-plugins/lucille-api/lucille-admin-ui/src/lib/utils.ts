@@ -62,6 +62,7 @@ export function formatInstant(value: ApiInstant): string {
   return new Date(ms).toLocaleString()
 }
 
+/** Format the time between two API instants as hours, minutes and fractional seconds */
 export function formatDuration(
   start: ApiInstant,
   end: ApiInstant,
@@ -70,12 +71,11 @@ export function formatDuration(
   const startMs = toEpochMs(start)
   const endMs = end === null || end === undefined || end === "" ? Date.now() : toEpochMs(end)
   if (Number.isNaN(startMs) || Number.isNaN(endMs)) return "—"
-
-  const totalSeconds = Math.max(0, Math.round((endMs - startMs) / 1000))
-  if (totalSeconds < 60) return `${totalSeconds}s`
-  const minutes = Math.floor(totalSeconds / 60)
-  const seconds = totalSeconds % 60
-  if (minutes < 60) return `${minutes}m ${seconds}s`
-  const hours = Math.floor(minutes / 60)
-  return `${hours}h ${minutes % 60}m`
+  const totalMs = Math.max(0, Math.round(endMs - startMs))
+  const hours = Math.floor(totalMs / 3_600_000)
+  const minutes = Math.floor((totalMs % 3_600_000) / 60_000)
+  const seconds = ((totalMs % 60_000) / 1000).toFixed(3)
+  if (hours > 0) return `${hours}h ${minutes}m ${seconds}s`
+  if (minutes > 0) return `${minutes}m ${seconds}s`
+  return `${seconds}s`
 }
