@@ -205,7 +205,7 @@ java -jar target/lucille-api-plugin.jar server conf/https_api.yml
   ```bash
   API_PROXY_INSECURE=true VITE_API_TARGET=https://localhost:8443 npm run dev
   ```
-- Without `API_PROXY_INSECURE`, the proxy verifies the certificate. If it is rejected, requests hang instead of returning an error.
+- Without `API_PROXY_INSECURE`, the proxy verifies the certificate. If it is rejected, the dev server returns a 502 that names the problem.
 - Only the connection from the dev server to the API is HTTPS. The dev server itself is plain HTTP, for example `http://localhost:5173/admin`.
 
 **Dropwizard admin port**

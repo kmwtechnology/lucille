@@ -60,8 +60,9 @@ So to exercise the UI against a live backend, start the Lucille API on port `808
 
 If your API runs somewhere else, set `VITE_API_TARGET`, for example
 `API_PROXY_INSECURE=true VITE_API_TARGET=https://localhost:8443 npm run dev` for an API running HTTPS
-with a self-signed certificate (`API_PROXY_INSECURE` skips certificate verification, so use it for local
-development only). See [What changes when you run HTTPS](../README.md#what-changes-when-you-run-https).
+with a self-signed certificate. `API_PROXY_INSECURE=true` skips certificate verification, so use it for
+local development only. See [What changes when you run HTTPS](../README.md#what-changes-when-you-run-https).
+The proxy logic is in [`config/api-proxy.ts`](./config/api-proxy.ts).
 
 ## Check the packaged UI (optional)
 
@@ -142,7 +143,8 @@ npm run test:coverage # with a coverage report
 Test files live under `src/test/`, mirroring the `src/` layout they cover (for example
 `src/lib/utils.ts` is tested by `src/test/lib/utils.test.ts`), as `*.test.ts` / `*.test.tsx`.
 Shared setup is in `src/test/setup.ts`; reusable helpers (a `renderWithRouter` wrapper and a
-`fetch` mock) live in `src/test/helpers/`.
+`fetch` mock) live in `src/test/helpers/`. The dev server proxy settings are tested next to their
+code, in `config/api-proxy.test.ts`.
 
 ## Build as part of Lucille
 
