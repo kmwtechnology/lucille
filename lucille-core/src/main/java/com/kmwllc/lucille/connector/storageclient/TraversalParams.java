@@ -314,6 +314,23 @@ public class TraversalParams {
   }
 
   /**
+   * Returns whether a directory is one of <code>filterOptions.pathsToSkip</code>, which a traversal neither lists nor
+   * descends into. The URIs are compared as strings, ignoring a trailing '/', so the directory must be given in the same
+   * form the traversal uses for it. Only the directory itself matches, not what is under it.
+   *
+   * @param directory The directory's URI.
+   * @return Whether the directory is skipped.
+   */
+  public boolean isPathExcluded(URI directory) {
+    String normalized = ensureTrailingSlash(directory.toString());
+    return pathsToSkip.stream().anyMatch(skipDir -> ensureTrailingSlash(skipDir.toString()).equals(normalized));
+  }
+
+  private static String ensureTrailingSlash(String s) {
+    return s.endsWith("/") ? s : s + "/";
+  }
+
+  /**
    * @return The number of threads that traverse this path, from <code>traversal.threadsPerPath</code>. At least 1.
    */
   public int getThreadsPerPath() {

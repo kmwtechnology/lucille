@@ -312,6 +312,10 @@ public class FileConnector extends AbstractConnector {
           + "doesn't reach would be treated as deleted.");
     }
 
+    if (storageURIs.isEmpty() && stateManager != null) {
+      throw new IllegalArgumentException("paths can't be empty when state is enabled: every file in state would be treated as deleted.");
+    }
+
     if (concurrent) {
       validateNonOverlappingPaths();
     }
@@ -604,11 +608,20 @@ public class FileConnector extends AbstractConnector {
     }
 
     TraversalParams params = buildTraversalParams(pathToTraverse);
+    CountingFileStateTracker tracker = stateManager == null ? null : new CountingFileStateTracker(stateManager);
 
     try {
-      storageClient.traverse(publisher, params, stateManager);
+      storageClient.traverse(publisher, params, tracker);
     } catch (Exception e) {
       throw new ConnectorException("Error occurred while traversing " + pathToTraverse + ".", e);
+    }
+
+    // the run fails before tombstones are sent, and execute() keeps the rows. With moveToAfterProcessing every processed
+    // file leaves the path, so an empty path is its normal state between runs.
+    if (tracker != null && tracker.getEncounteredCount() == 0 && !config.hasPath("fileOptions." + MOVE_TO_AFTER_PROCESSING)) {
+      throw new ConnectorException("Traversing " + pathToTraverse + " found no files. With state enabled, every file "
+          + "previously published from it would be treated as deleted, so the run fails instead. Check the path, or "
+          + "disable state if it really is empty.");
     }
   }
 

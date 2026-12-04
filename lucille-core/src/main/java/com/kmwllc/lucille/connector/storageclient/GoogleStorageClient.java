@@ -149,8 +149,12 @@ public class GoogleStorageClient extends BaseStorageClient {
     BlobId source = BlobId.of(sourceBucket, sourceKey);
     BlobId target = BlobId.of(destBucket, destKey);
 
-    // copy source to target, and then delete source.
-    storage.copy(CopyRequest.newBuilder().setSource(source).setTarget(target).build());
+    // a large or cross-location copy isn't done until getResult() has made the remaining rewrite calls
+    Blob copied = storage.copy(CopyRequest.newBuilder().setSource(source).setTarget(target).build()).getResult();
+    if (copied == null) {
+      throw new IOException("Copying '" + filePath + "' to 'gs://" + destBucket + "/" + destKey + "' returned no object. The source was not deleted.");
+    }
+
     storage.delete(source);
   }
 
@@ -181,7 +185,7 @@ public class GoogleStorageClient extends BaseStorageClient {
 
     @Override
     public boolean isValidFile() {
-      return !blob.isDirectory();
+      return !blob.isDirectory() && !blob.getName().endsWith("/");
     }
 
     @Override

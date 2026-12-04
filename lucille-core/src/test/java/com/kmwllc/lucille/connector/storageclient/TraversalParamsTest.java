@@ -307,4 +307,17 @@ public class TraversalParamsTest {
     assertEquals(List.of(expected), params.getPathsToSkip());
     assertTrue(params.getPathsToSkip().get(0).isAbsolute());
   }
+
+  @Test
+  public void testIsPathExcluded() {
+    TraversalParams params = paramsWithFilterOptions(Map.of("pathsToSkip", List.of("s3://bucket/a/", "s3://bucket/b")));
+
+    // either side may have the trailing '/'
+    assertTrue(params.isPathExcluded(URI.create("s3://bucket/a")));
+    assertTrue(params.isPathExcluded(URI.create("s3://bucket/b/")));
+    // only the directory itself, not what is under it or shares its prefix
+    assertFalse(params.isPathExcluded(URI.create("s3://bucket/a/x/")));
+    assertFalse(params.isPathExcluded(URI.create("s3://bucket/bb/")));
+    assertFalse(emptyParams().isPathExcluded(URI.create("s3://bucket/a/")));
+  }
 }
