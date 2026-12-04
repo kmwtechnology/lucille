@@ -117,15 +117,16 @@ public class RunnerManager {
    * This method does not overwrite existing configs.
    * @param config The configuration to store.
    * @param desiredKey The key under which the configuration should be stored.
-   * @throws RunnerManagerException If a config under <code>desiredKey</code> already exists.
+   * @throws ConfigConflictException If a config under <code>desiredKey</code> already exists, or the manager is at capacity.
+   * @throws RunnerManagerException If the config is invalid.
    */
   public synchronized void createConfigWithKey(Config config, String desiredKey) throws RunnerManagerException {
     if (configMap.containsKey(desiredKey)) {
-      throw new RunnerManagerException("Attempted to add config with key " + desiredKey + ", which already exists");
+      throw new ConfigConflictException("Attempted to add config with key " + desiredKey + ", which already exists");
     }
 
     if (configMap.size() >= maxConfigs) {
-      throw new RunnerManagerException("RunnerManager has reached capacity of " + maxConfigs + " configs.");
+      throw new ConfigConflictException("RunnerManager has reached capacity of " + maxConfigs + " configs.");
     }
 
     // validate once, here, rather than at the start of every run of this config: validation constructs every
@@ -176,7 +177,9 @@ public class RunnerManager {
    * @param configId the ID of the config you want to use for the run.
    * @param lockConfig Whether you want to prevent future runs from using this configId until this run is resolved.
    * @return RunDetails
-   * @throws RunnerManagerException For invalid arguments or if the configId is currently locked (regardless of <code>lockConfig</code>'s value).
+   * @throws ConfigNotFoundException If no config has the given configId.
+   * @throws ConfigConflictException If the configId is currently locked (regardless of <code>lockConfig</code>'s value).
+   * @throws RunnerManagerException For other invalid arguments.
    */
   public synchronized RunDetails runWithConfig(String runId, String configId, boolean lockConfig)
       throws RunnerManagerException {
@@ -191,11 +194,11 @@ public class RunnerManager {
 
     final Config config = configMap.get(configId);
     if (config == null) {
-      throw new RunnerManagerException("Config with id " + configId + " not found");
+      throw new ConfigNotFoundException("Config with id " + configId + " not found");
     }
 
     if (lockedConfigMap.containsKey(configId)) {
-      throw new RunnerManagerException("configId " + configId + " is locked, in use by run " + lockedConfigMap.get(configId));
+      throw new ConfigConflictException("configId " + configId + " is locked, in use by run " + lockedConfigMap.get(configId));
     }
 
     final RunDetails runDetails = new RunDetails(runId, configId);

@@ -1,6 +1,9 @@
 package com.kmwllc.lucille.api.endpoints;
 
 import static org.junit.Assert.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
@@ -10,7 +13,9 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.kmwllc.lucille.api.objects.RunRequest;
+import com.kmwllc.lucille.core.ConfigConflictException;
 import io.dropwizard.jackson.Jackson;
+import io.dropwizard.jersey.errors.ErrorMessage;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.Response.Status;
 import com.typesafe.config.Config;
@@ -95,8 +100,8 @@ public class LucilleResourceTest {
   public void testCreateConfig_InvalidConfigRejected() {
     // RUN-06: the config is validated once, when it is created, and an invalid one is refused rather than stored
     Response response = lucilleResource.createConfig("pipeline = \"testPipeline\"");
-    assertEquals(Status.BAD_REQUEST.getStatusCode(), response.getStatus());
-    assertTrue(String.valueOf(response.getEntity()), String.valueOf(response.getEntity()).contains("connectors"));
+    assertErrorBody(response, Status.BAD_REQUEST);
+    assertTrue(errorMessage(response), errorMessage(response).contains("connectors"));
   }
 
   @Test
@@ -135,6 +140,7 @@ public class LucilleResourceTest {
     for (String configBody : configBodies) {
       Response response = lucilleResource.createConfig(configBody + validBody);
       assertEquals(configBody, Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+      assertErrorBody(response, Status.BAD_REQUEST);
     }
   }
 
@@ -167,12 +173,9 @@ public class LucilleResourceTest {
     // to prevent race conditions causing a failure here.
     Response runResponse1 = preventConcurrentResource.startRun(runRequest);
     assertEquals(Response.Status.OK.getStatusCode(), runResponse1.getStatus());
-
     Response runResponse2 = preventConcurrentResource.startRun(runRequest);
-    assertEquals(Status.BAD_REQUEST.getStatusCode(), runResponse2.getStatus());
-
-    String errorMessage = ((Map<String, String>) runResponse2.getEntity()).get("message");
-    assertTrue(errorMessage.contains("is locked, in use by run"));
+    assertErrorBody(runResponse2, Status.CONFLICT);
+    assertTrue(errorMessage(runResponse2).contains("is locked, in use by run"));
   }
 
   @Test
@@ -181,7 +184,56 @@ public class LucilleResourceTest {
     RunRequest runRequest = new RunRequest();
     runRequest.setConfigId("invalid-config-id");
     Response response = lucilleResource.startRun(runRequest);
-    assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+    assertErrorBody(response, Status.NOT_FOUND);
+  }
+
+  @Test
+  public void testStartRun_MissingBodyOrConfigId() {
+    assertErrorBody(lucilleResource.startRun(null), Status.BAD_REQUEST);
+    assertErrorBody(lucilleResource.startRun(new RunRequest()), Status.BAD_REQUEST);
+    RunRequest blank = new RunRequest();
+    blank.setConfigId("  ");
+    assertErrorBody(lucilleResource.startRun(blank), Status.BAD_REQUEST);
+  }
+
+  @Test
+  public void testStartRun_UnexpectedFailureIs500() throws Exception {
+    RunnerManager mockManager = mock(RunnerManager.class);
+    when(mockManager.runWithConfig(anyString(), anyString(), anyBoolean())).thenThrow(new RuntimeException("boom"));
+    RunRequest runRequest = new RunRequest();
+    runRequest.setConfigId("any");
+    Response response = new LucilleResource(mockManager).startRun(runRequest);
+    assertErrorBody(response, Status.INTERNAL_SERVER_ERROR);
+    // the internal message is logged, not returned
+    assertFalse(errorMessage(response).contains("boom"));
+  }
+
+  @Test
+  public void testCreateConfig_AtCapacityIs409() throws Exception {
+    RunnerManager mockManager = mock(RunnerManager.class);
+    when(mockManager.createConfig(any())).thenThrow(new ConfigConflictException("RunnerManager has reached capacity"));
+    assertErrorBody(new LucilleResource(mockManager).createConfig(MINIMAL_HOCON), Status.CONFLICT);
+  }
+
+  @Test
+  public void testCreateConfig_UnparseableIs400() {
+    assertErrorBody(lucilleResource.createConfig("{ not valid"), Status.BAD_REQUEST);
+  }
+
+  // every error response is Dropwizard's ErrorMessage: {"code", "message"}, with code equal to the HTTP status
+  private static void assertErrorBody(Response response, Status expected) {
+    assertEquals(expected.getStatusCode(), response.getStatus());
+    assertEquals("application/json", response.getMediaType().toString());
+    assertTrue(response.getEntity() instanceof ErrorMessage);
+    ErrorMessage body = (ErrorMessage) response.getEntity();
+    assertEquals(expected.getStatusCode(), body.getCode().intValue());
+    assertNotNull(body.getMessage());
+    JsonNode json = Jackson.newObjectMapper().valueToTree(body);
+    assertEquals(Set.of("code", "message"), Set.copyOf(json.properties().stream().map(Map.Entry::getKey).toList()));
+  }
+
+  private static String errorMessage(Response response) {
+    return ((ErrorMessage) response.getEntity()).getMessage();
   }
 
   @Test
@@ -276,7 +328,7 @@ public class LucilleResourceTest {
   @Test
   public void testGetRunById_NotFound() {
     Response response = lucilleResource.getRunById("non-existent-run-id");
-    assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+    assertErrorBody(response, Status.NOT_FOUND);
   }
 
   @Test
