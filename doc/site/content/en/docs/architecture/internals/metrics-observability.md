@@ -179,6 +179,17 @@ When a worker finds its indexer queue full, it also logs a warning, at most once
 ... Indexer queue: 14 docs waited for space, lowest remaining capacity 9871.
 ```
 
+## Storage Client Metrics
+
+`S3StorageClient` and `AzureStorageClient` time the requests they make to list a path. The names have no prefix. A storage client isn't created for a run, connector, or pipeline, so every S3 or Azure client in the JVM adds to the same metrics, including those of several FileConnectors.
+
+| Metric Name | Type | Registered by | Meaning |
+|-------------|------|---------------|---------|
+| `storageClient.s3.listTime` | Timer | `S3StorageClient` | Time spent fetching each page of a listing, a `ListObjectsV2` request, including the SDK's own retries. A request that throws isn't recorded. |
+| `storageClient.s3.pagesPerDirectory` | Histogram | `S3StorageClient` | Pages fetched for each listing: one directory in a hierarchical traversal, or the whole path in a flat one. A listing cut short by `traversal.maxDocuments` counts only the pages fetched. |
+| `storageClient.azure.listTime` | Timer | `AzureStorageClient` | As `storageClient.s3.listTime`, for each page of a blob listing. |
+| `storageClient.azure.pagesPerDirectory` | Histogram | `AzureStorageClient` | As `storageClient.s3.pagesPerDirectory`. |
+
 ## The WorkerPool Watcher Thread
 
 The `WorkerPool` starts a scheduled watcher that runs every 500ms:

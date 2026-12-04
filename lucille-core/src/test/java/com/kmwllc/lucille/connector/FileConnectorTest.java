@@ -40,6 +40,7 @@ import org.apache.commons.io.FileUtils;
 import java.nio.file.attribute.FileTime;
 import org.junit.After;
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.jupiter.api.parallel.Execution;
@@ -990,6 +991,142 @@ public class FileConnectorTest {
     }
   }
 
+  // A root that exists but lists nothing (e.g. emptied by a failed sync) fails the run like a missing one, and a real
+  // deletion afterwards is still tombstoned.
+  @Test
+  public void testEmptyRootDoesNotTombstoneOrDeleteState() throws Exception {
+    File root = tempFolder.newFolder("emptied");
+    File aside = tempFolder.newFolder("aside");
+    Files.writeString(new File(root, "file1.txt").toPath(), "Content 1");
+    Files.writeString(new File(root, "file2.txt").toPath(), "Content 2");
+
+    try {
+      Config config = tombstoneConfig(root);
+      assertEquals(2, runOnce(config, new TestMessenger()).size());
+
+      // renaming keeps the modification times, so the files look unchanged when they come back
+      for (String name : List.of("file1.txt", "file2.txt")) {
+        assertTrue(new File(root, name).renameTo(new File(aside, name)));
+      }
+      TestMessenger emptyRun = new TestMessenger();
+      ConnectorException e = assertThrows(ConnectorException.class, () -> runOnce(config, emptyRun));
+      assertTrue(e.getMessage(), e.getMessage().contains("found no files"));
+      assertEquals(0, emptyRun.getDocsSentForProcessing().size());
+
+      for (String name : List.of("file1.txt", "file2.txt")) {
+        assertTrue(new File(aside, name).renameTo(new File(root, name)));
+      }
+      assertEquals(0, runOnce(config, new TestMessenger()).size());
+
+      Files.delete(new File(root, "file2.txt").toPath());
+      List<Document> tombstones = runOnce(config, new TestMessenger());
+      assertEquals(1, tombstones.size());
+      assertTrue(tombstones.get(0).getBoolean(FileConnector.EXPIRED));
+    } finally {
+      FileUtils.deleteDirectory(STATE_DIR);
+    }
+  }
+
+  // walkFileTree doesn't follow a symlinked root, so the traversal would see only the link itself
+  @Test
+  public void testSymlinkedRootDoesNotTombstoneOrDeleteState() throws Exception {
+    File root = tempFolder.newFolder("target");
+    Files.writeString(new File(root, "file1.txt").toPath(), "Content 1");
+    Files.writeString(new File(root, "file2.txt").toPath(), "Content 2");
+    java.nio.file.Path link = new File(tempFolder.getRoot(), "link").toPath();
+    try {
+      Files.createSymbolicLink(link, root.toPath());
+    } catch (UnsupportedOperationException | IOException e) {
+      Assume.assumeNoException("symlinks aren't available here", e);
+    }
+
+    try {
+      Config config = tombstoneConfig(root);
+      assertEquals(2, runOnce(config, new TestMessenger()).size());
+
+      Config linkConfig = tombstoneConfig(link.toFile());
+      TestMessenger linkRun = new TestMessenger();
+      ConnectorException e = assertThrows(ConnectorException.class, () -> runOnce(linkConfig, linkRun));
+      assertTrue(e.getCause().getMessage(), e.getCause().getMessage().contains("symbolic link"));
+      assertEquals(0, linkRun.getDocsSentForProcessing().size());
+
+      assertEquals(0, runOnce(config, new TestMessenger()).size());
+    } finally {
+      FileUtils.deleteDirectory(STATE_DIR);
+    }
+  }
+
+  // only a link to a directory is rejected; a link to a file is read through the link
+  @Test
+  public void testSymlinkToFileRootIsPublished() throws Exception {
+    File target = tempFolder.newFile("target.txt");
+    Files.writeString(target.toPath(), "Content");
+    java.nio.file.Path link = new File(tempFolder.getRoot(), "link.txt").toPath();
+    try {
+      Files.createSymbolicLink(link, target.toPath());
+    } catch (UnsupportedOperationException | IOException e) {
+      Assume.assumeNoException("symlinks aren't available here", e);
+    }
+
+    try {
+      List<Document> docs = runOnce(tombstoneConfig(link.toFile()), new TestMessenger());
+      assertEquals(1, docs.size());
+      assertEquals("Content", new String(docs.get(0).getBytes(FileConnector.CONTENT)));
+    } finally {
+      FileUtils.deleteDirectory(STATE_DIR);
+    }
+  }
+
+  // with moveToAfterProcessing, an empty path is the normal state between runs, not a sign of a wrong path
+  @Test
+  public void testEmptyDropFolderWithStateSucceeds() throws Exception {
+    File inbox = tempFolder.newFolder("inbox");
+    File done = tempFolder.newFolder("done");
+    Files.writeString(new File(inbox, "a.txt").toPath(), "a");
+
+    try {
+      Config config = tombstoneConfig(inbox)
+          .withValue("fileOptions.moveToAfterProcessing", ConfigValueFactory.fromAnyRef(done.toURI().toString()));
+
+      assertEquals(1, runOnce(config, new TestMessenger()).size());
+      assertTrue(new File(done, "a.txt").exists());
+
+      // the inbox is now empty, and the run still succeeds
+      runOnce(config, new TestMessenger());
+    } finally {
+      FileUtils.deleteDirectory(STATE_DIR);
+    }
+  }
+
+  @Test
+  public void testEmptyPathsWithStateFails() {
+    Config config = ConfigFactory.parseResourcesAnySyntax("FileConnectorTest/emptyState.conf")
+        .withValue("paths", ConfigValueFactory.fromIterable(List.of()))
+        .withValue("state.connectionString", ConfigValueFactory.fromAnyRef("jdbc:h2:mem:emptyPathsState"));
+
+    IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> new FileConnector(config));
+    assertTrue(e.getMessage(), e.getMessage().contains("paths can't be empty when state is enabled"));
+  }
+
+  // a cloud prefix that matches nothing (a typo, the wrong bucket) lists without error, so only the count catches it
+  @Test
+  public void testCloudPathThatListsNothingDoesNotTombstone() throws Exception {
+    List<String> keys = List.of("dir0/file0.txt", "dir1/file1.txt", "dir1/file2.txt");
+    List<String> paths = List.of("tree://bucket/");
+
+    for (Map<String, Object> settings : List.of(Map.<String, Object>of(), Map.<String, Object>of("threadsPerPath", 4))) {
+      String database = "listsNothing" + settings.size();
+      assertEquals(3, publishedDocuments(treeStateConfig(keys, paths, settings, database)).size());
+
+      ConnectorException e = assertThrows(ConnectorException.class,
+          () -> publishedDocuments(treeStateConfig(List.of(), paths, settings, database)));
+      assertTrue(e.getMessage(), e.getMessage().contains("found no files"));
+
+      // state was kept: nothing is republished or tombstoned
+      assertEquals(List.of(), publishedDocuments(treeStateConfig(keys, paths, settings, database)));
+    }
+  }
+
   // An archive entry whose name is not a valid URI (here, it contains a space) is tombstoned like any other file once the
   // archive is deleted. It used to make listing the expired files throw, and every tombstone of that run was then lost.
   @Test
@@ -1004,12 +1141,14 @@ public class FileConnectorTest {
     }
     File plainFile = new File(root, "plain.txt");
     Files.writeString(plainFile.toPath(), "plain");
+    // a traversal that finds nothing fails rather than tombstoning
+    Files.writeString(new File(root, "kept.txt").toPath(), "kept");
 
     try {
       Config config = tombstoneConfig(root)
           .withValue("fileOptions.handleArchivedFiles", ConfigValueFactory.fromAnyRef(true));
 
-      assertEquals(3, runOnce(config, new TestMessenger()).size());
+      assertEquals(4, runOnce(config, new TestMessenger()).size());
 
       Files.delete(zipFile.toPath());
       Files.delete(plainFile.toPath());

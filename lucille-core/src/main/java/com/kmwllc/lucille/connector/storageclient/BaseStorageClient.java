@@ -239,6 +239,71 @@ public abstract class BaseStorageClient implements StorageClient {
   }
 
   /**
+   * A directory in a hierarchical traversal, as given to {@link #onDirectory(DirectoryContext)} and
+   * {@link #afterDirectory(DirectoryContext)}.
+   */
+  public static final class DirectoryContext {
+
+    private final URI uri;
+    private final String prefix;
+    private final TraversalParams params;
+    private final int depth;
+
+    DirectoryContext(URI uri, String prefix, TraversalParams params, int depth) {
+      this.uri = uri;
+      this.prefix = prefix;
+      this.params = params;
+      this.depth = depth;
+    }
+
+    /**
+     * @return The directory's URI, which <code>pathsToSkip</code> is compared against. For the start of the traversal, the
+     * traversal's URI.
+     */
+    public URI getURI() {
+      return uri;
+    }
+
+    /**
+     * @return The directory's key, as given to {@link #listDirectory(String, TraversalParams)}. For the start of the
+     * traversal this may be a raw prefix rather than a directory.
+     */
+    public String getPrefix() {
+      return prefix;
+    }
+
+    /**
+     * @return Parameters for the traversal.
+     */
+    public TraversalParams getParams() {
+      return params;
+    }
+
+    /**
+     * @return How many levels below the start of the traversal the directory is. 0 for the start.
+     */
+    public int getDepth() {
+      return depth;
+    }
+
+    /**
+     * @return Whether this is the start of the traversal.
+     */
+    public boolean isStart() {
+      return depth == 0;
+    }
+
+    // each traversal thread lists with its own params, whichever thread found the directory
+    DirectoryContext withParams(TraversalParams threadParams) {
+      return new DirectoryContext(uri, prefix, threadParams, depth);
+    }
+
+    DirectoryContext child(String childPrefix, URI childURI) {
+      return new DirectoryContext(childURI, childPrefix, params, depth + 1);
+    }
+  }
+
+  /**
    * One result of a listing: a file, whose reference is only built when the traversal reaches it, or a child directory.
    */
   public static final class ListingEntry {
@@ -331,12 +396,36 @@ public abstract class BaseStorageClient implements StorageClient {
    * start of the traversal when its path names a directory, meaning it is empty or ends in '/'. Called from several threads
    * when <code>threadsPerPath</code> is above 1. Not called for a flat listing, which sees no directories.
    *
+   * @param directory The directory.
+   * @return Whether to descend. By default, what {@link #onDirectory(URI, TraversalParams)} returns.
+   */
+  protected DirectoryVerdict onDirectory(DirectoryContext directory) {
+    return onDirectory(directory.getURI(), directory.getParams());
+  }
+
+  /**
+   * Called by the default {@link #onDirectory(DirectoryContext)}.
+   *
    * @param directory The directory's URI.
    * @param params Parameters for the traversal.
    * @return Whether to descend. By default, always {@link DirectoryVerdict#DESCEND}.
+   * @deprecated Override {@link #onDirectory(DirectoryContext)}, which also gives the directory's key and depth.
    */
+  @Deprecated
   protected DirectoryVerdict onDirectory(URI directory, TraversalParams params) {
     return DirectoryVerdict.DESCEND;
+  }
+
+  /**
+   * Called once a hierarchical traversal has published a directory's own files, before it descends into the directory's
+   * children. Called for every directory listed, including the start of the traversal. Not called for a skipped
+   * directory, for one whose listing was cut short by <code>maxDocuments</code> or a failure, or for a flat listing.
+   * Called from several threads when <code>threadsPerPath</code> is above 1, and an exception it throws fails the
+   * traversal. Does nothing by default.
+   *
+   * @param directory The directory.
+   */
+  protected void afterDirectory(DirectoryContext directory) {
   }
 
   /**
@@ -346,10 +435,10 @@ public abstract class BaseStorageClient implements StorageClient {
    *
    * @param prefix The directory's key.
    * @return The keys of the child directories, in listing order. <code>pathsToSkip</code> and {@link #onDirectory} have not
-   * been applied to them.
+   * been applied to them, and {@link #afterDirectory} isn't called.
    */
   protected final List<String> traverseOneDirectory(String prefix, Publisher publisher, TraversalParams params, FileStateTracker stateMgr) {
-    return publishEntries(listDirectory(prefix, params), publisher, params, stateMgr, () -> false);
+    return publishEntries(listDirectory(prefix, params), publisher, params, stateMgr, () -> false).directories;
   }
 
   /**
@@ -390,15 +479,16 @@ public abstract class BaseStorageClient implements StorageClient {
       throws ConnectorException {
     // Without a trailing '/' the start is a raw prefix, not a directory: "logs" also covers "logs-old/". A pathsToSkip
     // entry for "logs/" is applied when the listing returns that as a child, and must not end the whole traversal.
-    if ((start.isEmpty() || start.endsWith("/")) && verdictFor(params.getURI(), params) == DirectoryVerdict.SKIP) {
+    DirectoryContext startDirectory = new DirectoryContext(params.getURI(), start, params, 0);
+    if ((start.isEmpty() || start.endsWith("/")) && verdictFor(startDirectory) == DirectoryVerdict.SKIP) {
       log.info("Not traversing '{}': the directory is skipped.", params.getURI());
       return;
     }
 
     if (params.getThreadsPerPath() == 1) {
-      descendSequentially(start, publisher, params, stateMgr, limitReached);
+      descendSequentially(startDirectory, publisher, stateMgr, limitReached);
     } else {
-      new ParallelDescent(start, publisher, params, stateMgr, limitReached).run();
+      new ParallelDescent(startDirectory, publisher, params, stateMgr, limitReached).run();
     }
   }
 
@@ -410,17 +500,32 @@ public abstract class BaseStorageClient implements StorageClient {
     return params.getThreadsPerPath() == 1 && params.getPathsToSkip().isEmpty() ? defaultListingMode() : ListingMode.HIERARCHICAL;
   }
 
-  private DirectoryVerdict verdictFor(URI directory, TraversalParams params) {
-    return isSkippedDirectory(directory, params) ? DirectoryVerdict.SKIP : onDirectory(directory, params);
+  private DirectoryVerdict verdictFor(DirectoryContext directory) {
+    return isSkippedDirectory(directory.getURI(), directory.getParams()) ? DirectoryVerdict.SKIP : onDirectory(directory);
+  }
+
+  private static final class ListingResult {
+    private final List<String> directories;
+    // false when the stop condition ended the listing early
+    private final boolean complete;
+
+    private ListingResult(List<String> directories, boolean complete) {
+      this.directories = directories;
+      this.complete = complete;
+    }
   }
 
   // Publishes the files in the listing and returns its directories. A file is reached only if the limit wasn't.
-  private List<String> publishEntries(Stream<ListingEntry> listing, Publisher publisher, TraversalParams params, FileStateTracker stateMgr,
+  private ListingResult publishEntries(Stream<ListingEntry> listing, Publisher publisher, TraversalParams params, FileStateTracker stateMgr,
       BooleanSupplier stop) {
     List<String> directories = new ArrayList<>();
+    boolean[] stopped = {false};
 
     try (Stream<ListingEntry> entries = listing) {
-      entries.takeWhile(entry -> !stop.getAsBoolean()).forEachOrdered(entry -> {
+      entries.takeWhile(entry -> {
+        stopped[0] = stop.getAsBoolean();
+        return !stopped[0];
+      }).forEachOrdered(entry -> {
         if (entry.isDirectory()) {
           directories.add(entry.name);
         } else {
@@ -432,35 +537,45 @@ public abstract class BaseStorageClient implements StorageClient {
       });
     }
 
-    return directories;
+    return new ListingResult(directories, !stopped[0]);
   }
 
-  // Returns the children to descend into. The visited set guards against a provider returning a prefix as its own descendant.
-  private List<String> childrenToDescend(List<String> children, Set<String> visited, TraversalParams params) {
-    List<String> toDescend = new ArrayList<>();
+  // Lists the directory, publishes its files and returns the children to descend into.
+  private List<DirectoryContext> visitDirectory(DirectoryContext directory, Set<String> visited, Publisher publisher,
+      FileStateTracker stateMgr, BooleanSupplier stop) {
+    TraversalParams params = directory.getParams();
+    ListingResult listed = publishEntries(listDirectory(directory.getPrefix(), params), publisher, params, stateMgr, stop);
+    if (!listed.complete) {
+      return List.of();
+    }
 
-    for (String child : children) {
+    afterDirectory(directory);
+
+    // The visited set guards against a provider returning a prefix as its own descendant.
+    List<DirectoryContext> toDescend = new ArrayList<>();
+    for (String child : listed.directories) {
       if (!visited.add(child)) {
         log.warn("Directory '{}' of '{}' was already visited in this traversal, so it isn't visited again.", child, params.getURI());
-      } else if (verdictFor(directoryURI(child, params), params) == DirectoryVerdict.DESCEND) {
-        toDescend.add(child);
+      } else {
+        DirectoryContext childDirectory = directory.child(child, directoryURI(child, params));
+        if (verdictFor(childDirectory) == DirectoryVerdict.DESCEND) {
+          toDescend.add(childDirectory);
+        }
       }
     }
 
     return toDescend;
   }
 
-  private void descendSequentially(String start, Publisher publisher, TraversalParams params, FileStateTracker stateMgr, BooleanSupplier limitReached) {
+  private void descendSequentially(DirectoryContext start, Publisher publisher, FileStateTracker stateMgr, BooleanSupplier limitReached) {
     Set<String> visited = ConcurrentHashMap.newKeySet();
-    visited.add(start);
+    visited.add(start.getPrefix());
 
-    Deque<String> stack = new ArrayDeque<>();
+    Deque<DirectoryContext> stack = new ArrayDeque<>();
     stack.push(start);
 
     while (!stack.isEmpty() && !limitReached.getAsBoolean()) {
-      String prefix = stack.pop();
-      List<String> children = publishEntries(listDirectory(prefix, params), publisher, params, stateMgr, limitReached);
-      List<String> toDescend = childrenToDescend(children, visited, params);
+      List<DirectoryContext> toDescend = visitDirectory(stack.pop(), visited, publisher, stateMgr, limitReached);
 
       // so that the first child listed is the next one visited
       for (int i = toDescend.size() - 1; i >= 0; i--) {
@@ -481,7 +596,7 @@ public abstract class BaseStorageClient implements StorageClient {
     private final BooleanSupplier limitReached;
 
     private final Set<String> visited = ConcurrentHashMap.newKeySet();
-    private final LinkedBlockingDeque<String> queue = new LinkedBlockingDeque<>();
+    private final LinkedBlockingDeque<DirectoryContext> queue = new LinkedBlockingDeque<>();
     // directories queued or being processed. A directory's children are counted before it is uncounted, so this is only
     // zero when the descent is complete.
     private final AtomicInteger pending = new AtomicInteger();
@@ -491,7 +606,8 @@ public abstract class BaseStorageClient implements StorageClient {
     private volatile boolean finishing = false;
     private volatile boolean aborted = false;
 
-    private ParallelDescent(String start, Publisher publisher, TraversalParams params, FileStateTracker stateMgr, BooleanSupplier limitReached) {
+    private ParallelDescent(DirectoryContext start, Publisher publisher, TraversalParams params, FileStateTracker stateMgr,
+        BooleanSupplier limitReached) {
       this.publisher = publisher;
       this.params = params;
       this.stateMgr = stateMgr;
@@ -500,7 +616,7 @@ public abstract class BaseStorageClient implements StorageClient {
           .namingPattern(ThreadNameUtils.createName("DirectoryTraversal") + "-%d")
           .build());
 
-      visited.add(start);
+      visited.add(start.getPrefix());
       pending.incrementAndGet();
       queue.add(start);
     }
@@ -573,9 +689,9 @@ public abstract class BaseStorageClient implements StorageClient {
         TraversalParams threadParams = params.withOwnFileHandlers();
 
         while (!finishing && !limitReached.getAsBoolean() && pending.get() > 0) {
-          String prefix = queue.pollFirst(IDLE_POLL_MILLIS, TimeUnit.MILLISECONDS);
-          if (prefix != null) {
-            processDirectory(prefix, threadParams);
+          DirectoryContext directory = queue.pollFirst(IDLE_POLL_MILLIS, TimeUnit.MILLISECONDS);
+          if (directory != null) {
+            processDirectory(directory.withParams(threadParams));
           }
         }
       } catch (Throwable t) {
@@ -592,12 +708,12 @@ public abstract class BaseStorageClient implements StorageClient {
       }
     }
 
-    private void processDirectory(String prefix, TraversalParams threadParams) {
+    private void processDirectory(DirectoryContext directory) {
       try {
-        List<String> children = publishEntries(listDirectory(prefix, threadParams), publisher, threadParams, stateMgr,
+        List<DirectoryContext> toDescend = visitDirectory(directory, visited, publisher, stateMgr,
             () -> finishing || limitReached.getAsBoolean());
 
-        for (String child : childrenToDescend(children, visited, threadParams)) {
+        for (DirectoryContext child : toDescend) {
           pending.incrementAndGet();
           // at the front, so the queue stays small by finishing a subtree before starting another
           queue.addFirst(child);
@@ -699,18 +815,13 @@ public abstract class BaseStorageClient implements StorageClient {
   /**
    * Returns whether the provided URI, which represents a directory in some storage provider, is a directory
    * that should be skipped and not traversed at all, based on the <code>pathsToSkip</code> in <code>params</code>.
+   * See {@link TraversalParams#isPathExcluded(URI)}.
    * @param directoryURI A URI representing a directory (or the notion of a directory) in a storage provider.
    * @param params Parameters for a traversal.
    * @return Whether the directory at the provided URI ought to be skipped.
    */
   protected boolean isSkippedDirectory(URI directoryURI, TraversalParams params) {
-    String normalized = ensureTrailingSlash(directoryURI.toString());
-    return params.getPathsToSkip().stream()
-        .anyMatch(skipDir -> ensureTrailingSlash(skipDir.toString()).equals(normalized));
-  }
-
-  private static String ensureTrailingSlash(String s) {
-    return s.endsWith("/") ? s : s + "/";
+    return params.isPathExcluded(directoryURI);
   }
 
   @Override
@@ -768,7 +879,7 @@ public abstract class BaseStorageClient implements StorageClient {
       if (params.getHandleCompressedFiles() && isSupportedCompressedFileType(fullPath.toString())) {
         // unzip the file, compressorStream will be closed when try block is exited
         try (BufferedInputStream bis = new BufferedInputStream(fileReference.getContentStream(params));
-            CompressorInputStream compressorStream = new CompressorStreamFactory().createCompressorInputStream(bis)) {
+            CompressorInputStream compressorStream = new CompressorStreamFactory(true).createCompressorInputStream(bis)) {
           // we can remove the last extension from path knowing before we confirmed that it has a compressed extension
           String decompressedPath = FilenameUtils.removeExtension(fullPath.toString());
           String resolvedExtension = FilenameUtils.getExtension(decompressedPath);
