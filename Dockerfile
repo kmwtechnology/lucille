@@ -59,7 +59,8 @@ ENTRYPOINT ["/lucille/docker-entrypoint.sh"]
 
 # ---------------------------------------------------------------------------------------------------
 # all: lucille-core + every component plugin (Solr, OpenSearch, Elasticsearch, Pinecone, Weaviate,
-# Parquet, Tika, OCR, Jlama, entity-extraction, video). Larger image, lowest barrier to entry.
+# Parquet, Tika, OCR, Jlama, entity-extraction, video), plus the PostgreSQL, MySQL, MariaDB and SQL Server
+# JDBC drivers.
 #
 # Note: this image is large (lucille-video bundles native ffmpeg/OpenCV for every platform) and is
 # tied to one CPU architecture, because lucille-jlama resolves its native library to the architecture
@@ -85,6 +86,25 @@ ENV DROPWIZARD_CONF="/lucille/conf/api.yml"
 # Only used with LUCILLE_ROLE=api
 EXPOSE 8080
 COPY lucille-all/target/lib/ /lucille/lib/
+
+# JDBC drivers: the newest release of each at build time
+USER root
+RUN set -eu; \
+    repo=https://repo1.maven.org/maven2; \
+    fetch() { \
+      path=$1; artifact=${path##*/}; \
+      version=$(curl -fsSL "$repo/$path/maven-metadata.xml" \
+        | sed -n 's:.*<version>\(.*\)</version>.*:\1:p' | grep -E "$2" | sort -V | tail -n 1); \
+      [ -n "$version" ]; \
+      jar="$artifact-$version.jar"; \
+      curl -fsSL -o "/lucille/lib/$jar" "$repo/$path/$version/$jar"; \
+      echo "$(curl -fsSL "$repo/$path/$version/$jar.sha1" | cut -c1-40)  /lucille/lib/$jar" | sha1sum -c -; \
+    }; \
+    fetch org/postgresql/postgresql '^[0-9]+\.[0-9]+\.[0-9]+$'; \
+    fetch com/mysql/mysql-connector-j '^[0-9]+\.[0-9]+\.[0-9]+$'; \
+    fetch org/mariadb/jdbc/mariadb-java-client '^[0-9]+\.[0-9]+\.[0-9]+$'; \
+    fetch com/microsoft/sqlserver/mssql-jdbc '^[0-9]+\.[0-9]+\.[0-9]+\.jre11$'
+USER lucille
 
 # ---------------------------------------------------------------------------------------------------
 # core: lucille-core and lucille-logging only. The minimal image, and the default build target (last stage in this file).
