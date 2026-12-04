@@ -9,7 +9,7 @@ description: A Connector that reads rows from a JDBC-compatible database and pub
 
 `com.kmwllc.lucille.connector.jdbc.DatabaseConnector`
 
-The `DatabaseConnector` runs a `SELECT` statement against a JDBC-compatible relational database and publishes each row as a Lucille Document. Column labels (lowercased) become field names on the Document. Columns whose value is `NULL` are not added. Character types become strings; `TINYINT`, `SMALLINT` and `INTEGER` become integers; `BIGINT` becomes a long; `DECIMAL` and `NUMERIC` values with no fractional part become longs when they fit, and other values become doubles (so they can lose precision); `DOUBLE` becomes a double; `FLOAT` and `REAL` become floats; `BOOLEAN` and `BIT` become booleans; `DATE` and `TIMESTAMP` become instants, reading the stored date and time as UTC regardless of the JVM time zone; `TIME` becomes a string such as `10:15:30`; binary types become byte arrays. A column of any other SQL type (for example `TIMESTAMP WITH TIME ZONE`, `ARRAY`, JSON or a `UUID` that the driver reports as binary) fails the run; cast it in the SQL or list it in `ignoreColumns`.
+The `DatabaseConnector` runs a `SELECT` statement against a JDBC-compatible relational database and publishes each row as a Lucille Document. Column labels (lowercased) become field names on the Document. Columns whose value is `NULL` are not added. Character types become strings; `TINYINT`, `SMALLINT` and `INTEGER` become integers; `BIGINT` becomes a long; `DECIMAL` and `NUMERIC` values with no fractional part become longs when they fit, and other values become doubles (so they can lose precision); `DOUBLE` becomes a double; `FLOAT` and `REAL` become floats; `BOOLEAN` and `BIT` become booleans; `DATE` and `TIMESTAMP` become instants, reading the stored date and time as UTC regardless of the JVM time zone; a PostgreSQL `timestamptz` becomes the instant it stores, regardless of the JVM time zone; `TIME` becomes a string such as `10:15:30`; binary types become byte arrays. A column of any other SQL type fails the run; cast it in the SQL or list it in `ignoreColumns`. This includes `ARRAY`, JSON, a `UUID` that the driver reports as binary, and `TIMESTAMP WITH TIME ZONE` on databases that store the offset (such as H2, Oracle and SQL Server), since an instant would drop the offset. An error reading any column value also fails the run, with a message naming the column and the Document.
 
 ## Basic Configuration
 
@@ -40,7 +40,7 @@ connectors: [
 | `jdbcPassword` | String | Yes | Database password. Can be `""`. Use `${?VAR}` for environment variable substitution. |
 | `sql` | String | Yes | `SELECT` statement to execute. All returned rows are published as Documents. |
 | `idField` | String | Yes | Column whose value becomes the Document ID, matched case-insensitively. If the query does not return this column, the run fails. |
-| `fetchSize` | Integer | No | JDBC fetch size hint, applied to the main query and to `otherSqls`. For MySQL, set to `Integer.MIN_VALUE` (i.e., `-2147483648`) to avoid buffering the full result set in memory. If omitted, the driver's default is used. |
+| `fetchSize` | Integer | No | JDBC fetch size hint, applied to the main query and to `otherSqls`. Set it to stream large result sets instead of buffering them in memory; see [Streaming Large Tables](#streaming-large-tables). If omitted, the driver's default is used. |
 | `preSql` | String | No | A SQL statement (INSERT, DELETE, UPDATE, or DDL) executed once before the main query. Useful for creating temp tables, acquiring locks, or seeding data. |
 | `postSql` | String | No | A SQL statement executed once after all rows have been published. Useful for cleanup, releasing locks, or writing completion markers. |
 | `otherSqls` | List\<String\> | No | Additional `SELECT` queries whose matching rows are attached to each Document as child Documents. See [Multi-Query Joins](#multi-query-joins). |
@@ -115,9 +115,13 @@ ORDER BY updated_at ASC
 
 Store the high-water mark externally (e.g., in a config file, environment variable, or the database itself) and substitute it via HOCON variable substitution.
 
-## MySQL Streaming
+## Streaming Large Tables
 
-For large MySQL tables, set `fetchSize` to avoid loading the entire result set into memory:
+Without `fetchSize`, most drivers read the whole result set into memory before the first Document is published.
+
+On PostgreSQL, any positive `fetchSize` streams the main query and each of `otherSqls`, fetching that many rows at a time. The PostgreSQL driver only streams inside a transaction, so the connector turns auto-commit off for these queries; `preSql` and `postSql` still commit on their own.
+
+On MySQL, set `fetchSize` to `Integer.MIN_VALUE`:
 
 ```hocon
 {
