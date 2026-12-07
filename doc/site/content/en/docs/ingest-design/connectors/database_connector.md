@@ -139,7 +139,7 @@ For large MySQL tables, set `fetchSize` to avoid loading the entire result set i
 | SQL Server | `com.microsoft.sqlserver.jdbc.SQLServerDriver` | `com.microsoft.sqlserver:mssql-jdbc` | Yes |
 | SQLite | `org.sqlite.JDBC` | `org.xerial:sqlite-jdbc` | No |
 | Apache Derby | `org.apache.derby.iapi.jdbc.AutoloadedDriver` | `org.apache.derby:derby` | No |
-| H2 | `org.h2.Driver` | `com.h2database:h2` | Yes |
+| H2 | `org.h2.Driver` | `com.h2database:h2` | Yes (included in `lucille-core`) |
 
 To use a driver the image doesn't include, mount its jar into `/lucille/lib`, for example `-v "$PWD/sqlite-jdbc.jar:/lucille/lib/sqlite-jdbc.jar"`.
 
