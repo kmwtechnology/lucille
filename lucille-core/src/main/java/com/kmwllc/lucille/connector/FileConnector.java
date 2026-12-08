@@ -6,7 +6,9 @@ import static com.kmwllc.lucille.connector.storageclient.StorageClientOptions.MA
 import static com.kmwllc.lucille.connector.storageclient.StorageClientOptions.THREADS_PER_PATH;
 import static com.kmwllc.lucille.connector.storageclient.StorageClientOptions.TRAVERSAL;
 
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.ConfigUtils;
+import com.kmwllc.lucille.core.Connector;
 import com.kmwllc.lucille.core.Document;
 import java.io.IOException;
 import java.net.URI;
@@ -133,6 +135,7 @@ import com.typesafe.config.Config;
  *   each handler's config as needed.</li>
  * </ul>
  */
+@AutoService(Connector.class)
 public class FileConnector extends AbstractConnector {
 
   // The document field names and config keys below are aliases. They are defined on StorageClientFields and

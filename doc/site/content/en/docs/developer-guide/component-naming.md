@@ -8,7 +8,7 @@ description: >
 
 ## Overview
 
-A component's class name is part of its public interface. Users put the fully qualified class name in a config's `class` property, see it in error messages and logs, and look it up in the docs. Names that follow a common pattern let someone who knows one component guess the name of the next. Renaming a component breaks every config that uses it, so a name is hard to change later and worth getting right from the start.
+A component's class name is part of its public interface. Users put the class name in a config's `class` property, usually as the simple name alone, see it in error messages and logs, and look it up in the docs. Because a config can name a stage or connector by its simple name, that name must be unique among all stages, or all connectors, across lucille-core and the plugins. Names that follow a common pattern let someone who knows one component guess the name of the next. Renaming a component breaks every config that uses it, so a name is hard to change later and worth getting right from the start.
 
 This page covers class names. The `name` property of a stage, which labels one stage in one pipeline, is a user's choice and has no conventions. For the names of configuration properties, see [Config Property Naming]({{< relref "docs/developer-guide/config-naming" >}}).
 

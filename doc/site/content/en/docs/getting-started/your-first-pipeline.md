@@ -197,12 +197,12 @@ Every Lucille config has three required parts:
 
 Each **connector** specifies:
 - `name` — for logging and the run summary
-- `class` — the fully qualified Java class that implements the connector
+- `class` — the Java class that implements the connector, by its simple name (`FileConnector`) or fully qualified name
 - `pipeline` — which pipeline processes this connector's output
 - Connector-specific settings (e.g., `paths` for FileConnector)
 
 Each **stage** in a pipeline specifies:
-- `class` — the fully qualified Java class that implements the stage
+- `class` — the Java class that implements the stage, by its simple name (`RenameFields`) or fully qualified name
 - `name` (optional) — for logging and per-stage metrics
 - Stage-specific parameters (e.g., `fieldMapping` for RenameFields)
 

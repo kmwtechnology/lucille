@@ -2,6 +2,7 @@ package com.kmwllc.lucille.stage;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.Document;
 import com.kmwllc.lucille.core.Stage;
@@ -25,6 +26,7 @@ import java.util.stream.Collectors;
  *   <li>values (List&lt;String&gt;) : The values to be removed from the source fields.</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class DropValues extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

@@ -1,6 +1,7 @@
 package com.kmwllc.lucille.stage;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.connector.FileConnector;
 import com.kmwllc.lucille.util.FileContentFetcher;
 import com.kmwllc.lucille.core.spec.Spec;
@@ -60,6 +61,7 @@ import org.slf4j.LoggerFactory;
  * from <code>next()</code> is skipped, and a <code>hasNext()</code> that throws stops the file and fails the parent
  * Document, along with any child already announced. Children produced before that have already been sent on.
  */
+@AutoService(Stage.class)
 public class ApplyFileHandlers extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

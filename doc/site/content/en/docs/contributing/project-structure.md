@@ -270,7 +270,7 @@ stages: [
 ]
 ```
 
-Lucille instantiates Stages, Connectors, and Indexers reflectively using the `class` property in the config. As long as the class is on the classpath and follows the expected constructor signature, it will work. There is no registration step, no plugin manifest, no service loader — just put the class on the classpath and reference it by name.
+Lucille instantiates Stages, Connectors, and Indexers reflectively using the `class` property in the config. As long as the class is on the classpath and follows the expected constructor signature, it will work when referenced by its fully qualified name. Registration is optional: annotating a Stage or Connector with `@AutoService` also lets a config use its simple class name (see [Developing Stages]({{< relref "docs/developer-guide/developing-stages#registering-a-stage" >}})).
 
 ### The classpath is the plugin mechanism
 

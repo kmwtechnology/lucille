@@ -6,6 +6,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.ConfigUtils;
 import com.kmwllc.lucille.core.Document;
@@ -70,6 +71,7 @@ import org.slf4j.LoggerFactory;
  * which can cause in undesirable results or potential JSON-related exceptions. As such, it is important to define <b>requiredParamNames</b>
  * and <b>optionalParamNames</b> very carefully!
  */
+@AutoService(Stage.class)
 public class QueryOpenSearch extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

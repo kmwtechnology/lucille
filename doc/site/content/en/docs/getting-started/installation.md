@@ -89,7 +89,7 @@ indexer {
 }
 ```
 
-Stages and connectors are always referenced by their fully-qualified `class` (e.g. `com.kmwllc.lucille.opensearch.stage.QueryOpenSearch`). Each component's documentation page lists its exact `class`, module, and Maven dependency.
+Stages and connectors are referenced by `class`, either by simple class name (e.g. `QueryOpenSearch`) or fully qualified (e.g. `com.kmwllc.lucille.opensearch.stage.QueryOpenSearch`). A simple name resolves only when the module providing the component is on the classpath. Each component's documentation page lists its exact `class`, module, and Maven dependency.
 
 > **Classpath note for command-line runs:** an indexer's block name or `indexer.type` is resolved from a service file on the classpath, so the plugin JAR must be on the runtime classpath, not just a compile dependency. Plugin modules have no `target/lib/` of their own. After a source build, `lucille-all/target/lib/` contains lucille-core, lucille-logging, every plugin, and all their dependencies (see below); when you assemble a classpath yourself, make sure the plugin JAR and its dependencies are included.
 

@@ -1,5 +1,6 @@
 package com.kmwllc.lucille.stage;
 
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.ConfigUtils;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.spec.SpecBuilder;
@@ -92,6 +93,7 @@ import org.slf4j.LoggerFactory;
  *  }
  */
 
+@AutoService(Stage.class)
 public class ChunkText extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

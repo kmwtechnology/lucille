@@ -5,6 +5,7 @@ import com.dashjoin.jsonata.Jsonata;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.DocumentException;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.spec.SpecBuilder;
@@ -40,6 +41,7 @@ import static com.dashjoin.jsonata.Jsonata.jsonata;
  *   <li>expression (String) : The Jsonata expression you want to apply to each Document.</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class ApplyJSONata extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

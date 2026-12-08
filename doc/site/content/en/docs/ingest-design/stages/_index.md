@@ -140,7 +140,7 @@ All stages share these common configuration parameters:
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `class` | String | Yes | The fully qualified class name of the Stage. |
+| `class` | String | Yes | The class name of the Stage: its simple name, such as `ExtractEntities`, or its fully qualified name, such as `com.kmwllc.lucille.stage.ExtractEntities`. A simple name must match exactly, including case. |
 | `name` | String | No | Display name used in logging and metrics. Must be unique within the pipeline. Defaults to `stage_<N>`, where N is the stage's 1-based position among the enabled stages. |
 | `enabled` | Boolean | No | Set to `false` to leave the stage out of the pipeline. Its config is still checked during pre-run validation (the stage is constructed once there), but it is not instantiated or started when the pipeline runs. Defaults to `true`. |
 | `conditions` | List | No | Conditions controlling when the Stage executes (see above). |

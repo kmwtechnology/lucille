@@ -1,5 +1,6 @@
 package com.kmwllc.lucille.stage;
 
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.ConfigUtils;
 import com.kmwllc.lucille.core.Document;
@@ -19,6 +20,7 @@ import java.util.concurrent.ThreadLocalRandom;
  *   <li>percentTrue (Integer, Optional) : Determines the rate at which "true" is selected and placed on a document. Defaults to 50.</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class AddRandomBoolean extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()
