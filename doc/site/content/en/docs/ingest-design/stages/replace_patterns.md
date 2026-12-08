@@ -27,5 +27,5 @@ The replacement is the value of `replacementField` on the Document if that field
 | `updateMode` | String | No | `overwrite`, `append`, or `skip`. Default: `overwrite`. |
 
 ```hocon
-{ class: "com.kmwllc.lucille.stage.ReplacePatterns", source: ["body"], dest: ["body_redacted"], regex: ["\\d{3}-\\d{2}-\\d{4}"], replacement: "[REDACTED]" }
+{ class: "ReplacePatterns", source: ["body"], dest: ["body_redacted"], regex: ["\\d{3}-\\d{2}-\\d{4}"], replacement: "[REDACTED]" }
 ```

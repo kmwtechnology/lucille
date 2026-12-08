@@ -49,7 +49,7 @@ connectors: [
     name: "csv-reader"
 
     # The connector implementation class
-    class: "com.kmwllc.lucille.connector.FileConnector"
+    class: "FileConnector"
 
     # Which pipeline should process this connector's documents
     pipeline: "my-pipeline"
@@ -81,7 +81,7 @@ pipelines: [
       # Stage 1: Rename "title" to "book_title"
       {
         name: "rename-title"
-        class: "com.kmwllc.lucille.stage.RenameFields"
+        class: "RenameFields"
         fieldMapping: {
           "title": "book_title"
         }
@@ -90,7 +90,7 @@ pipelines: [
       # Stage 2: Add a static field to every document
       {
         name: "add-source-tag"
-        class: "com.kmwllc.lucille.stage.SetStaticValues"
+        class: "SetStaticValues"
         staticValues: {
           source: "my-first-pipeline"
         }

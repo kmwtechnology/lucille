@@ -58,7 +58,7 @@ indexer {
 pipelines: [{
   name: "main"
   stages: [{
-    class: "com.kmwllc.lucille.elasticsearch.stage.ElasticsearchLookup"
+    class: "ElasticsearchLookup"
     elasticsearch: ${esCluster} {
       index: "reference_data"
     }

@@ -15,7 +15,7 @@ To configure a Stage, provide its `class` in the config. You can also specify a 
 ```hocon
 {
   name: "AddRandomBoolean-First"
-  class: "com.kmwllc.lucille.stage.AddRandomBoolean"
+  class: "AddRandomBoolean"
   dest: "rand_bool_1"
   percentTrue: 65
 }
@@ -80,7 +80,7 @@ The value is case-insensitive. Any other value causes an error when the stage is
 ```hocon
 {
   name: "print-1"
-  class: "com.kmwllc.lucille.stage.Print"
+  class: "Print"
   conditions: [
     { fields: ["city"], values: ["Boston", "New York"] }
   ]
@@ -91,7 +91,7 @@ The value is case-insensitive. Any other value causes an error when the stage is
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.EmbedTextOpenAI"
+  class: "EmbedTextOpenAI"
   source: "content"
   embedDocument: true
   embedChildren: false
@@ -106,7 +106,7 @@ The value is case-insensitive. Any other value causes an error when the stage is
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.EmbedTextOpenAI"
+  class: "EmbedTextOpenAI"
   source: "content"
   embedDocument: true
   embedChildren: false
@@ -123,7 +123,7 @@ The value is case-insensitive. Any other value causes an error when the stage is
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.DropDocument"
+  class: "DropDocument"
   conditions: [
     { fields: ["category"], valuesPath: "/etc/lucille/excluded-categories.txt" }
   ]

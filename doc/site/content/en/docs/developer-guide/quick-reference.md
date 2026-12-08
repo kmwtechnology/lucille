@@ -176,12 +176,12 @@ public Iterator<Document> processDocument(Document doc) throws StageException {
 ```hocon
 stages: [
   {
-    class: "com.kmwllc.lucille.stage.ChunkText"
+    class: "ChunkText"
     source: "body"
     chunkingMethod: "paragraph"
   },
   {
-    class: "com.kmwllc.lucille.stage.EmitNestedChildren"
+    class: "EmitNestedChildren"
     dropParent: true
     fieldMapping: { "title": "parent_title" }
   }
@@ -196,7 +196,7 @@ Every Stage automatically supports a `conditions` configuration block:
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.EmbedTextOpenAI"
+  class: "EmbedTextOpenAI"
   source: "text"
   conditions: [
     { fields: ["text"], operator: "must" }

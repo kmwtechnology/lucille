@@ -71,14 +71,14 @@ import org.slf4j.LoggerFactory;
  *  e.g. of paragraph chunking configuration, with a minimum size of 50 characters per chunk, followed by emitting the children
  *       documents
  *  {
- *   class: "com.kmwllc.lucille.stage.ChunkText"
+ *   class: "ChunkText"
  *   source: "text"
  *   chunkingMethod: "paragraph"
  *   preMergeMinChunkLength: 50
  *   cleanChunks: true
  *  },
  *  {
- *    class: "com.kmwllc.lucille.stage.EmitNestedChildren"
+ *    class: "EmitNestedChildren"
  *    dropParent : true # drop parent document if you do not want it to be indexed
  *  }
  *

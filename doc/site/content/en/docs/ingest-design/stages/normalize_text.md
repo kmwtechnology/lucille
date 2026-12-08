@@ -25,5 +25,5 @@ Modes (case-insensitive; any other value fails the stage at startup):
 | `updateMode` | String | No | `overwrite`, `append`, or `skip`. Default: `overwrite`. |
 
 ```hocon
-{ class: "com.kmwllc.lucille.stage.NormalizeText", source: ["title"], dest: ["title_display"], mode: "title_case" }
+{ class: "NormalizeText", source: ["title"], dest: ["title_display"], mode: "title_case" }
 ```

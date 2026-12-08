@@ -43,7 +43,7 @@ If a field is not needed by downstream stages or the search backend, remove it a
 ```hocon
 stages: [
   {
-    class: "com.kmwllc.lucille.stage.DeleteFields"
+    class: "DeleteFields"
     fields: ["raw_html", "debug_info", "internal_metadata"]
   },
   // ... remaining stages that don't need those fields
@@ -55,12 +55,12 @@ stages: [
 ```hocon
 stages: [
   {
-    class: "com.kmwllc.lucille.tika.stage.ExtractText"
+    class: "ExtractText"
     byteArrayField: "file_content"
     textField: "body"
   },
   {
-    class: "com.kmwllc.lucille.stage.DeleteFields"
+    class: "DeleteFields"
     fields: ["file_content"]
   },
   // ... remaining stages operate on "body", not the raw bytes
@@ -86,7 +86,7 @@ Every Stage supports a `conditions` block that controls whether it executes for 
 ```hocon
 stages: [
   {
-    class: "com.kmwllc.lucille.tika.stage.ExtractText"
+    class: "ExtractText"
     byteArrayField: "file_content"
     textField: "body"
     conditions: [
@@ -94,7 +94,7 @@ stages: [
     ]
   },
   {
-    class: "com.kmwllc.lucille.stage.EmbedTextOpenAI"
+    class: "EmbedTextOpenAI"
     source: "body"
     apiKey: ${OPENAI_API_KEY}
     embedDocument: true

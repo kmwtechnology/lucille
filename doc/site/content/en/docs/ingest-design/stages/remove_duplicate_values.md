@@ -20,7 +20,7 @@ Removes duplicate values from multi-valued fields. The first occurrence of each 
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.RemoveDuplicateValues"
+  class: "RemoveDuplicateValues"
   fieldMapping: {
     tags: "tags"
     authors: "unique_authors"

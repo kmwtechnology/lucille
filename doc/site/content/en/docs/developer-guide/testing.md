@@ -109,7 +109,7 @@ import com.typesafe.config.ConfigFactory;
 @Test
 public void testRenameFields() throws Exception {
     Config config = ConfigFactory.parseString(
-        "class: \"com.kmwllc.lucille.stage.RenameFields\"\n" +
+        "class: \"RenameFields\"\n" +
         "fieldMapping: { old_name: new_name }"
     );
 
@@ -257,12 +257,12 @@ Tests run outside Maven, for example from an IDE, have no fork number and use `0
 public void testCsvThroughPipeline() throws Exception {
     Config config = ConfigFactory.parseString(
         "connectors: [{" +
-        "  name: csv-conn, class: \"com.kmwllc.lucille.connector.FileConnector\"," +
+        "  name: csv-conn, class: \"FileConnector\"," +
         "  pipeline: p1, paths: [\"src/test/resources/test.csv\"]," +
         "  fileHandlers: { csv { idField: row_id } }" +
         "}]\n" +
         "pipelines: [{name: p1, stages: [" +
-        "  {class: \"com.kmwllc.lucille.stage.TrimWhitespace\", fields: [\"title\"]}" +
+        "  {class: \"TrimWhitespace\", fields: [\"title\"]}" +
         "]}]\n" +
         "indexer { class: \"com.kmwllc.lucille.indexer.NopIndexer\" }"
     );

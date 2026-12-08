@@ -21,5 +21,5 @@ If `dest` is the same as `source`, the original values are replaced by the piece
 | `trimWhitespace` | Boolean | Yes | Trim leading and trailing whitespace from each piece. |
 
 ```hocon
-{ class: "com.kmwllc.lucille.stage.SplitFieldValues", source: "tags", dest: "tags", delimiter: ",", trimWhitespace: true }
+{ class: "SplitFieldValues", source: "tags", dest: "tags", delimiter: ",", trimWhitespace: true }
 ```

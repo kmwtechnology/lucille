@@ -369,7 +369,7 @@ Add an entry to `storageClients`, keyed by your URI scheme, with `class` set to 
 ```hocon
 connectors: [{
   name: "sftp-ingest"
-  class: "com.kmwllc.lucille.connector.FileConnector"
+  class: "FileConnector"
   pipeline: "my-pipeline"
   paths: ["sftp://files.example.com/data/incoming/"]
   storageClients: {

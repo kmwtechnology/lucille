@@ -14,7 +14,7 @@ To configure a Connector, provide its `class` and (recommended) a `name` in the 
 ```hocon
 {
   name: "my-connector"
-  class: "com.kmwllc.lucille.connector.FileConnector"
+  class: "FileConnector"
   pipeline: "my-pipeline"
   docIdPrefix: "files-"
   paths: ["/data/files"]

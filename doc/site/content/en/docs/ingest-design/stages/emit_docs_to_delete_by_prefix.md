@@ -32,7 +32,7 @@ Documents not marked for deletion pass through unchanged.
 ```hocon
 {
   name: "emitDeletes"
-  class: "com.kmwllc.lucille.pinecone.stage.EmitDocsToDeleteByPrefix"
+  class: "EmitDocsToDeleteByPrefix"
   apiKey: ${PINECONE_API_KEY}
   index: "my-index"
   deletionMarker {

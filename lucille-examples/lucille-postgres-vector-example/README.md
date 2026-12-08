@@ -106,7 +106,7 @@ The sample data carries its embeddings so the example runs without an API key. I
 ```hocon
 {
   name: "embed"
-  class: "com.kmwllc.lucille.stage.EmbedTextOpenAI"
+  class: "EmbedTextOpenAI"
   source: "body"
   dest: "embeddings"
   apiKey: ${OPENAI_API_KEY}

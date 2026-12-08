@@ -51,7 +51,7 @@ If you need to see what fields and values the document had at the point of failu
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.Print"
+  class: "Print"
   conditions: [{ fields: ["id"], values: ["the-failing-doc-id"] }]
 }
 ```

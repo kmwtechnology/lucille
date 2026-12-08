@@ -30,7 +30,7 @@ Index a CSV of articles into Pinecone using the OpenAI Embeddings API.
 connectors: [
   {
     name: "article-connector"
-    class: "com.kmwllc.lucille.connector.FileConnector"
+    class: "FileConnector"
     pipeline: "embed-pipeline"
     paths: ["/data/articles.csv"]
 
@@ -48,14 +48,14 @@ pipelines: [
     stages: [
       # Combine title and body into a single text field for embedding
       {
-        class: "com.kmwllc.lucille.stage.Concatenate"
+        class: "Concatenate"
         dest: "text_to_embed"
         formatString: "{title} {body}"
         defaultInputs: { title: "", body: "" }
       },
       # Generate a vector embedding using OpenAI
       {
-        class: "com.kmwllc.lucille.stage.EmbedTextOpenAI"
+        class: "EmbedTextOpenAI"
         source: "text_to_embed"
         dest: "content_vector"
         modelName: "text-embedding-3-small"
@@ -92,7 +92,7 @@ Index PDF documents without sending data to an external API. The `EmbedTextJlama
 connectors: [
   {
     name: "pdf-connector"
-    class: "com.kmwllc.lucille.connector.FileConnector"
+    class: "FileConnector"
     pipeline: "pdf-embed-pipeline"
     paths: ["/data/pdfs"]
 
@@ -112,13 +112,13 @@ pipelines: [
     stages: [
       # Extract text from PDF bytes using Apache Tika
       {
-        class: "com.kmwllc.lucille.tika.stage.ExtractText"
+        class: "ExtractText"
         byteArrayField: "file_content"
         textField: "extracted_text"
       },
       # Generate an embedding of the whole text locally (no external API call)
       {
-        class: "com.kmwllc.lucille.jlama.stage.EmbedTextJlama"
+        class: "EmbedTextJlama"
         source: "extracted_text"
         dest: "content_vector"
         modelName: "intfloat/e5-small-v2"
@@ -150,7 +150,7 @@ Read pre-computed vector embeddings from a Parquet file (e.g., embeddings genera
 connectors: [
   {
     name: "parquet-connector"
-    class: "com.kmwllc.lucille.parquet.connector.ParquetConnector"
+    class: "ParquetConnector"
     pipeline: "vector-pipeline"
     path: "/data/embeddings.parquet"
     fileSystemUri: "file:///"
@@ -180,7 +180,7 @@ The `ChunkText` Stage splits a long text field into chunks and **attaches** each
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.ChunkText"
+  class: "ChunkText"
   source: "body"
   dest: "text"              # field name in child docs
   chunkingMethod: "sentence"
@@ -228,24 +228,24 @@ pipelines: [
     stages: [
       # Deletion Documents: delete every chunk whose parent_id is this Document's ID
       {
-        class: "com.kmwllc.lucille.stage.SetStaticValues"
+        class: "SetStaticValues"
         staticValues: { delete_by_field: "parent_id" }
         conditions: [ { fields: ["is_deleted"], values: ["true"] } ]
       },
       {
-        class: "com.kmwllc.lucille.stage.CopyFields"
+        class: "CopyFields"
         fieldMapping: { id: "delete_by_value" }
         conditions: [ { fields: ["is_deleted"], values: ["true"] } ]
       },
       # Live Documents: chunk, embed, and emit the chunks
       {
-        class: "com.kmwllc.lucille.stage.ChunkText"
+        class: "ChunkText"
         source: "body"
         dest: "text"
         conditions: [ { fields: ["is_deleted"], values: ["true"], operator: "must_not" } ]
       },
       {
-        class: "com.kmwllc.lucille.stage.EmbedTextOpenAI"
+        class: "EmbedTextOpenAI"
         source: "text"
         dest: "content_vector"
         modelName: "text-embedding-3-small"
@@ -254,7 +254,7 @@ pipelines: [
         embedChildren: true
       },
       {
-        class: "com.kmwllc.lucille.stage.EmitNestedChildren"
+        class: "EmitNestedChildren"
         dropParent: true
       }
     ]
@@ -300,7 +300,7 @@ Only generate embeddings for documents that have content, skipping short or empt
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.EmbedTextOpenAI"
+  class: "EmbedTextOpenAI"
   source: "content"
   dest: "content_vector"
   modelName: "text-embedding-3-small"
@@ -321,7 +321,7 @@ Enrich database records with LLM-generated summaries before embedding.
 connectors: [
   {
     name: "db-connector"
-    class: "com.kmwllc.lucille.connector.jdbc.DatabaseConnector"
+    class: "DatabaseConnector"
     pipeline: "enrich-embed"
     driver: "org.postgresql.Driver"
     connectionString: "jdbc:postgresql://localhost:5432/mydb"
@@ -338,7 +338,7 @@ pipelines: [
     stages: [
       # Generate a concise summary using a local Ollama model
       {
-        class: "com.kmwllc.lucille.stage.PromptOllama"
+        class: "PromptOllama"
         hostUrl: "http://localhost:11434"
         modelName: "llama3"
         systemPrompt: "Summarize the following document in 2-3 sentences. Output only a JSON object with a single field: summary."
@@ -346,7 +346,7 @@ pipelines: [
       },
       # Embed the summary
       {
-        class: "com.kmwllc.lucille.stage.EmbedTextOpenAI"
+        class: "EmbedTextOpenAI"
         source: "summary"
         dest: "summary_vector"
         modelName: "text-embedding-3-small"

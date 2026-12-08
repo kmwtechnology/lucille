@@ -22,7 +22,7 @@ All Kafka connection parameters are nested under the `kafka` key within the conn
 connectors: [
   {
     name: "kafka-source"
-    class: "com.kmwllc.lucille.connector.KafkaConnector"
+    class: "KafkaConnector"
     pipeline: "my-pipeline"
 
     kafka.bootstrapServers: "kafka1:9092,kafka2:9092"
