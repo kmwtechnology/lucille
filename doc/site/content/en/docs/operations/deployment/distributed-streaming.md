@@ -56,7 +56,7 @@ Note: this behavior applies to `WorkerIndexer` only. A standalone `Worker` subsc
 Streaming mode uses the same pipeline and Kafka configuration as distributed batch mode, with two differences:
 
 - **No `connectors` block** — external producers push documents to the Kafka source topic.
-- **No Publisher** — there is no run boundary and no completion accounting.
+- **No Publisher** — there is no run boundary and no completion accounting. `publisher.maxPendingDocs` and `publisher.queueCapacity` have no effect. A `WorkerIndexer` bounds its in-memory queues with `worker.indexerQueueCapacity` instead; see [Backpressure and Queue Sizing]({{< relref "docs/operations/deployment/production-operations#backpressure-and-queue-sizing" >}}).
 
 #### Run IDs in Streaming Mode
 

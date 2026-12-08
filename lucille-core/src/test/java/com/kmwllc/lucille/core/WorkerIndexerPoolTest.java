@@ -160,6 +160,26 @@ public class WorkerIndexerPoolTest {
     }
   }
 
+  @Test
+  public void testIndexerQueueCapacity() {
+    // unset: the default
+    WorkerIndexerPool pool = new WorkerIndexerPool(ConfigFactory.empty(), "pipeline1", true, null);
+    assertEquals(WorkerIndexer.DEFAULT_INDEXER_QUEUE_CAPACITY, pool.getIndexerQueueCapacity());
+
+    Config config = ConfigFactory.parseString("worker { indexerQueueCapacity: 250 }");
+    assertEquals(250, new WorkerIndexerPool(config, "pipeline1", true, null).getIndexerQueueCapacity());
+    // the setting is part of the worker block, so config validation accepts it
+    Worker.SPEC.validate(config.getConfig("worker"), "worker");
+
+    // a value below 1 fails when the pool is created, before any pair is started
+    for (int invalid : new int[] {0, -1}) {
+      Config invalidConfig = ConfigFactory.parseString("worker { indexerQueueCapacity: " + invalid + " }");
+      IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+          () -> new WorkerIndexerPool(invalidConfig, "pipeline1", true, null));
+      assertEquals("worker.indexerQueueCapacity must be at least 1, but is " + invalid + ".", e.getMessage());
+    }
+  }
+
   // A pool of two pairs whose WorkerIndexers are mocks, so that the order and number of the calls stop() makes can be
   // checked without Kafka. The pool is started; the caller closes the MockedConstruction.
   private static WorkerIndexerPool startPoolOfMockedPairs() throws Exception {

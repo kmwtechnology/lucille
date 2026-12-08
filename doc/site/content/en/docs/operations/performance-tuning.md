@@ -200,7 +200,7 @@ INFO Indexer: 17016 docs indexed. One minute rate: 455.07 docs/sec. Mean backend
 
 **Backend latency** (Indexer message): The mean wall time of one bulk send divided by the batch size, including retries and their backoff waits. It is a per-send figure. With `indexer.maxConcurrentBatches` above 1, sends overlap but each is still timed on its own, so ms/doc stays near the single-send latency (and rises if the backend saturates) while docs/sec goes up; the rate is then no longer about 1000 ÷ ms/doc, as it is at 1. Time the Indexer spends waiting for a free slot or for an older batch is not counted, and batches whose send failed are not sampled.
 
-**"Waiting on N docs"**: The number of documents currently in flight (published but not yet indexed or failed). If this number is consistently at `maxPendingDocs` or `queueCapacity`, the Connector is being throttled by backpressure — downstream is the bottleneck.
+**"Waiting on N docs"**: The number of documents currently in flight (published but not yet indexed or failed). If this number is consistently at `maxPendingDocs`, or (in local mode) near 2 × `queueCapacity`, the Connector is being throttled by backpressure — downstream is the bottleneck.
 
 ### Identifying the Bottleneck
 
@@ -362,11 +362,13 @@ If the Indexer is not a separate bottleneck, use WorkerIndexer to avoid the Kafk
 java -Dlog4j2.configurationFile=classpath:lucille-log4j2.xml -Dconfig.file=config.conf -cp 'target/lib/*' com.kmwllc.lucille.core.WorkerIndexer my-pipeline
 ```
 
-Each WorkerIndexer process pairs one Worker with one Indexer, communicating via an in-memory queue. Scale by adding more WorkerIndexer processes.
+Each WorkerIndexer process runs one Worker and Indexer pair per worker thread (`worker.threads`). Each pair passes documents through its own in-memory queue, sized by `worker.indexerQueueCapacity` (default 10,000). Scale by adding more WorkerIndexer processes.
 
 ---
 
 ## Backpressure Tuning
+
+Which setting applies depends on the deployment mode. See [Backpressure and Queue Sizing]({{< relref "docs/operations/deployment/production-operations#backpressure-and-queue-sizing" >}}) for a table covering every mode.
 
 ### Local Mode: Queue Capacity
 
@@ -376,9 +378,9 @@ publisher {
 }
 ```
 
-This bounds the in-memory processing and indexing queues. If the Connector publishes faster than Workers consume, `publish()` blocks when the queue is full. Increasing this allows more documents to buffer in memory (higher throughput burst capacity) at the cost of memory.
+This bounds the in-memory processing and indexing queues. If the Connector publishes faster than Workers consume, `publish()` blocks when the queue is full; if the Indexer falls behind, Workers block, which also bounds the child documents they create. Increasing this allows more documents to buffer in memory (higher throughput burst capacity) at the cost of memory. This is the setting to tune in local mode: leave `maxPendingDocs` unset there.
 
-### Distributed Mode: Max Pending Docs
+### Kafka Modes with a Runner: Max Pending Docs
 
 ```hocon
 publisher {
@@ -389,6 +391,18 @@ publisher {
 This blocks the Connector when too many documents are in flight (published but not yet terminal). Without this, a fast Connector can publish millions of documents onto Kafka before Workers process them, consuming Kafka storage and potentially causing consumer lag issues.
 
 **Rule of thumb**: Set `maxPendingDocs` to roughly 2–5× the number of documents your Workers can process per minute.
+
+This applies in external, distributed batch, and hybrid batch modes. Streaming deployments have no Publisher, so it has no effect there.
+
+### WorkerIndexer: Indexer Queue Capacity
+
+```hocon
+worker {
+  indexerQueueCapacity: 10000  # default
+}
+```
+
+This bounds the in-memory queue between each worker thread and its Indexer in a WorkerIndexer process. A worker blocks when its queue is full. Each worker thread has its own queue, so a process can hold up to `worker.threads` × `indexerQueueCapacity` queued documents. The Indexer needs only a few batches queued to stay busy, so a value of a few times `indexer.batchSize` is usually enough. A smaller queue uses less memory and means fewer records are redelivered after a crash or a rebalance, since queued documents come from Kafka records whose offsets are not yet committed.
 
 ---
 
@@ -407,7 +421,7 @@ java -Xmx4g -Dlog4j2.configurationFile=classpath:lucille-log4j2.xml -Dconfig.fil
 | Component | Memory Driver |
 |---|---|
 | Worker threads | Stage resources × number of threads (models, connections, caches) |
-| Queue capacity | `queueCapacity` × average document size |
+| Queue capacity | Local mode: about 2 × `publisher.queueCapacity` × average document size. WorkerIndexer: `worker.threads` × `worker.indexerQueueCapacity` × average document size |
 | Indexer batch | `batchSize` × average document size |
 | Document overhead | Jackson ObjectNode per document in flight |
 
@@ -420,7 +434,7 @@ java -Xmx4g -Dlog4j2.configurationFile=classpath:lucille-log4j2.xml -Dconfig.fil
 ### Reducing Memory Usage
 
 - Reduce `worker.threads` (fewer model copies)
-- Reduce `publisher.queueCapacity` (fewer buffered documents)
+- Reduce `publisher.queueCapacity` in local mode, or `worker.indexerQueueCapacity` in a WorkerIndexer (fewer buffered documents)
 - Reduce `indexer.batchSize` (smaller batches in memory)
 - Use singleton pattern for large shared resources (see Quick Reference: Threading Model)
 - Delete large fields (e.g., `file_content`) after extraction stages are done with them
@@ -555,6 +569,6 @@ During a run, track these from the periodic log messages:
 - [ ] Set `-Xmx` heap size with headroom for GC
 - [ ] In distributed mode: ensure source topic partition count >= desired Worker count
 - [ ] Set `kafka.maxPollIntervalMs` higher than your slowest document processing time and, for a standalone Indexer, at least three times its slowest bulk request including retries
-- [ ] Set `publisher.maxPendingDocs` or `publisher.queueCapacity` to prevent memory exhaustion
+- [ ] Bound documents in flight: `publisher.queueCapacity` in local mode, `publisher.maxPendingDocs` in Kafka modes with a Runner, `worker.indexerQueueCapacity` in a WorkerIndexer
 - [ ] Monitor for increasing latency over time (indicates resource pressure)
 
