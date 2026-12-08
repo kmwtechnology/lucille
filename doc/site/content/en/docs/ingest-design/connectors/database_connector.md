@@ -121,6 +121,8 @@ Without `fetchSize`, most drivers read the whole result set into memory before t
 
 On PostgreSQL, any positive `fetchSize` streams the main query and each of `otherSqls`, fetching that many rows at a time. The PostgreSQL driver only streams inside a transaction, so the connector turns auto-commit off for these queries; `preSql` and `postSql` still commit on their own.
 
+Each of these connections stays in a transaction for the whole run. While the pipeline is busy and the connector waits to publish, the sessions sit idle in transaction, so a server with `idle_in_transaction_session_timeout` set (common on managed PostgreSQL) can end them and fail the run partway through. Raise or disable that timeout for the Lucille database user, for example `ALTER ROLE lucille SET idle_in_transaction_session_timeout = 0`. The open transaction also holds back vacuum on the tables being read until the run finishes.
+
 On MySQL, set `fetchSize` to `Integer.MIN_VALUE`:
 
 ```hocon
