@@ -160,12 +160,18 @@ public class ParseDateTest {
       configValues.put("timeZoneId", zoneIdStr);
       Stage stage = factory.get(configValues);
 
-      // create a random date string in yyyy-MM-dd format and add it to a document
-      int year = random.nextInt(2023 - 1900 + 1) + 1900;
-      int month = random.nextInt(12) + 1;
-      int maxDay = LocalDate.of(year, month, 1).lengthOfMonth();
-      int day = random.nextInt(maxDay) + 1;
-      LocalDate randomDate = LocalDate.of(year, month, day);
+      // create a random date string in yyyy-MM-dd format and add it to a document; skip a date that never happened in
+      // this zone, such as 1994-12-31 in Pacific/Kiritimati (see testParseDateSkippedByTimeZone), since it can't be
+      // reconstructed
+      ZoneId zoneId = ZoneId.of(zoneIdStr);
+      LocalDate randomDate;
+      do {
+        int year = random.nextInt(2023 - 1900 + 1) + 1900;
+        int month = random.nextInt(12) + 1;
+        int maxDay = LocalDate.of(year, month, 1).lengthOfMonth();
+        int day = random.nextInt(maxDay) + 1;
+        randomDate = LocalDate.of(year, month, day);
+      } while (!randomDate.atStartOfDay(zoneId).toLocalDate().equals(randomDate));
       DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd");
       String input = randomDate.format(formatter);
       Document doc = Document.create("doc");
@@ -181,13 +187,32 @@ public class ParseDateTest {
       assertEquals(ZoneOffset.UTC, parsedOutput.getZone());
 
       // convert the UTC date to have the original time zone that the stage was configured with
-      ZonedDateTime parsedOutputInOriginalZone = parsedOutput.withZoneSameInstant(ZoneId.of(zoneIdStr));
+      ZonedDateTime parsedOutputInOriginalZone = parsedOutput.withZoneSameInstant(zoneId);
 
       // put it in yyyy-MM-dd format and make sure it matches the input provided to the stage
       // if the ParseDate logic weren't working right we could see an input like 1945-05-22 come out as 1945-05-21
       String reconstructedInput = parsedOutputInOriginalZone.format(DateTimeFormatter.ofPattern("yyyy-MM-dd"));
       assertEquals(input, reconstructedInput);
     }
+  }
+
+  @Test
+  public void testParseDateSkippedByTimeZone() throws StageException {
+    // Kiribati moved across the date line, so 1994-12-31 never happened in Pacific/Kiritimati: the clocks went from
+    // the end of 1994-12-30 (UTC-10) straight to the start of 1995-01-01 (UTC+14). A date that doesn't exist in the
+    // zone resolves to the first moment that does.
+    Map<String, Object> configValues = new HashMap<>();
+    configValues.put("class", "com.kmwllc.lucille.stage.ParseDate");
+    configValues.put("source", List.of("date"));
+    configValues.put("dest", List.of("output"));
+    configValues.put("formatStrings", List.of("yyyy-MM-dd"));
+    configValues.put("timeZoneId", "Pacific/Kiritimati");
+    Stage stage = factory.get(configValues);
+
+    Document doc = Document.create("doc");
+    doc.setField("date", "1994-12-31");
+    stage.processDocument(doc);
+    assertEquals("1994-12-31T10:00:00Z", doc.getString("output"));
   }
 
   @Test
