@@ -1036,6 +1036,14 @@ public class RunnerTest {
     assertEquals(1, run1Connector1Pipeline1Stage1Timers.get(run1Connector1Pipeline1Stage1Timers.firstKey()).getCount());
     assertEquals(1, run1Connector2Pipeline2Stage1Timers.get(run1Connector2Pipeline2Stage1Timers.firstKey()).getCount());
 
+    // the Worker times each document under {runId}.{connector}.{pipeline}.worker.docProcessingTime
+    Timer run1Connector1WorkerTimer = metrics.getTimers().get(run1ID + ".connector1.pipeline1.worker.docProcessingTime");
+    Timer run1Connector2WorkerTimer = metrics.getTimers().get(run1ID + ".connector2.pipeline2.worker.docProcessingTime");
+    assertNotNull(run1Connector1WorkerTimer);
+    assertNotNull(run1Connector2WorkerTimer);
+    assertEquals(1, run1Connector1WorkerTimer.getCount());
+    assertEquals(1, run1Connector2WorkerTimer.getCount());
+
     // metrics for the same connector/pipeline pairs are independent across multiple runs in the same JVM.
     runnerMessengerMap = Runner.runInTestMode("RunnerTest/twoConnectors.conf");
     String run2ID = runnerMessengerMap.get("connector1").getRunId();
@@ -1060,7 +1068,7 @@ public class RunnerTest {
 
     // not tested:
     // 1) other metrics collected by Stage beyond the counts in the processDocumentTime timer
-    // 2) metrics collected by Indexer, Worker, Publisher
+    // 2) metrics collected by Indexer and Publisher
   }
 
   @Test

@@ -33,7 +33,7 @@ This ensures metrics are collected separately for each connector/pipeline pair w
 | Component | Metric Name | Type |
 |-----------|-------------|------|
 | Publisher | `{prefix}.timeBetweenPublishCalls` | Timer |
-| Worker | `{prefix}.worker.docProcessingTme` | Timer |
+| Worker | `{prefix}.worker.docProcessingTime` | Timer |
 | Indexer | `{prefix}.indexer.docsIndexed` | Meter |
 | Indexer | `{prefix}.indexer.batchTimeOverSize` | Histogram |
 
@@ -80,7 +80,7 @@ The Worker measures document processing time (pipeline latency):
 
 ```java
 Timer timer = metrics.timer(metricsPrefix + Worker.METRICS_SUFFIX);
-// METRICS_SUFFIX = ".worker.docProcessingTme"
+// METRICS_SUFFIX = ".worker.docProcessingTime"
 
 // In the processing loop:
 Timer.Context context = timer.time();

@@ -54,7 +54,7 @@ class Worker implements Runnable {
       .optionalBoolean("exitOnTimeout", "enableHeartbeat", "sendFailedDocsToTopic")
       .optionalParent("retryCounter", SpecBuilder.withoutDefaults().optionalString("class").build()).build();
 
-  public static final String METRICS_SUFFIX = ".worker.docProcessingTme";
+  public static final String METRICS_SUFFIX = ".worker.docProcessingTime";
 
   private static final Logger log = LoggerFactory.getLogger(Worker.class);
   private static final Logger docLogger = LoggerFactory.getLogger("com.kmwllc.lucille.core.DocLogger");
