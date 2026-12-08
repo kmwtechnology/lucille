@@ -4,7 +4,9 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
@@ -132,6 +134,36 @@ public class ZKRetryCounterTest {
       ZKRetryCounter retry3 = new ZKRetryCounter(ConfigFactory.load("ZKRetryCounterTest/config.conf"));
 
       assertFalse(retry3.add(kafkaDoc));
+    }
+  }
+
+  @Test
+  public void testMaxRetriesCountsDeliveriesUntilRemoved() throws Exception {
+    // each counter path keeps its count between SharedCount instances, as it would in ZooKeeper; add() calls with no
+    // remove() in between stand for deliveries after a Worker crashed mid-document
+    Map<String, Integer> counts = new HashMap<>();
+    try (MockedStatic<CuratorFrameworkFactory> curatorStatic = mockStatic(CuratorFrameworkFactory.class);
+         MockedConstruction<SharedCount> sharedCount = mockConstruction(SharedCount.class, (mock, context) -> {
+          String path = (String) context.arguments().get(1);
+          when(mock.getCount()).thenAnswer(invocation -> counts.getOrDefault(path, 0));
+          doAnswer(invocation -> counts.put(path, invocation.getArgument(0))).when(mock).setCount(anyInt());
+    })) {
+      curatorStatic.when(() -> CuratorFrameworkFactory.newClient(eq("foo"), any())).thenReturn(mock(CuratorFramework.class));
+      String base = "zookeeper.connectString: foo, kafka.consumerGroupId: bar, worker.maxRetries: ";
+
+      // 0: the first delivery is processed; a delivery after a crash is not
+      ZKRetryCounter retry0 = new ZKRetryCounter(ConfigFactory.parseString(base + "0"));
+      Document doc0 = Document.create("doc0", "run");
+      assertFalse(retry0.add(doc0));
+      assertTrue(retry0.add(doc0));
+
+      // 2: the first delivery and two deliveries after crashes are processed; the next is not
+      ZKRetryCounter retry2 = new ZKRetryCounter(ConfigFactory.parseString(base + "2"));
+      Document doc2 = Document.create("doc2", "run");
+      assertFalse(retry2.add(doc2));
+      assertFalse(retry2.add(doc2));
+      assertFalse(retry2.add(doc2));
+      assertTrue(retry2.add(doc2));
     }
   }
 }

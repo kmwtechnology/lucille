@@ -46,7 +46,7 @@ import org.slf4j.LoggerFactory;
  *   <li>statusSuffix (String, Optional) : suffix to be appended to end of source field name for the status code of the fetch request.</li>
  *   <li>errorSuffix (String, Optional) : suffix to be appended to end of source field name for any errors in process.</li>
  *   <li>maxSizeBytes (Integer, Optional) : max size, in bytes, of data to be read from fetch.</li>
- *   <li>maxRetries (Integer, Optional) : max number of tries the request will be made. Defaults to 0 retries.</li>
+ *   <li>maxRetries (Integer, Optional) : number of times a failed request is retried after the first attempt. Defaults to 0.</li>
  *   <li>retryWaitDurationMs (Integer, Optional) : number of milliseconds that would be waited before retrying the request. Defaults to 100ms.</li>
  *   <li>retryMaxWaitDurationMs (Integer, Optional) : max number of milliseconds that would be waited before retrying a request. Defaults to 10000ms, 10s.</li>
  *   <li>connectionRequestTimeoutMs (Integer, Optional) : the connection request timeout in milliseconds. Defaults to 60000ms, 1m.</li>

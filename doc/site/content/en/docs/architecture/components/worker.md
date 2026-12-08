@@ -57,7 +57,10 @@ worker {
   # Has no effect in a WorkerIndexer.
   exitOnTimeout: true
 
-  # Maximum number of processing attempts for any document across all workers.
+  # Poison-pill protection (Kafka and hybrid modes): how many times a document
+  # that crashed a worker is processed again. 0 sends such a document to the
+  # dead-letter queue the next time it is delivered. A document for which a
+  # stage throws an exception is not retried; see sendFailedDocsToTopic.
   # With the default retry counter, requires zookeeper.connectString to be configured.
   # Documents exceeding this limit are routed to a dead-letter queue and
   # do not block the rest of the run. Omit to disable retry tracking entirely.
@@ -99,7 +102,11 @@ The run does not stop on a per-document failure. Individual document failures ar
 
 ### Poison Pills
 
-A "poison pill" is a document that repeatedly causes the Worker process itself to crash. If `worker.maxRetries` is configured (requires ZooKeeper), the retry counter tracks crash counts across all Worker instances. When a document exceeds the retry limit, it is routed to a dead-letter queue, and the rest of the ingest continues.
+A "poison pill" is a document that crashes the Worker process itself while it is being processed, for example by triggering a bug in native code or exhausting memory. Because the Worker stops mid-document, the failure never goes through Lucille's normal document lifecycle: no FAIL event is sent, and the document's offset is not committed. Kafka therefore delivers the document again to the next Worker, which may crash in turn. If `worker.maxRetries` is configured (with the default counter, this requires ZooKeeper), a retry counter records each of these deliveries across all Worker instances. `worker.maxRetries` is how many times such a document is processed again: with `3`, up to three more times; with `0`, never. After that, its next delivery goes to the dead-letter queue without being processed, and the rest of the ingest continues.
+
+This is separate from ordinary pipeline failures. When a stage throws an exception for a document (or an error that affects only that document, such as a `StackOverflowError`), the Worker catches it and records the failure: it sends a FAIL event and, with `worker.sendFailedDocsToTopic`, copies the document to the fail topic. It then moves on. The document is not retried, and `worker.maxRetries` does not apply.
+
+The counter cannot tell why a Worker stopped mid-document, so a Worker that stops for another reason, such as losing its connection to Kafka, also counts against the document.
 
 By default, retry counts are stored in ZooKeeper by `ZKRetryCounter`. To store them elsewhere, set `worker.retryCounter.class` to a class that implements `com.kmwllc.lucille.core.RetryCounter` and has a public constructor that takes a `Config`. The Worker passes it the full config, so the class can read its own settings from a top-level block of its own. The Worker calls the counter's `close()` when it stops, so release any connections there. If the class can't be found or created, the Worker fails at startup.
 

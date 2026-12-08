@@ -88,12 +88,16 @@ class Worker implements Runnable {
     this.localRunId = localRunId;
     this.pipeline = Pipeline.fromConfig(config, pipelineName, metricsPrefix);
     if (config.hasPath("worker.maxRetries")) {
+      int maxRetries = config.getInt("worker.maxRetries");
+      if (maxRetries < 0) {
+        throw new IllegalArgumentException("worker.maxRetries must be 0 or greater, but was " + maxRetries);
+      }
       // retries are redeliveries of a Kafka record; a local messenger never redelivers, so a counter would only cost a
       // ZooKeeper connection per worker thread
       if (messenger instanceof KafkaWorkerMessenger || messenger instanceof HybridWorkerMessenger) {
         this.counter = createRetryCounter(config);
         log.info("Retries will be tracked by {} with a configured maximum of: {}",
-            counter.getClass().getName(), config.getInt("worker.maxRetries"));
+            counter.getClass().getName(), maxRetries);
         this.trackRetries = true;
       } else {
         log.warn("worker.maxRetries is set but retries are only tracked for Kafka messengers; ignoring it.");
