@@ -29,3 +29,7 @@ For conceptual explanations of how these components work and why they are design
 - [File Ingestion]({{< relref "docs/ingest-design/cookbooks/file_ingest_cookbook" >}}) — Ingest files from local, S3, Azure, or GCS. Covers CSV, JSON, XML, incremental mode, tombstones, and Tika text extraction.
 - [Vector Search]({{< relref "docs/ingest-design/cookbooks/vector_search_cookbook" >}}) — Build end-to-end vector search pipelines: chunk text, generate embeddings, and index into Pinecone or Weaviate.
 - [RSS Ingestion]({{< relref "docs/ingest-design/cookbooks/rss_cookbook" >}}) — Ingest RSS feeds into CSV or OpenSearch, including incremental mode.
+
+## Community Contributions
+
+- [Community Contributions]({{< relref "docs/ingest-design/community-contributions" >}}) — Components contributed by the community and maintained by their authors rather than the Lucille team. They aren't managed by `lucille-bom` or included in `lucille-all`.
