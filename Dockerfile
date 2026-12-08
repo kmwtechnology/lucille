@@ -59,7 +59,8 @@ ENTRYPOINT ["/lucille/docker-entrypoint.sh"]
 
 # ---------------------------------------------------------------------------------------------------
 # all: lucille-core + every component plugin (Solr, OpenSearch, Elasticsearch, Pinecone, Weaviate,
-# Parquet, Tika, OCR, Jlama, entity-extraction, video). Larger image, lowest barrier to entry.
+# Parquet, Tika, OCR, Jlama, entity-extraction, video) + PostgreSQL, MySQL, MariaDB and SQL Server
+# JDBC drivers.
 #
 # Note: this image is large (lucille-video bundles native ffmpeg/OpenCV for every platform) and is
 # tied to one CPU architecture, because lucille-jlama resolves its native library to the architecture

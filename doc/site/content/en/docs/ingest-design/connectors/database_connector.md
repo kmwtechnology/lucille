@@ -34,7 +34,7 @@ connectors: [
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `driver` | String | Yes | JDBC driver class name. The driver JAR must be on the classpath. The driver is loaded when the connector executes, so a missing driver fails the run rather than startup. |
+| `driver` | String | Yes | JDBC driver class name. The driver JAR must be on the classpath; the `lucille-all` Docker image includes some (see [Common JDBC Drivers](#common-jdbc-drivers)). The driver is loaded when the connector executes, so a missing driver fails the run rather than startup. |
 | `connectionString` | String | Yes | JDBC connection URL. The connection is opened when the connector executes, not at startup. |
 | `jdbcUser` | String | Yes | Database username. Can be `""`. |
 | `jdbcPassword` | String | Yes | Database password. Can be `""`. Use `${?VAR}` for environment variable substitution. |
@@ -137,14 +137,17 @@ On MySQL, set `fetchSize` to `Integer.MIN_VALUE`:
 
 ## Common JDBC Drivers
 
-| Database | Driver Class | Maven Artifact |
-|---|---|---|
-| PostgreSQL | `org.postgresql.Driver` | `org.postgresql:postgresql` |
-| MySQL | `com.mysql.cj.jdbc.Driver` | `com.mysql:mysql-connector-j` |
-| SQL Server | `com.microsoft.sqlserver.jdbc.SQLServerDriver` | `com.microsoft.sqlserver:mssql-jdbc` |
-| SQLite | `org.sqlite.JDBC` | `org.xerial:sqlite-jdbc` |
-| Apache Derby | `org.apache.derby.iapi.jdbc.AutoloadedDriver` | `org.apache.derby:derby` |
-| H2 | `org.h2.Driver` | `com.h2database:h2` |
+| Database | Driver Class | Maven Artifact | In `lucille-all` image |
+|---|---|---|---|
+| PostgreSQL | `org.postgresql.Driver` | `org.postgresql:postgresql` | Yes |
+| MariaDB | `org.mariadb.jdbc.Driver` | `org.mariadb.jdbc:mariadb-java-client` | Yes |
+| MySQL | `com.mysql.cj.jdbc.Driver` | `com.mysql:mysql-connector-j` | Yes |
+| SQL Server | `com.microsoft.sqlserver.jdbc.SQLServerDriver` | `com.microsoft.sqlserver:mssql-jdbc` | Yes |
+| SQLite | `org.sqlite.JDBC` | `org.xerial:sqlite-jdbc` | No |
+| Apache Derby | `org.apache.derby.iapi.jdbc.AutoloadedDriver` | `org.apache.derby:derby` | No |
+| H2 | `org.h2.Driver` | `com.h2database:h2` | Yes (included in `lucille-core`) |
+
+To use a driver the image doesn't include, mount its jar into `/lucille/lib`, for example `-v "$PWD/sqlite-jdbc.jar:/lucille/lib/sqlite-jdbc.jar"`.
 
 ## Integration with QueryDatabase Stage
 

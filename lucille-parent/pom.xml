@@ -82,6 +82,11 @@
     <bouncycastle.version>1.84</bouncycastle.version>
     <!-- javacpp and every bytedeco preset (tesseract, leptonica, ...) must come from the same release train. -->
     <javacpp.version>1.5.12</javacpp.version>
+    <!-- JDBC drivers shipped in the lucille-all image; the database ITs and examples use the same versions. -->
+    <postgresql.version>42.7.15</postgresql.version>
+    <mysql-connector-j.version>26.10.0</mysql-connector-j.version>
+    <mariadb-java-client.version>4.0.0</mariadb-java-client.version>
+    <mssql-jdbc.version>13.6.3.jre11</mssql-jdbc.version>
     <!-- SecureRandom algorithm Solr's test framework expects the JVM to use; overridden by the windows profile -->
     <test.solr.securerandom>NativePRNG</test.solr.securerandom>
     <!-- Number of JVMs surefire spreads test classes across ("1C" = one per CPU core). Use -Dsurefire.forkCount=1
