@@ -32,10 +32,6 @@
     <maven.deploy.skip>true</maven.deploy.skip>
     <!-- Same as lucille-api (see dependencyManagement below) -->
     <jetty.version>12.1.13</jetty.version>
-    <postgresql.version>42.7.15</postgresql.version>
-    <mysql-connector-j.version>26.10.0</mysql-connector-j.version>
-    <mariadb-java-client.version>4.0.0</mariadb-java-client.version>
-    <mssql-jdbc.version>13.6.3.jre11</mssql-jdbc.version>
   </properties>
 
   <dependencyManagement>
