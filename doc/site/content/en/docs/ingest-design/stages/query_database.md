@@ -9,7 +9,7 @@ description: Executes a JDBC prepared statement using document field values and 
 
 Executes a JDBC prepared statement using document field values as parameters and merges the result onto the document. Useful for per-document database enrichment (e.g., joining a lookup table for each document mid-pipeline).
 
-The connection and prepared statement are created at startup. For each document, the first value of each field in `keyFields` is bound to the matching `?` in `sql`. If a key field is missing, the document fails. For every row returned, each column in `fieldMapping` is added to its mapped field. Values are added to any existing values, so multiple rows (or an existing field) produce a multi-valued field. SQL `NULL` values and unsupported column types are skipped. A `fieldMapping` column that is not in the result set fails the document.
+The connection and prepared statement are created at startup. For each document, the first value of each field in `keyFields` is bound to the matching `?` in `sql`. If a key field is missing, the document fails. For every row returned, each column in `fieldMapping` is added to its mapped field. Values are added to any existing values, so multiple rows (or an existing field) produce a multi-valued field. SQL `NULL` values are skipped. Column values are converted with the same type mapping as the [`DatabaseConnector`]({{< relref "docs/ingest-design/connectors/database_connector" >}}), so a PostgreSQL `timestamptz` becomes an instant. A column of an unsupported type, or an error reading a value, fails the document. A `fieldMapping` column that is not in the result set fails the document.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
