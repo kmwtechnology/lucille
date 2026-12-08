@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import com.kmwllc.lucille.connector.AbstractConnector;
 import com.kmwllc.lucille.connector.SequenceConnector;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.spec.SpecBuilder;
@@ -24,8 +25,9 @@ import org.junit.rules.TemporaryFolder;
 
 public class ComponentRegistryTest {
 
-  // the nested DropDocument below shadows this class's simple name
+  // the nested DropDocument and SleepConnector below shadow these classes' simple names
   private static final Class<?> REAL_DROP_DOCUMENT = com.kmwllc.lucille.stage.DropDocument.class;
+  private static final Class<?> REAL_SLEEP_CONNECTOR = com.kmwllc.lucille.connector.SleepConnector.class;
 
   @Rule
   public TemporaryFolder tempFolder = new TemporaryFolder();
@@ -95,7 +97,7 @@ public class ComponentRegistryTest {
   @Test
   public void testSimpleNameRegisteredTwiceIsAmbiguous() throws Exception {
     // register a second Stage named DropDocument alongside the real one
-    withExtraStageRegistrations(List.of("# a comment line", ComponentRegistryTest.DropDocument.class.getName()), () -> {
+    withExtraRegistrations(Stage.class, List.of("# a comment line", ComponentRegistryTest.DropDocument.class.getName()), () -> {
       IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
           () -> ComponentRegistry.resolve("DropDocument", Stage.class));
       assertTrue(e.getMessage(), e.getMessage().contains("ambiguous"));
@@ -108,8 +110,70 @@ public class ComponentRegistryTest {
   }
 
   @Test
+  public void testAmbiguousSimpleNameFailsStageFromConfig() throws Exception {
+    withExtraRegistrations(Stage.class, List.of(ComponentRegistryTest.DropDocument.class.getName()), () -> {
+      Config config = ConfigFactory.parseString("{class: DropDocument}");
+      IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> Stage.fromConfig(config));
+      assertTrue(e.getMessage(), e.getMessage().contains("ambiguous"));
+    });
+  }
+
+  @Test
+  public void testAmbiguousSimpleNameIsReportedByPipeline() throws Exception {
+    withExtraRegistrations(Stage.class, List.of(ComponentRegistryTest.DropDocument.class.getName()), () -> {
+      List<Config> stages = List.of(
+          ConfigFactory.parseString("{class: DropDocument, name: ambiguous}"),
+          ConfigFactory.parseString("{class: " + REAL_DROP_DOCUMENT.getName() + ", name: qualified}"));
+
+      // validation reports the ambiguous stage and accepts the fully qualified one
+      List<Exception> exceptions = Pipeline.validateStages(stages);
+      assertEquals(exceptions.toString(), 1, exceptions.size());
+      assertTrue(exceptions.get(0).getMessage(), exceptions.get(0).getMessage().contains("ambiguous"));
+
+      IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> Pipeline.fromConfig(stages, "test"));
+      assertTrue(e.getMessage(), e.getMessage().contains("ambiguous"));
+    });
+  }
+
+  @Test
+  public void testSimpleNameRegisteredTwiceIsAmbiguousForConnectors() throws Exception {
+    withExtraRegistrations(Connector.class, List.of(ComponentRegistryTest.SleepConnector.class.getName()), () -> {
+      IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+          () -> ComponentRegistry.resolve("SleepConnector", Connector.class));
+      assertTrue(e.getMessage(), e.getMessage().contains("ambiguous"));
+      assertTrue(e.getMessage(), e.getMessage().contains(REAL_SLEEP_CONNECTOR.getName()));
+      assertTrue(e.getMessage(), e.getMessage().contains(ComponentRegistryTest.SleepConnector.class.getName()));
+
+      Config config = ConfigFactory.parseString("{connectors: [{class: SleepConnector, durationMs: 1}]}");
+      IllegalArgumentException fromConfig = assertThrows(IllegalArgumentException.class, () -> Connector.fromConfig(config));
+      assertTrue(fromConfig.getMessage(), fromConfig.getMessage().contains("ambiguous"));
+
+      // validation reports the clash as an error for that connector
+      List<Exception> exceptions = Connector.getConnectorConfigExceptions(config.getConfigList("connectors").get(0), 1);
+      assertEquals(exceptions.toString(), 1, exceptions.size());
+      assertTrue(exceptions.get(0).getMessage(), exceptions.get(0).getMessage().contains("ambiguous"));
+
+      // the fully qualified name still picks one
+      Config qualified = ConfigFactory.parseString(
+          "{connectors: [{class: " + REAL_SLEEP_CONNECTOR.getName() + ", durationMs: 1}]}");
+      assertEquals(REAL_SLEEP_CONNECTOR, Connector.fromConfig(qualified).get(0).getClass());
+    });
+  }
+
+  @Test
+  public void testSameClassRegisteredTwiceIsNotAmbiguous() throws Exception {
+    // the same class listed again, as when a jar is on the classpath twice: once more in a second service file, and
+    // twice within it
+    String className = REAL_DROP_DOCUMENT.getName();
+    withExtraRegistrations(Stage.class, List.of(className, className), () -> {
+      assertEquals(REAL_DROP_DOCUMENT, ComponentRegistry.resolve("DropDocument", Stage.class));
+      assertEquals(REAL_DROP_DOCUMENT, Stage.fromConfig(ConfigFactory.parseString("{class: DropDocument}")).getClass());
+    });
+  }
+
+  @Test
   public void testRegisteredClassThatCannotLoadIsReported() throws Exception {
-    withExtraStageRegistrations(List.of("com.example.missing.Vanished"), () -> {
+    withExtraRegistrations(Stage.class, List.of("com.example.missing.Vanished"), () -> {
       ClassNotFoundException e = assertThrows(ClassNotFoundException.class,
           () -> ComponentRegistry.resolve("Vanished", Stage.class));
       assertTrue(e.getMessage(), e.getMessage().contains("registered on the classpath but could not be loaded"));
@@ -168,10 +232,11 @@ public class ComponentRegistryTest {
     void run() throws Exception;
   }
 
-  // Runs the given code with a context class loader that adds a Stage service file listing the given lines.
-  private void withExtraStageRegistrations(List<String> lines, ThrowingRunnable code) throws Exception {
+  // Runs the given code with a context class loader that adds a service file for the given base type, listing the
+  // given lines, to the ones already on the classpath.
+  private void withExtraRegistrations(Class<?> baseType, List<String> lines, ThrowingRunnable code) throws Exception {
     File root = tempFolder.newFolder();
-    Path services = root.toPath().resolve("META-INF/services/" + Stage.class.getName());
+    Path services = root.toPath().resolve("META-INF/services/" + baseType.getName());
     Files.createDirectories(services.getParent());
     Files.write(services, lines);
 
@@ -182,6 +247,20 @@ public class ComponentRegistryTest {
       code.run();
     } finally {
       thread.setContextClassLoader(original);
+    }
+  }
+
+  // A second Connector with the same simple name as com.kmwllc.lucille.connector.SleepConnector.
+  public static class SleepConnector extends AbstractConnector {
+
+    public static final Spec SPEC = SpecBuilder.connector().build();
+
+    public SleepConnector(Config config) {
+      super(config);
+    }
+
+    @Override
+    public void execute(Publisher publisher) {
     }
   }
 
