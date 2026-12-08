@@ -3,7 +3,7 @@ title: Publisher Accounting
 weight: 1
 date: 2025-06-09
 description: >
-  The Bag data structure, out-of-order event handling, the waitForCompletion loop, backpressure, and thread safety.
+  The pending-ID ledger, out-of-order event handling, the waitForCompletion loop, backpressure, and thread safety.
 ---
 
 ## Overview
@@ -15,33 +15,35 @@ The core implementation lives in `PublisherImpl`, which maintains an in-memory l
 ## The Central Data Structure: `docIdsToTrack`
 
 ```java
-private final Bag<String> docIdsToTrack = SynchronizedBag.synchronizedBag(new HashBag<>());
+private final ConcurrentHashMap<String, AtomicInteger> docIdsToTrack = new ConcurrentHashMap<>();
 ```
 
-This is the Publisher's primary ledger — a synchronized `Bag<String>` from Apache Commons Collections. Every document ID that is currently "in-flight" (published but not yet terminal) lives here.
+This is the Publisher's primary ledger: a map from each document ID that is currently "in-flight" (published but not yet terminal) to the number of times it is in flight.
 
-### Why a Bag Instead of a Set
+### Why Counts Instead of a Set
 
-A `Bag` (multiset) allows duplicate entries. This matters because the same document ID can legitimately appear multiple times in a single run. If a connector publishes two documents with ID "doc-1", the Publisher expects to receive **two** separate terminal events for that ID. With a `Set`, removing the ID after the first terminal event would leave the second document untracked. With a `Bag`, each `remove` call decrements the count by one:
+The map works as a multiset (a "Bag"): it allows the same ID more than once. This matters because the same document ID can legitimately appear multiple times in a single run. If a connector publishes two documents with ID "doc-1", the Publisher expects to receive **two** separate terminal events for that ID. With a `Set`, removing the ID after the first terminal event would leave the second document untracked. With counts, each terminal event decrements the count by one, and the entry is removed when it reaches zero:
 
 ```java
-// Two documents with same ID published → bag count is 2
-docIdsToTrack.add("doc-1");  // count: 1
-docIdsToTrack.add("doc-1");  // count: 2
+// Two documents with same ID published → count is 2
+docIdsToTrack.compute("doc-1", (k, count) -> ...);  // count: 1
+docIdsToTrack.compute("doc-1", (k, count) -> ...);  // count: 2
 
 // First terminal event → count drops to 1
-docIdsToTrack.remove("doc-1", 1);  // count: 1
+decrementOrRemove(docIdsToTrack, "doc-1");  // count: 1
 
 // Second terminal event → count drops to 0
-docIdsToTrack.remove("doc-1", 1);  // count: 0, now removed
+decrementOrRemove(docIdsToTrack, "doc-1");  // count: 0, entry removed
 ```
 
-The `SynchronizedBag` wrapper ensures thread safety since `publish()` and `handleEvent()` run on different threads.
+Every update goes through `ConcurrentHashMap.compute()`, which is atomic for a given key, so `publish()` and `handleEvent()` can update the map from different threads without further locking.
+
+Note that `docIdsToTrack.size()` counts distinct IDs, not occurrences. The pending count the Publisher reports (`numPending()`) and the `maxPendingDocs` limit both use it, so an ID that is in flight twice counts once toward them.
 
 ## The Secondary Ledger: `docIdsIndexedBeforeTracking`
 
 ```java
-private final Bag<String> docIdsIndexedBeforeTracking = SynchronizedBag.synchronizedBag(new HashBag<>());
+private final ConcurrentHashMap<String, AtomicInteger> docIdsIndexedBeforeTracking = new ConcurrentHashMap<>();
 ```
 
 This handles a race condition with child documents. When a Worker creates a child document during pipeline processing, two things happen asynchronously:
@@ -53,8 +55,8 @@ These events can arrive **out of order**. If the terminal event arrives before t
 
 ```java
 // In handleEvent(), when event.isCreate():
-if (!docIdsIndexedBeforeTracking.remove(docId, 1)) {
-    docIdsToTrack.add(docId);
+if (!decrementOrRemove(docIdsIndexedBeforeTracking, docId)) {
+    docIdsToTrack.compute(docId, (k, count) -> ...);  // add 1
 }
 ```
 
@@ -96,7 +98,7 @@ The Publisher is designed for concurrent access from two threads:
 - **Connector thread** calls `publish()` — adds IDs to `docIdsToTrack`
 - **Main thread** (in `waitForCompletion`) calls `handleEvent()` — removes IDs from `docIdsToTrack`
 
-Both methods mutate `docIdsToTrack`, which is why it must be a `SynchronizedBag`. The `publish()` method can also be called from multiple connector threads simultaneously (except in collapsing mode).
+Both methods mutate `docIdsToTrack`, which is why it must be a `ConcurrentHashMap` updated through `compute()`. The `publish()` method can also be called from multiple connector threads simultaneously (except in collapsing mode).
 
 ## The `maxPendingDocs` Backpressure Mechanism
 
@@ -111,11 +113,16 @@ In `publish()`, if the pending count exceeds the threshold, the calling thread b
 
 ```java
 if (maxPendingDocs != null) {
-    lockForPendingDocs.lock();
-    while (docIdsToTrack.size() >= maxPendingDocs) {
-        pendingDocsBelowMaxCondition.await(10, TimeUnit.SECONDS);
+    try {
+        lockForPendingDocs.lock();
+        while (docIdsToTrack.size() >= maxPendingDocs) {
+            pendingDocsBelowMaxCondition.await(10, TimeUnit.SECONDS);
+            // the run may have ended while we were waiting for room
+            checkNotClosed();
+        }
+    } finally {
+        lockForPendingDocs.unlock();
     }
-    lockForPendingDocs.unlock();
 }
 ```
 
@@ -127,7 +134,9 @@ if (docIdsToTrack.size() < maxPendingDocs) {
 }
 ```
 
-The 10-second timeout on `await()` is a safety net — if a signal is somehow missed, the thread will re-check the condition periodically.
+The 10-second timeout on `await()` is a safety net — if a signal is somehow missed, the thread will re-check the condition periodically. After each wait, `checkNotClosed()` throws if the Publisher was closed in the meantime, so a blocked connector does not wait forever once the run has ended.
+
+`maxPendingDocs` is unset by default; zero or a negative value also means no limit. It is meant for Kafka modes with a Runner, where nothing else stops the connector from getting far ahead of the Workers. In local mode, `publisher.queueCapacity` already bounds the in-memory queues and is the setting to use. See [Backpressure and Queue Sizing]({{< relref "docs/operations/deployment/production-operations#backpressure-and-queue-sizing" >}}).
 
 **Important concurrency note**: If N threads are blocked on `publish()` and the pending count drops to `maxPendingDocs - 1`, all N threads are signaled simultaneously. Each may then publish a document, causing the actual pending count to temporarily exceed `maxPendingDocs` by up to N-1. This is acceptable because each thread will block again on its next `publish()` call.
 
@@ -170,19 +179,19 @@ In non-collapsing mode, these are equal. In collapsing mode, `numPublished <= nu
 A critical invariant: the document ID is added to `docIdsToTrack` **before** the document is placed on the processing queue:
 
 ```java
-private void sendForProcessing(Document document) throws Exception {
+private void sendForProcessing(Document document) throws MessengerException {
     document.initializeRunId(runId);
     String docId = document.getId();
 
     // Track FIRST
-    docIdsToTrack.add(docId);
+    docIdsToTrack.compute(docId, (k, count) -> ...);  // add 1
 
     try {
         // Send SECOND
         messenger.sendForProcessing(document);
     } catch (Exception e) {
         // Rollback tracking if send fails
-        docIdsToTrack.remove(docId, 1);
+        decrementOrRemove(docIdsToTrack, docId);
         throw e;
     }
     numPublished.incrementAndGet();
@@ -220,8 +229,8 @@ if (resumeCondition != null) {
 
 | Field | Protection | Accessed By |
 |-------|-----------|-------------|
-| `docIdsToTrack` | `SynchronizedBag` | publish thread(s) + event handling thread |
-| `docIdsIndexedBeforeTracking` | `SynchronizedBag` | event handling thread only (in practice) |
+| `docIdsToTrack` | `ConcurrentHashMap`, updated through `compute()` | publish thread(s) + event handling thread |
+| `docIdsIndexedBeforeTracking` | `ConcurrentHashMap`, updated through `compute()` | event handling thread only (in practice) |
 | `numReceived` | `AtomicLong` | multiple publish threads |
 | `numPublished` | `AtomicLong` | multiple publish threads |
 | `numCreated/Failed/Succeeded/Dropped` | `AtomicLong` | written by the event handling thread, read from any thread |
