@@ -27,6 +27,13 @@
     conf/log4j2.xml, falling back to classpath:lucille-log4j2.xml).
   </description>
 
+  <properties>
+    <!-- No Java is produced here; skip the parent's source and javadoc jars so the substitutes below are the ones
+         attached. -->
+    <maven.source.skip>true</maven.source.skip>
+    <maven.javadoc.skip>true</maven.javadoc.skip>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>org.slf4j</groupId>
@@ -72,16 +79,15 @@
   </dependencies>
 
   <build>
+    <finalName>lucille-logging</finalName>
     <plugins>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-jar-plugin</artifactId>
-        <configuration>
-          <finalName>lucille-logging</finalName>
-        </configuration>
         <executions>
           <!-- Maven Central requires sources and javadoc jars for every jar artifact. This module has no Java, so the
-               parent's source/javadoc plugins produce nothing. Attach substitute jars under the same classifiers. -->
+               parent's source and javadoc plugins are skipped (see properties above): their jars would hold only the
+               resources, or nothing. Attach substitute jars under the same classifiers. -->
           <execution>
             <id>sources-jar</id>
             <phase>package</phase>
