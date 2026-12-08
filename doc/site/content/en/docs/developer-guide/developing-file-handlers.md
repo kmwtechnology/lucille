@@ -233,7 +233,7 @@ For full pipeline integration tests, see [Testing Pipelines]({{< relref "docs/de
 
 Several built-in stages (`ApplyFileHandlers`, `FetchFileContent`, `ExtractText`, `ExtractEntities`) need to read file content from a path stored on a document. They do this through a `FileContentFetcher` — an interface that resolves a path string to an `InputStream`. The default implementation handles local files, classpath resources, and cloud storage (S3, Azure, GCS) transparently.
 
-If you need custom path resolution logic — for example, looking up a path in a database, fetching content from a proprietary CMS API, or interpreting paths relative to a document's metadata — you can provide a custom `FileContentFetcher` implementation.
+If you need custom path resolution logic — for example, looking up a path in a database or fetching content from a proprietary CMS API — you can provide a custom `FileContentFetcher` implementation.
 
 ### How it works
 
@@ -263,23 +263,13 @@ public interface FileContentFetcher {
 
   InputStream getInputStream(String path) throws IOException;
 
-  InputStream getInputStream(String path, Document doc) throws IOException;
-
   BufferedReader getReader(String path) throws IOException;
-
-  BufferedReader getReader(String path, Document doc) throws IOException;
 
   BufferedReader getReader(String path, String encoding) throws IOException;
 
-  BufferedReader getReader(String path, String encoding, Document doc) throws IOException;
-
   int countLines(String path) throws IOException;
-
-  int countLines(String path, Document doc) throws IOException;
 }
 ```
-
-The `Document`-accepting overloads allow your fetcher to make decisions based on document metadata — for example, using a field on the document to determine which storage system to query.
 
 ### Lifecycle
 
@@ -292,7 +282,6 @@ The `Document`-accepting overloads allow your fetcher to make decisions based on
 ```java
 package com.mycompany.lucille.fetcher;
 
-import com.kmwllc.lucille.core.Document;
 import com.kmwllc.lucille.util.FileContentFetcher;
 import com.typesafe.config.Config;
 import java.io.BufferedReader;
@@ -334,19 +323,8 @@ public class CmsFetcher implements FileContentFetcher {
   }
 
   @Override
-  public InputStream getInputStream(String path, Document doc) throws IOException {
-    // Could use doc metadata to determine the CMS tenant, version, etc.
-    return getInputStream(path);
-  }
-
-  @Override
   public BufferedReader getReader(String path) throws IOException {
     return new BufferedReader(new InputStreamReader(getInputStream(path), "utf-8"));
-  }
-
-  @Override
-  public BufferedReader getReader(String path, Document doc) throws IOException {
-    return new BufferedReader(new InputStreamReader(getInputStream(path, doc), "utf-8"));
   }
 
   @Override
@@ -355,22 +333,8 @@ public class CmsFetcher implements FileContentFetcher {
   }
 
   @Override
-  public BufferedReader getReader(String path, String encoding, Document doc) throws IOException {
-    return new BufferedReader(new InputStreamReader(getInputStream(path, doc), encoding));
-  }
-
-  @Override
   public int countLines(String path) throws IOException {
     try (BufferedReader reader = getReader(path)) {
-      int lines = 0;
-      while (reader.readLine() != null) lines++;
-      return lines;
-    }
-  }
-
-  @Override
-  public int countLines(String path, Document doc) throws IOException {
-    try (BufferedReader reader = getReader(path, doc)) {
       int lines = 0;
       while (reader.readLine() != null) lines++;
       return lines;

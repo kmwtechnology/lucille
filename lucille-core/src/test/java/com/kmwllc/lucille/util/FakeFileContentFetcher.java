@@ -1,6 +1,5 @@
 package com.kmwllc.lucille.util;
 
-import com.kmwllc.lucille.core.Document;
 import com.typesafe.config.Config;
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -30,17 +29,7 @@ public class FakeFileContentFetcher implements FileContentFetcher {
   }
 
   @Override
-  public InputStream getInputStream(String path, Document doc) throws IOException {
-    return IOUtils.toInputStream("Test.", "UTF-8");
-  }
-
-  @Override
   public BufferedReader getReader(String path) throws IOException {
-    return new BufferedReader(new InputStreamReader(IOUtils.toInputStream("Test.", "UTF-8")));
-  }
-
-  @Override
-  public BufferedReader getReader(String path, Document doc) throws IOException {
     return new BufferedReader(new InputStreamReader(IOUtils.toInputStream("Test.", "UTF-8")));
   }
 
@@ -50,17 +39,7 @@ public class FakeFileContentFetcher implements FileContentFetcher {
   }
 
   @Override
-  public BufferedReader getReader(String path, String encoding, Document doc) throws IOException {
-    return new BufferedReader(new InputStreamReader(IOUtils.toInputStream("Test.", encoding)));
-  }
-
-  @Override
   public int countLines(String path) throws IOException {
-    return 0;
-  }
-
-  @Override
-  public int countLines(String path, Document doc) throws IOException {
     return 0;
   }
 }
