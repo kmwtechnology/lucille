@@ -27,6 +27,10 @@ import jdk.javadoc.doclet.Reporter;
 /**
  * A modern JDK-9+ Doclet that generates a JSON file of ClassDescriptor and MethodDescriptor.
  * This doclet extracts documentation from source code structure rather than loading runtime classes.
+ *
+ * <p>Not currently run by the build. It is kept because it may be used again, for example to give the API's
+ * {@code ConfigInfo} endpoints component descriptions. To run it, build {@code lucille-api} with the
+ * {@code generate-json-docs} profile ({@code -Pgenerate-json-docs}), which runs {@code run-jsondoclet.sh}.
  */
 public class JsonDoclet implements Doclet {
 
@@ -189,8 +193,7 @@ public class JsonDoclet implements Doclet {
 
     // Process methods
     for (Element member : type.getEnclosedElements()) {
-      if (member instanceof ExecutableElement && member.getKind() == ElementKind.METHOD) {
-        ExecutableElement method = (ExecutableElement) member;
+      if (member instanceof ExecutableElement method && member.getKind() == ElementKind.METHOD) {
 
         // Only process public methods
         if (!method.getModifiers().contains(Modifier.PUBLIC)) {
@@ -273,10 +276,9 @@ public class JsonDoclet implements Doclet {
     List<ClassDescriptor> descriptors = new ArrayList<>();
 
     for (Element e : env.getIncludedElements()) {
-      if (!(e instanceof TypeElement)) {
+      if (!(e instanceof TypeElement topLevelType)) {
         continue;
       }
-      TypeElement topLevelType = (TypeElement) e;
 
       // Process the top-level class itself
       ClassDescriptor topLevelDesc = createClassDescriptorFromType(topLevelType, env);

@@ -1,0 +1,4 @@
+# Store and check out text files with LF line endings on every platform, so that Windows editors and
+# core.autocrlf=true can't introduce CRLF. Tests also rely on it: XML fixtures are compared against Java
+# strings with "\n". Files git detects as binary are left unchanged.
+* text=auto eol=lf

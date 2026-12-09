@@ -18,6 +18,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.isA;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.times;
@@ -27,8 +28,8 @@ import static org.mockito.Mockito.when;
 import com.kmwllc.lucille.core.Document;
 import com.kmwllc.lucille.core.Publisher;
 import com.kmwllc.lucille.core.PublisherImpl;
-import com.kmwllc.lucille.core.fileHandler.FileHandler;
-import com.kmwllc.lucille.core.fileHandler.JsonFileHandler;
+import com.kmwllc.lucille.core.filehandler.FileHandler;
+import com.kmwllc.lucille.core.filehandler.JsonFileHandler;
 import com.kmwllc.lucille.message.TestMessenger;
 import com.typesafe.config.Config;
 import com.typesafe.config.ConfigFactory;
@@ -40,9 +41,18 @@ import java.io.InputStream;
 import java.net.URI;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+import java.util.TreeSet;
 import java.util.stream.Stream;
+import org.apache.commons.codec.digest.DigestUtils;
 import org.junit.Test;
 import org.mockito.Answers;
 import org.mockito.ArgumentCaptor;
@@ -76,10 +86,10 @@ public class S3StorageClientTest {
         S3_SECRET_ACCESS_KEY, "secretKey"));
     S3StorageClient s3StorageClient = new S3StorageClient(cloudOptions);
 
-    s3StorageClient.init();
+    s3StorageClient.start();
     S3Client mockClient = mock(S3Client.class);
     s3StorageClient.setS3ClientForTesting(mockClient);
-    s3StorageClient.shutdown();
+    s3StorageClient.stop();
 
     // verify that the s3 client is closed
     verify(mockClient, times(1)).close();
@@ -126,7 +136,7 @@ public class S3StorageClientTest {
     Config cloudOptions = ConfigFactory.parseMap(Map.of(S3_REGION, "us-east-1", S3_ACCESS_KEY_ID, "accessKey",
         S3_SECRET_ACCESS_KEY, "secretKey"));
     TestMessenger messenger = new TestMessenger();
-    Publisher publisher = new PublisherImpl(ConfigFactory.empty(), messenger, "run1", "pipeline1");
+    PublisherImpl publisher = new PublisherImpl(ConfigFactory.empty(), messenger, "run1", "pipeline1");
 
     S3StorageClient s3StorageClient = new S3StorageClient(cloudOptions);
     TraversalParams params = new TraversalParams(ConfigFactory.empty(), URI.create("s3://bucket/"), "prefix-");
@@ -188,7 +198,7 @@ public class S3StorageClientTest {
     Config connectorConfig = ConfigFactory.parseMap(Map.of(
         "filterOptions", Map.of("excludes", List.of("obj3", "obj4"))
     ));
-    Publisher publisher = new PublisherImpl(ConfigFactory.empty(), messenger, "run1", "pipeline1");
+    PublisherImpl publisher = new PublisherImpl(ConfigFactory.empty(), messenger, "run1", "pipeline1");
 
     S3StorageClient s3StorageClient = new S3StorageClient(cloudOptions);
     TraversalParams params = new TraversalParams(connectorConfig, URI.create("s3://bucket/"), "prefix-");
@@ -222,6 +232,35 @@ public class S3StorageClientTest {
     assertArrayEquals(new byte[]{1, 2, 3, 4}, doc1.getBytes(CONTENT));
   }
 
+  // filter patterns match the whole object key, including its folder prefix, even though getName() is the leaf name
+  @Test
+  public void testExcludesMatchObjectKey() throws Exception {
+    TestMessenger messenger = new TestMessenger();
+    Config connectorConfig = ConfigFactory.parseMap(Map.of(
+        "filterOptions", Map.of("excludes", List.of("files/obj[34]")),
+        "fileOptions", Map.of(GET_FILE_CONTENT, false)
+    ));
+    Publisher publisher = new PublisherImpl(ConfigFactory.empty(), messenger, "run1", "pipeline1");
+
+    S3StorageClient s3StorageClient = new S3StorageClient(ConfigFactory.parseMap(Map.of(S3_REGION, "us-east-1")));
+    TraversalParams params = new TraversalParams(connectorConfig, URI.create("s3://bucket/"), "prefix-");
+
+    S3Client mockClient = mock(S3Client.class, RETURNS_DEEP_STUBS);
+    s3StorageClient.setS3ClientForTesting(mockClient);
+    ListObjectsV2Iterable response = mock(ListObjectsV2Iterable.class);
+    ListObjectsV2Response responseWithinStream = mock(ListObjectsV2Response.class);
+    when(responseWithinStream.contents()).thenReturn(getMockedNestedS3Objects());
+    when(responseWithinStream.commonPrefixes()).thenReturn(List.of());
+    when(response.stream()).thenReturn(Stream.of(responseWithinStream));
+    when(mockClient.listObjectsV2Paginator((ListObjectsV2Request) any())).thenReturn(response);
+
+    s3StorageClient.initializeForTesting();
+    s3StorageClient.traverse(publisher, params);
+
+    List<String> paths = messenger.getDocsSentForProcessing().stream().map(doc -> doc.getString(FILE_PATH)).toList();
+    assertEquals(List.of("s3://bucket/files/obj1", "s3://bucket/files/obj2"), paths);
+  }
+
   @Test
   public void testSkipFileContent() throws Exception {
     Config cloudOptions = ConfigFactory.parseMap(Map.of(S3_REGION, "us-east-1", S3_ACCESS_KEY_ID, "accessKey",
@@ -230,7 +269,7 @@ public class S3StorageClientTest {
     Config connectorConfig = ConfigFactory.parseMap(Map.of(
         "fileOptions", Map.of(GET_FILE_CONTENT, false)
     ));
-    Publisher publisher = new PublisherImpl(ConfigFactory.empty(), messenger, "run1", "pipeline1");
+    PublisherImpl publisher = new PublisherImpl(ConfigFactory.empty(), messenger, "run1", "pipeline1");
 
     S3StorageClient s3StorageClient = new S3StorageClient(cloudOptions);
     TraversalParams params = new TraversalParams(connectorConfig, URI.create("s3://bucket/"), "prefix-");
@@ -268,7 +307,7 @@ public class S3StorageClientTest {
     Config connectorConfig = ConfigFactory.parseMap(Map.of(
         "fileHandlers", Map.of("json", Map.of())
     ));
-    Publisher publisher = new PublisherImpl(ConfigFactory.empty(), messenger, "run1", "pipeline1");
+    PublisherImpl publisher = new PublisherImpl(ConfigFactory.empty(), messenger, "run1", "pipeline1");
 
     // storage client with json file handler
     S3StorageClient s3StorageClient = new S3StorageClient(cloudOptions);
@@ -300,7 +339,7 @@ public class S3StorageClientTest {
       assertEquals("s3://bucket/obj2.json", fileNames.get(1));
     }
 
-    s3StorageClient.shutdown();
+    s3StorageClient.stop();
   }
 
   @Test
@@ -318,7 +357,7 @@ public class S3StorageClientTest {
             "csv", Map.of()
         )
     ));
-    Publisher publisher = new PublisherImpl(ConfigFactory.empty(), messenger, "run1", "pipeline1");
+    PublisherImpl publisher = new PublisherImpl(ConfigFactory.empty(), messenger, "run1", "pipeline1");
 
     // storage client with json file handler
     S3StorageClient s3StorageClient = new S3StorageClient(cloudOptions);
@@ -354,14 +393,14 @@ public class S3StorageClientTest {
 
     // check documents published from jsonlCsvAndFolderWithFooTxt.tar
     Document doc1 = docs.get(0);
-    assertEquals("default.csv-1", doc1.getId());
-    assertEquals("s3://bucket/jsonlCsvAndFolderWithFooTxt.tar" + ARCHIVE_FILE_SEPARATOR + "default.csv", doc1.getString("source"));
+    assertEquals(DigestUtils.md5Hex(doc1.getString("file_path")) + "-1", doc1.getId());
+    assertEquals("s3://bucket/jsonlCsvAndFolderWithFooTxt.tar" + ARCHIVE_FILE_SEPARATOR + "default.csv", doc1.getString("file_path"));
     Document doc2 = docs.get(1);
-    assertEquals("default.csv-2", doc2.getId());
-    assertEquals("s3://bucket/jsonlCsvAndFolderWithFooTxt.tar" + ARCHIVE_FILE_SEPARATOR + "default.csv", doc2.getString("source"));
+    assertEquals(DigestUtils.md5Hex(doc2.getString("file_path")) + "-2", doc2.getId());
+    assertEquals("s3://bucket/jsonlCsvAndFolderWithFooTxt.tar" + ARCHIVE_FILE_SEPARATOR + "default.csv", doc2.getString("file_path"));
     Document doc3 = docs.get(2);
-    assertEquals("default.csv-3", doc3.getId());
-    assertEquals("s3://bucket/jsonlCsvAndFolderWithFooTxt.tar" + ARCHIVE_FILE_SEPARATOR + "default.csv", doc3.getString("source"));
+    assertEquals(DigestUtils.md5Hex(doc3.getString("file_path")) + "-3", doc3.getId());
+    assertEquals("s3://bucket/jsonlCsvAndFolderWithFooTxt.tar" + ARCHIVE_FILE_SEPARATOR + "default.csv", doc3.getString("file_path"));
     Document doc4 = docs.get(3);
     assertEquals("2", doc4.getId());
     assertEquals("Gorgeous Woman Mug", doc4.getString("name"));
@@ -381,14 +420,14 @@ public class S3StorageClientTest {
     assertEquals("s3://bucket/textFiles.tar" + ARCHIVE_FILE_SEPARATOR + "goodbye.txt", doc9.getString(FILE_PATH));
     // check documents published from jsonlCsvAndFolderWithFooTxt.tar.gz
     Document doc10 = docs.get(9);
-    assertEquals("default.csv-1", doc10.getId());
-    assertEquals("s3://bucket/jsonlCsvAndFolderWithFooTxt.tar.gz" + ARCHIVE_FILE_SEPARATOR + "default.csv", doc10.getString("source"));
+    assertEquals(DigestUtils.md5Hex(doc10.getString("file_path")) + "-1", doc10.getId());
+    assertEquals("s3://bucket/jsonlCsvAndFolderWithFooTxt.tar.gz" + ARCHIVE_FILE_SEPARATOR + "default.csv", doc10.getString("file_path"));
     Document doc11 = docs.get(10);
-    assertEquals("default.csv-2", doc11.getId());
-    assertEquals("s3://bucket/jsonlCsvAndFolderWithFooTxt.tar.gz" + ARCHIVE_FILE_SEPARATOR + "default.csv", doc11.getString("source"));
+    assertEquals(DigestUtils.md5Hex(doc11.getString("file_path")) + "-2", doc11.getId());
+    assertEquals("s3://bucket/jsonlCsvAndFolderWithFooTxt.tar.gz" + ARCHIVE_FILE_SEPARATOR + "default.csv", doc11.getString("file_path"));
     Document doc12 = docs.get(11);
-    assertEquals("default.csv-3", doc12.getId());
-    assertEquals("s3://bucket/jsonlCsvAndFolderWithFooTxt.tar.gz" + ARCHIVE_FILE_SEPARATOR + "default.csv", doc12.getString("source"));
+    assertEquals(DigestUtils.md5Hex(doc12.getString("file_path")) + "-3", doc12.getId());
+    assertEquals("s3://bucket/jsonlCsvAndFolderWithFooTxt.tar.gz" + ARCHIVE_FILE_SEPARATOR + "default.csv", doc12.getString("file_path"));
     Document doc13 = docs.get(12);
     assertEquals("2", doc13.getId());
     assertEquals("Gorgeous Woman Mug", doc13.getString("name"));
@@ -402,16 +441,16 @@ public class S3StorageClientTest {
     assertEquals("s3://bucket/zippedFolder.zip" + ARCHIVE_FILE_SEPARATOR + "zippedFolder/foo.txt", doc16.getString(FILE_PATH));
     // check documents published from zipped.csv.zip
     Document doc17 = docs.get(16);
-    assertEquals("zipped.csv-1", doc17.getId());
-    assertEquals("s3://bucket/zipped.csv.zip" + ARCHIVE_FILE_SEPARATOR + "zipped.csv", doc17.getString("source"));
+    assertEquals(DigestUtils.md5Hex(doc17.getString("file_path")) + "-1", doc17.getId());
+    assertEquals("s3://bucket/zipped.csv.zip" + ARCHIVE_FILE_SEPARATOR + "zipped.csv", doc17.getString("file_path"));
     Document doc18 = docs.get(17);
-    assertEquals("zipped.csv-2", doc18.getId());
-    assertEquals("s3://bucket/zipped.csv.zip" + ARCHIVE_FILE_SEPARATOR + "zipped.csv", doc18.getString("source"));
+    assertEquals(DigestUtils.md5Hex(doc18.getString("file_path")) + "-2", doc18.getId());
+    assertEquals("s3://bucket/zipped.csv.zip" + ARCHIVE_FILE_SEPARATOR + "zipped.csv", doc18.getString("file_path"));
     Document doc19 = docs.get(18);
-    assertEquals("zipped.csv-3", doc19.getId());
-    assertEquals("s3://bucket/zipped.csv.zip" + ARCHIVE_FILE_SEPARATOR + "zipped.csv", doc19.getString("source"));
+    assertEquals(DigestUtils.md5Hex(doc19.getString("file_path")) + "-3", doc19.getId());
+    assertEquals("s3://bucket/zipped.csv.zip" + ARCHIVE_FILE_SEPARATOR + "zipped.csv", doc19.getString("file_path"));
 
-    s3StorageClient.shutdown();
+    s3StorageClient.stop();
   }
 
   @Test
@@ -425,7 +464,7 @@ public class S3StorageClientTest {
             "moveToErrorFolder", "s3://bucket/error/"
         )
     ));
-    Publisher publisher = new PublisherImpl(ConfigFactory.empty(), messenger, "run1", "pipeline1");
+    PublisherImpl publisher = new PublisherImpl(ConfigFactory.empty(), messenger, "run1", "pipeline1");
 
     // simulate a proper s3StorageClient with valid files
     S3StorageClient s3StorageClient = new S3StorageClient(cloudOptions);
@@ -479,7 +518,7 @@ public class S3StorageClientTest {
 
     s3StorageClient.initializeForTesting();
     s3StorageClient.traverse(publisher, params);
-    s3StorageClient.shutdown();
+    s3StorageClient.stop();
 
     verify(mockClient, times(4)).copyObject(any(CopyObjectRequest.class));
     verify(mockClient, times(4)).deleteObject(any(DeleteObjectRequest.class));
@@ -492,7 +531,7 @@ public class S3StorageClientTest {
     Config cloudOptions = ConfigFactory.parseMap(Map.of(S3_REGION, "us-east-1", S3_ACCESS_KEY_ID, "accessKey",
         S3_SECRET_ACCESS_KEY, "secretKey"));
     TestMessenger messenger = new TestMessenger();
-    Publisher publisher = new PublisherImpl(ConfigFactory.empty(), messenger, "run1", "pipeline1");
+    PublisherImpl publisher = new PublisherImpl(ConfigFactory.empty(), messenger, "run1", "pipeline1");
 
     Config connectorConfig = ConfigFactory.parseMap(Map.of(
         "fileOptions", Map.of("moveToAfterProcessing", "s3://processed/")
@@ -555,7 +594,7 @@ public class S3StorageClientTest {
     s3StorageClient.initializeForTesting();
     s3StorageClient.traverse(publisher, params);
 
-    s3StorageClient.shutdown();
+    s3StorageClient.stop();
 
     verify(mockClient, times(4)).copyObject(any(CopyObjectRequest.class));
     verify(mockClient, times(4)).deleteObject(any(DeleteObjectRequest.class));
@@ -606,7 +645,7 @@ public class S3StorageClientTest {
         // only files modified in the last 2 hours
         "filterOptions", Map.of("lastModifiedCutoff", "2h")
     ));
-    Publisher publisher = new PublisherImpl(ConfigFactory.empty(), messenger, "run1", "pipeline1");
+    PublisherImpl publisher = new PublisherImpl(ConfigFactory.empty(), messenger, "run1", "pipeline1");
 
     S3StorageClient s3StorageClient = new S3StorageClient(cloudOptions);
     TraversalParams params = new TraversalParams(connectorConfig, URI.create("s3://bucket/"), "prefix-");
@@ -663,7 +702,7 @@ public class S3StorageClientTest {
 
     try (MockedStatic<S3Client> mockedS3Client = mockStatic(S3Client.class)) {
       mockedS3Client.when(S3Client::builder).thenReturn(builder);
-      new S3StorageClient(ConfigFactory.parseMap(Map.of(S3_ANONYMOUS, true))).init();
+      new S3StorageClient(ConfigFactory.parseMap(Map.of(S3_ANONYMOUS, true))).start();
     }
 
     // anonymous requests still need a region, and the default chain cannot supply one
@@ -675,7 +714,7 @@ public class S3StorageClientTest {
     Config cloudOptions = ConfigFactory.parseMap(Map.of(S3_REGION, "us-east-1", S3_ACCESS_KEY_ID, "accessKey",
         S3_SECRET_ACCESS_KEY, "secretKey"));
     TestMessenger messenger = new TestMessenger();
-    Publisher publisher = new PublisherImpl(ConfigFactory.empty(), messenger, "run1", "pipeline1");
+    PublisherImpl publisher = new PublisherImpl(ConfigFactory.empty(), messenger, "run1", "pipeline1");
 
     S3StorageClient s3StorageClient = new S3StorageClient(cloudOptions);
     TraversalParams params = new TraversalParams(connectorConfig, URI.create("s3://bucket/"), "");
@@ -705,6 +744,209 @@ public class S3StorageClientTest {
     verify(mockClient, times(1)).listObjectsV2Paginator(captor.capture());
     assertEquals(1, captor.getAllValues().size());
     assertTrue(captor.getAllValues().stream().noneMatch(req -> "subdir/".equals(req.prefix())));
+    // pruning needs the delimited listing
+    assertEquals("/", captor.getValue().delimiter());
+  }
+
+  @Test
+  public void testMaxKeysDefaultsTo1000() throws Exception {
+    List<ListObjectsV2Request> requests = captureListRequests(ConfigFactory.empty());
+    assertTrue(requests.stream().allMatch(req -> req.maxKeys() == 1000));
+  }
+
+  @Test
+  public void testMaxKeysExplicitValue() throws Exception {
+    List<ListObjectsV2Request> requests = captureListRequests(ConfigFactory.parseMap(Map.of("maxResultsPerPage", 250)));
+    assertTrue(requests.stream().allMatch(req -> req.maxKeys() == 250));
+  }
+
+  @Test
+  public void testFlatListingWithoutPathsToSkip() throws Exception {
+    List<ListObjectsV2Request> requests = captureListRequests(ConfigFactory.empty());
+    // one listing only: the common prefix in the response is not recursed into
+    assertEquals(1, requests.size());
+    assertNull(requests.get(0).delimiter());
+    assertEquals("", requests.get(0).prefix());
+  }
+
+  @Test
+  public void testFlatAndDelimitedListingPublishSameFiles() throws Exception {
+    List<String> keys = List.of("root.txt", "a/", "a/one.txt", "a/b/", "a/b/two.txt", "a//double.txt", "/leading.txt",
+        "dir/x.txt", "dir2/y.txt", "dirfile.txt");
+    // a pathsToSkip entry that matches nothing forces the delimited traversal without pruning anything
+    Config delimited = ConfigFactory.parseMap(Map.of("filterOptions", Map.of("pathsToSkip", List.of("s3://bucket/nothere/"))));
+
+    for (String start : List.of("s3://bucket", "s3://bucket/", "s3://bucket/a", "s3://bucket/a/", "s3://bucket/a/b/",
+        "s3://bucket/dir", "s3://bucket/dir/")) {
+      Set<String> flatPaths = publishedPathsFromFakeBucket(keys, start, ConfigFactory.empty());
+      Set<String> delimitedPaths = publishedPathsFromFakeBucket(keys, start, delimited);
+      assertEquals(start, delimitedPaths, flatPaths);
+    }
+
+    assertEquals(Set.of("s3://bucket/root.txt", "s3://bucket/a/one.txt", "s3://bucket/a/b/two.txt", "s3://bucket/a//double.txt",
+        "s3://bucket//leading.txt", "s3://bucket/dir/x.txt", "s3://bucket/dir2/y.txt", "s3://bucket/dirfile.txt"),
+        publishedPathsFromFakeBucket(keys, "s3://bucket/", ConfigFactory.empty()));
+    // the starting path is used as a raw key prefix, so a directory without a trailing slash also matches siblings
+    // that share its name as a string prefix, in both listing modes
+    assertEquals(Set.of("s3://bucket/dir/x.txt", "s3://bucket/dir2/y.txt", "s3://bucket/dirfile.txt"),
+        publishedPathsFromFakeBucket(keys, "s3://bucket/dir", ConfigFactory.empty()));
+    assertEquals(Set.of("s3://bucket/dir/x.txt"), publishedPathsFromFakeBucket(keys, "s3://bucket/dir/", ConfigFactory.empty()));
+  }
+
+  private List<ListObjectsV2Request> captureListRequests(Config extraCloudOptions) throws Exception {
+    Config cloudOptions = extraCloudOptions.withFallback(ConfigFactory.parseMap(Map.of(S3_REGION, "us-east-1")));
+    TestMessenger messenger = new TestMessenger();
+    PublisherImpl publisher = new PublisherImpl(ConfigFactory.empty(), messenger, "run1", "pipeline1");
+
+    S3StorageClient s3StorageClient = new S3StorageClient(cloudOptions);
+    TraversalParams params = new TraversalParams(ConfigFactory.empty(), URI.create("s3://bucket/"), "");
+
+    S3Client mockClient = mock(S3Client.class, RETURNS_DEEP_STUBS);
+    s3StorageClient.setS3ClientForTesting(mockClient);
+    ListObjectsV2Response response = mock(ListObjectsV2Response.class);
+    when(response.contents()).thenReturn(List.of());
+    when(response.commonPrefixes()).thenReturn(List.of(CommonPrefix.builder().prefix("subdir/").build()));
+    ListObjectsV2Iterable iterable = mock(ListObjectsV2Iterable.class);
+    // a recursive listing of "subdir/" gets an empty page
+    when(iterable.stream()).thenReturn(Stream.of(response), Stream.empty());
+    when(mockClient.listObjectsV2Paginator(any(ListObjectsV2Request.class))).thenReturn(iterable);
+
+    s3StorageClient.initializeForTesting();
+    s3StorageClient.traverse(publisher, params);
+
+    ArgumentCaptor<ListObjectsV2Request> captor = ArgumentCaptor.forClass(ListObjectsV2Request.class);
+    verify(mockClient, atLeastOnce()).listObjectsV2Paginator(captor.capture());
+    return captor.getAllValues();
+  }
+
+  private static final List<String> NESTED_KEYS = List.of("1.txt", "a/2.txt", "a/x/3.txt", "b/4.txt", "b/y/5.txt", "c/6.txt");
+
+  // Sibling listings wait for each other, so this only passes if they run at the same time.
+  @Test
+  public void testTraversalThreadsListDirectoriesInParallel() throws Exception {
+    CyclicBarrier siblings = new CyclicBarrier(3);
+    Set<String> delimiters = ConcurrentHashMap.newKeySet();
+    S3Client mockClient = fakeBucket(NESTED_KEYS, request -> {
+      delimiters.add(String.valueOf(request.delimiter()));
+      if (Set.of("a/", "b/", "c/").contains(request.prefix())) {
+        try {
+          siblings.await(20, TimeUnit.SECONDS);
+        } catch (Exception e) {
+          throw new IllegalStateException("The sibling directories weren't listed at the same time.", e);
+        }
+      }
+    });
+
+    Set<String> published = publishedPathsFromClient(mockClient, "s3://bucket/", ConfigFactory.empty(), Map.of("threadsPerPath", 3));
+
+    assertEquals(publishedPathsFromFakeBucket(NESTED_KEYS, "s3://bucket/", ConfigFactory.empty()), published);
+    assertEquals(Set.of("/"), delimiters);
+  }
+
+  @Test
+  public void testExplicitHierarchicalListing() throws Exception {
+    Set<String> delimiters = ConcurrentHashMap.newKeySet();
+    S3Client mockClient = fakeBucket(NESTED_KEYS, request -> delimiters.add(String.valueOf(request.delimiter())));
+
+    assertEquals(6, publishedPathsFromClient(mockClient, "s3://bucket/", ConfigFactory.empty(), Map.of("listingMode", "hierarchical")).size());
+    assertEquals(Set.of("/"), delimiters);
+  }
+
+  @Test
+  public void testMaxDocuments() throws Exception {
+    assertEquals(2, publishedPathsFromClient(fakeBucket(NESTED_KEYS, request -> { }), "s3://bucket/", ConfigFactory.empty(), Map.of("maxDocuments", 2)).size());
+  }
+
+  // a start directory in pathsToSkip used to be listed anyway
+  @Test
+  public void testPathsToSkipOnTheStartDirectory() throws Exception {
+    Set<String> prefixes = ConcurrentHashMap.newKeySet();
+    S3Client mockClient = fakeBucket(NESTED_KEYS, request -> prefixes.add(request.prefix()));
+    Config skip = ConfigFactory.parseMap(Map.of("filterOptions", Map.of("pathsToSkip", List.of("s3://bucket/a/"))));
+
+    assertEquals(Set.of(), publishedPathsFromClient(mockClient, "s3://bucket/a/", skip, Map.of()));
+    assertEquals(Set.of(), prefixes);
+  }
+
+  private static S3Client fakeBucket(List<String> keys, Consumer<ListObjectsV2Request> onList) {
+    S3Client mockClient = mock(S3Client.class);
+    when(mockClient.listObjectsV2Paginator(any(ListObjectsV2Request.class)))
+        .thenAnswer(inv -> new ListObjectsV2Iterable(mockClient, inv.getArgument(0)));
+    when(mockClient.listObjectsV2(any(ListObjectsV2Request.class))).thenAnswer(inv -> {
+      onList.accept(inv.getArgument(0));
+      return fakeListObjectsV2(keys, inv.getArgument(0));
+    });
+    return mockClient;
+  }
+
+  private Set<String> publishedPathsFromClient(S3Client mockClient, String start, Config connectorConfig, Map<String, Object> traversalSettings) throws Exception {
+    TestMessenger messenger = new TestMessenger();
+    PublisherImpl publisher = new PublisherImpl(ConfigFactory.empty(), messenger, "run1", "pipeline1");
+    Config fullConnectorConfig = connectorConfig.withFallback(
+        ConfigFactory.parseMap(Map.of("fileOptions", Map.of(GET_FILE_CONTENT, false), "traversal", traversalSettings)));
+
+    S3StorageClient s3StorageClient = new S3StorageClient(ConfigFactory.parseMap(Map.of(S3_REGION, "us-east-1")));
+    s3StorageClient.setS3ClientForTesting(mockClient);
+    s3StorageClient.initializeForTesting();
+    TraversalParams params = new TraversalParams(fullConnectorConfig, URI.create(start), "");
+    s3StorageClient.validateTraversal(params);
+    s3StorageClient.traverse(publisher, params);
+
+    Set<String> paths = new HashSet<>();
+    messenger.getDocsSentForProcessing().forEach(doc -> paths.add(doc.getString(FILE_PATH)));
+    assertEquals("duplicate publication from " + start, paths.size(), messenger.getDocsSentForProcessing().size());
+    return paths;
+  }
+
+  // Traverses a fake bucket that applies S3's prefix and delimiter rules to the given keys.
+  private Set<String> publishedPathsFromFakeBucket(List<String> keys, String start, Config connectorConfig) throws Exception {
+    TestMessenger messenger = new TestMessenger();
+    PublisherImpl publisher = new PublisherImpl(ConfigFactory.empty(), messenger, "run1", "pipeline1");
+    Config fullConnectorConfig = connectorConfig.withFallback(
+        ConfigFactory.parseMap(Map.of("fileOptions", Map.of(GET_FILE_CONTENT, false))));
+
+    S3StorageClient s3StorageClient = new S3StorageClient(ConfigFactory.parseMap(Map.of(S3_REGION, "us-east-1")));
+    TraversalParams params = new TraversalParams(fullConnectorConfig, URI.create(start), "");
+
+    S3Client mockClient = mock(S3Client.class);
+    s3StorageClient.setS3ClientForTesting(mockClient);
+    when(mockClient.listObjectsV2Paginator(any(ListObjectsV2Request.class)))
+        .thenAnswer(inv -> new ListObjectsV2Iterable(mockClient, inv.getArgument(0)));
+    when(mockClient.listObjectsV2(any(ListObjectsV2Request.class)))
+        .thenAnswer(inv -> fakeListObjectsV2(keys, inv.getArgument(0)));
+
+    s3StorageClient.initializeForTesting();
+    s3StorageClient.traverse(publisher, params);
+
+    Set<String> paths = new HashSet<>();
+    messenger.getDocsSentForProcessing().forEach(doc -> paths.add(doc.getString(FILE_PATH)));
+    assertEquals("duplicate publication from " + start, paths.size(), messenger.getDocsSentForProcessing().size());
+    return paths;
+  }
+
+  private static ListObjectsV2Response fakeListObjectsV2(List<String> keys, ListObjectsV2Request request) {
+    String prefix = request.prefix() == null ? "" : request.prefix();
+    String delimiter = request.delimiter();
+    List<S3Object> contents = new ArrayList<>();
+    Set<String> commonPrefixes = new TreeSet<>();
+
+    for (String key : keys) {
+      if (!key.startsWith(prefix)) {
+        continue;
+      }
+      int idx = delimiter == null ? -1 : key.indexOf(delimiter, prefix.length());
+      if (idx >= 0) {
+        commonPrefixes.add(key.substring(0, idx + delimiter.length()));
+      } else {
+        contents.add(S3Object.builder().key(key).lastModified(Instant.now()).size(1L).build());
+      }
+    }
+
+    return ListObjectsV2Response.builder()
+        .contents(contents)
+        .commonPrefixes(commonPrefixes.stream().map(p -> CommonPrefix.builder().prefix(p).build()).toList())
+        .isTruncated(false)
+        .build();
   }
 
   private List<S3Object> getMockedS3Objects() throws Exception {
@@ -770,5 +1012,56 @@ public class S3StorageClientTest {
     }
 
     return mockedStreams;
+  }
+
+  // A moveToAfterProcessing folder without a trailing '/' used to be joined to the key with no separator
+  // (processeddata/a.csv).
+  @Test
+  public void testMoveFileFolderWithoutTrailingSlash() throws Exception {
+    S3StorageClient s3StorageClient = new S3StorageClient(ConfigFactory.empty());
+    S3Client mockClient = mock(S3Client.class, RETURNS_DEEP_STUBS);
+    s3StorageClient.setS3ClientForTesting(mockClient);
+    s3StorageClient.initializeForTesting();
+
+    for (String folder : List.of("s3://bucket/processed", "s3://bucket/processed/")) {
+      s3StorageClient.moveFile(URI.create("s3://bucket/data/a.csv"), URI.create(folder));
+    }
+    s3StorageClient.moveFile(URI.create("s3://bucket/data/a.csv"), URI.create("s3://other"));
+
+    org.mockito.ArgumentCaptor<CopyObjectRequest> captor = org.mockito.ArgumentCaptor.forClass(CopyObjectRequest.class);
+    verify(mockClient, org.mockito.Mockito.times(3)).copyObject(captor.capture());
+    assertEquals(List.of("processed/data/a.csv", "processed/data/a.csv", "data/a.csv"),
+        captor.getAllValues().stream().map(CopyObjectRequest::destinationKey).toList());
+    assertEquals("other", captor.getAllValues().get(2).destinationBucket());
+  }
+
+  // A bucket name may contain '_' (allowed in older buckets), which a hostname can't, so URIs are built from the authority.
+  @Test
+  public void testBucketNameWithUnderscore() throws Exception {
+    TestMessenger messenger = new TestMessenger();
+    PublisherImpl publisher = new PublisherImpl(ConfigFactory.empty(), messenger, "run1", "pipeline1");
+    S3StorageClient s3StorageClient = new S3StorageClient(ConfigFactory.empty());
+    TraversalParams params = new TraversalParams(ConfigFactory.empty(), URI.create("s3://my_bucket/"), "");
+
+    S3Client mockClient = mock(S3Client.class, RETURNS_DEEP_STUBS);
+    s3StorageClient.setS3ClientForTesting(mockClient);
+    ListObjectsV2Iterable response = mock(ListObjectsV2Iterable.class);
+    ListObjectsV2Response page = mock(ListObjectsV2Response.class);
+    when(page.contents()).thenReturn(List.of(
+        S3Object.builder().key("folder/a b.txt").size(1L).lastModified(Instant.now()).build()));
+    when(page.commonPrefixes()).thenReturn(List.of());
+    when(response.stream()).thenReturn(Stream.of(page));
+    when(mockClient.listObjectsV2Paginator((ListObjectsV2Request) any())).thenReturn(response);
+    when(mockClient.getObjectAsBytes((GetObjectRequest) any()))
+        .thenReturn(ResponseBytes.fromByteArray(GetObjectResponse.builder().build(), new byte[]{1}));
+
+    s3StorageClient.initializeForTesting();
+    s3StorageClient.traverse(publisher, params);
+
+    List<Document> documents = messenger.getDocsSentForProcessing();
+    assertEquals(1, documents.size());
+    URI published = new URI(documents.get(0).getString(FILE_PATH));
+    assertEquals("my_bucket", published.getAuthority());
+    assertEquals("/folder/a b.txt", published.getPath());
   }
 }

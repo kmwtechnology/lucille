@@ -1,18 +1,18 @@
 package com.kmwllc.lucille.connector.storageclient;
 
-import static com.kmwllc.lucille.connector.FileConnector.S3_ACCESS_KEY_ID;
-import static com.kmwllc.lucille.connector.FileConnector.S3_ANONYMOUS;
-import static com.kmwllc.lucille.connector.FileConnector.S3_REGION;
-import static com.kmwllc.lucille.connector.FileConnector.S3_SECRET_ACCESS_KEY;
+import static com.kmwllc.lucille.connector.storageclient.StorageClientOptions.S3_ACCESS_KEY_ID;
+import static com.kmwllc.lucille.connector.storageclient.StorageClientOptions.S3_ANONYMOUS;
+import static com.kmwllc.lucille.connector.storageclient.StorageClientOptions.S3_REGION;
+import static com.kmwllc.lucille.connector.storageclient.StorageClientOptions.S3_SECRET_ACCESS_KEY;
 
-import com.kmwllc.lucille.connector.FileConnectorStateManager;
+import com.kmwllc.lucille.core.ConnectorException;
 import com.kmwllc.lucille.core.Publisher;
 import com.typesafe.config.Config;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.net.URISyntaxException;
-import java.util.Objects;
+import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.auth.credentials.AnonymousCredentialsProvider;
@@ -25,6 +25,7 @@ import software.amazon.awssdk.services.s3.model.CopyObjectRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
 import software.amazon.awssdk.services.s3.model.S3Object;
 
 /**
@@ -38,12 +39,15 @@ public class S3StorageClient extends BaseStorageClient {
   private static final Logger log = LoggerFactory.getLogger(S3StorageClient.class);
 
   // us-east-1 acts as S3's global endpoint and redirects to the bucket's real region.
-  static final Region ANONYMOUS_DEFAULT_REGION = Region.US_EAST_1;
+  private static final Region ANONYMOUS_DEFAULT_REGION = Region.US_EAST_1;
+
+  // S3 returns at most 1000 keys per LIST request, whatever larger value is asked for.
+  private static final int DEFAULT_MAX_RESULTS_PER_PAGE = 1000;
 
   protected S3Client s3;
 
   public S3StorageClient(Config s3CloudOptions) {
-    super(s3CloudOptions);
+    super(s3CloudOptions, DEFAULT_MAX_RESULTS_PER_PAGE);
   }
 
   @Override
@@ -100,37 +104,56 @@ public class S3StorageClient extends BaseStorageClient {
   }
 
   @Override
-  protected void traverseStorageClient(Publisher publisher, TraversalParams params, FileConnectorStateManager stateMgr) throws Exception {
-    traversePrefix(publisher, params, stateMgr, getStartingDirectory(params));
+  protected void traverseStorageClient(Publisher publisher, TraversalParams params, FileStateTracker stateMgr) throws ConnectorException {
+    traverseByListing(publisher, params, stateMgr);
   }
 
-  private void traversePrefix(Publisher publisher, TraversalParams params, FileConnectorStateManager stateMgr, String prefix) {
-    ListObjectsV2Request request = ListObjectsV2Request.builder()
+  @Override
+  protected boolean traversesByListing() {
+    return true;
+  }
+
+  // One listing of every key under the prefix needs far fewer requests than one listing per directory.
+  @Override
+  protected ListingMode defaultListingMode() {
+    return ListingMode.FLAT;
+  }
+
+  @Override
+  protected Stream<ListingEntry> listDirectory(String prefix, TraversalParams params) {
+    ListObjectsV2Request request = listRequest(params, prefix).delimiter("/").build();
+
+    return s3.listObjectsV2Paginator(request).stream().flatMap(resp -> Stream.concat(
+        fileEntries(resp, params),
+        resp.commonPrefixes().stream().map(cp -> ListingEntry.directory(cp.prefix()))));
+  }
+
+  @Override
+  protected Stream<ListingEntry> listFlat(String prefix, TraversalParams params) {
+    return s3.listObjectsV2Paginator(listRequest(params, prefix).build()).stream().flatMap(resp -> fileEntries(resp, params));
+  }
+
+  @Override
+  protected URI directoryURI(String prefix, TraversalParams params) {
+    return uriForDirectory(prefix, params);
+  }
+
+  private ListObjectsV2Request.Builder listRequest(TraversalParams params, String prefix) {
+    return ListObjectsV2Request.builder()
         .bucket(getBucketOrContainerName(params))
         .prefix(prefix)
-        .delimiter("/")
-        .maxKeys(maxNumOfPages)
-        .build();
+        .maxKeys(maxResultsPerPage);
+  }
 
-    s3.listObjectsV2Paginator(request).stream().forEachOrdered(resp -> {
-      resp.contents().forEach(obj -> {
-        S3FileReference fileRef = new S3FileReference(obj, params);
-        processAndPublishFileIfValid(publisher, fileRef, params, stateMgr);
-      });
-
-      resp.commonPrefixes().forEach(cp -> {
-        URI prefixUri = uriForDirectory(cp.prefix(), params);
-        if (!isSkippedDirectory(prefixUri, params)) {
-          traversePrefix(publisher, params, stateMgr, cp.prefix());
-        }
-      });
-    });
+  private Stream<ListingEntry> fileEntries(ListObjectsV2Response resp, TraversalParams params) {
+    return resp.contents().stream().map(obj -> ListingEntry.file(obj.key(), () -> new S3FileReference(obj, params)));
   }
 
   private URI uriForDirectory(String prefix, TraversalParams params) {
     URI paramsUri = params.getURI();
     try {
-      return new URI(paramsUri.getScheme(), paramsUri.getAuthority(), "/" + prefix, null);
+      // takes the bucket as an authority, not a hostname, which could not contain the '_' older bucket names may
+      return new URI(paramsUri.getScheme(), paramsUri.getAuthority(), "/" + prefix, null, null);
     } catch (URISyntaxException e) {
       throw new IllegalArgumentException("Unable to build S3 URI for prefix: " + prefix, e);
     }
@@ -146,12 +169,17 @@ public class S3StorageClient extends BaseStorageClient {
   }
 
   @Override
+  public boolean moveTargetInsidePath(URI path, URI folder) {
+    return movedKeyInsideBucketPath(path, folder);
+  }
+
+  @Override
   public void moveFile(URI filePath, URI folder) throws IOException {
     String sourceBucket = filePath.getAuthority();
     String sourceKey = filePath.getPath().substring(1);
 
     String destBucket = folder.getAuthority();
-    String destKey = folder.getPath().substring(1) + sourceKey;
+    String destKey = destinationKey(keyPrefix(folder), sourceKey);
 
     CopyObjectRequest copyRequest = CopyObjectRequest.builder()
         .sourceBucket(sourceBucket).sourceKey(sourceKey)
@@ -164,15 +192,6 @@ public class S3StorageClient extends BaseStorageClient {
 
     s3.copyObject(copyRequest);
     s3.deleteObject(deleteRequest);
-  }
-
-  private String getStartingDirectory(TraversalParams params) {
-    URI pathURI = params.getURI();
-    String startingDirectory = Objects.equals(pathURI.getPath(), "/") ? "" : pathURI.getPath();
-    if (startingDirectory.startsWith("/")) {
-      return startingDirectory.substring(1);
-    }
-    return startingDirectory;
   }
 
   private String getBucketOrContainerName(TraversalParams params) {
@@ -199,6 +218,11 @@ public class S3StorageClient extends BaseStorageClient {
 
     @Override
     public String getName() {
+      return lastSegment(s3Obj.key());
+    }
+
+    @Override
+    public String getFilterName() {
       return s3Obj.key();
     }
 
@@ -225,7 +249,7 @@ public class S3StorageClient extends BaseStorageClient {
       URI paramsURI = params.getURI();
 
       try {
-        return new URI(paramsURI.getScheme(), paramsURI.getAuthority(), "/" + s3Obj.key(), null);
+        return new URI(paramsURI.getScheme(), paramsURI.getAuthority(), "/" + s3Obj.key(), null, null);
       } catch (Exception e) {
         throw new IllegalArgumentException("Unable to build S3 URI for key: " + s3Obj.key(), e);
       }

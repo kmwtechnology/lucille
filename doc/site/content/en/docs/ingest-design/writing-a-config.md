@@ -61,20 +61,19 @@ See [Stages]({{< relref "docs/ingest-design/stages" >}}) for the full catalogue 
 
 ### Indexer
 
-An Indexer sends processed Documents to a destination — typically a search engine. Only one Indexer can be defined per run; all pipelines feed to the same Indexer.
+An Indexer sends processed Documents to a destination — typically a search engine. Only one Indexer can be configured per run; every pipeline uses the same indexer configuration (destination, batching, and retry settings).
 
-A full indexer configuration has two separate config blocks: the generic `indexer` block and a backend-specific block (e.g., `solr`, `opensearch`, `elastic`).
+An indexer configuration is the `indexer` block: generic settings, plus a nested backend-specific block (e.g., `solr`, `opensearch`, `elasticsearch`) whose name selects the indexer.
 
 ```hocon
 indexer {
-  type: "OpenSearch"
   batchSize: 100
-  batchTimeout: 500
-}
+  batchTimeoutMs: 500
 
-opensearch {
-  url: "https://localhost:9200"
-  index: "my-index"
+  opensearch {
+    url: "https://localhost:9200"
+    index: "my-index"
+  }
 }
 ```
 
@@ -88,12 +87,12 @@ In addition to the three required elements, you can configure other parts of a L
 
 | Block | Key Settings | Notes |
 |---|---|---|
-| `worker` | `threads`, `maxRetries`, `exitOnTimeout`, `maxProcessingSecs`, `enableHeartbeat` | Per-thread pipeline isolation. |
-| `publisher` | `queueCapacity`, `maxPendingDocs` | Backpressure control. `queueCapacity` for local mode; `maxPendingDocs` for distributed. |
-| `runner` | `metricsLoggingLevel`, `connectorTimeout` | `connectorTimeout` defaults to 24 hours. |
-| `kafka` | `bootstrapServers`, `consumerGroupId`, `maxPollIntervalSecs`, `maxRequestSize`, `events`, `sourceTopic`, `eventTopic`, security properties | Required when running in distributed or external mode. See [Deployment]({{< relref "docs/operations/deployment" >}}). |
+| `worker` | `threads`, `maxRetries`, `exitOnTimeout`, `maxProcessingSecs`, `enableHeartbeat`, `sendFailedDocsToTopic`, `indexerQueueCapacity` | Per-thread pipeline isolation. With `exitOnTimeout`, a worker that has not polled for `maxProcessingSecs` is interrupted and reported as failed: a Runner fails the run, and a standalone worker process exits non-zero. `maxRetries` applies only to Kafka workers. `exitOnTimeout`, `maxProcessingSecs` and `enableHeartbeat` have no effect in a WorkerIndexer. `indexerQueueCapacity` applies only to a WorkerIndexer: it sizes each worker thread's in-memory queue to its Indexer (default 10,000). |
+| `publisher` | `queueCapacity`, `maxPendingDocs` | Backpressure control. `queueCapacity` for local mode, where it is always in effect (default 10,000); leave `maxPendingDocs` unset there. `maxPendingDocs` for Kafka modes with a Runner, where `queueCapacity` is ignored. See [Backpressure and Queue Sizing]({{< relref "docs/operations/deployment/production-operations#backpressure-and-queue-sizing" >}}). |
+| `runner` | `metricsLoggingLevel`, `connectorTimeoutMs` | `connectorTimeoutMs` defaults to 24 hours. |
+| `kafka` | `bootstrapServers`, `consumerGroupId`, `maxPollIntervalMs`, `maxRequestSize`, `events`, `sourceTopic`, `eventTopic`, security properties | Required when running in distributed or external mode. See [Deployment]({{< relref "docs/operations/deployment" >}}). |
 | `zookeeper` | `connectString` | Required only when `worker.maxRetries` is set. |
-| `log` | `seconds` | Controls how often Workers, Publisher, and Indexer log status updates. Default: 30. |
+| `log` | `intervalSecs` | Controls how often Workers, Publisher, and Indexer log status updates, in seconds. Default: 30. |
 
 ---
 
@@ -107,7 +106,7 @@ To validate your config without starting a run, use the `-validate` flag:
 java -Dconfig.file=my-config.conf -cp '...' com.kmwllc.lucille.core.Runner -validate
 ```
 
-All errors are reported together — not just the first one — so you can fix them all at once.
+All errors are reported together — not just the first one — so you can fix them all at once. The process exits with status 1 if the config has errors and 0 if it is valid, so a CI step can fail on an invalid config. Combined with `-render`, the config is printed first and the exit status is the same.
 
 Each built-in component declares a SPEC that enumerates its legal configuration properties. The validator checks your config against these SPECs. For details on how validation works internally and how to declare SPECs for custom components, see [SPEC Validation System]({{< relref "docs/developer-guide/spec-validation" >}}).
 
@@ -128,9 +127,11 @@ HOCON is a superset of JSON with features that make config files more readable a
 - **Environment variable substitution** — inject credentials and environment-specific values without hardcoding them:
 
 ```hocon
-opensearch {
-  url: "http://localhost:9200"
-  url: ${?OPENSEARCH_URL}   # overrides with env var if set
+indexer {
+  opensearch {
+    url: "http://localhost:9200"
+    url: ${?OPENSEARCH_URL}   # overrides with env var if set
+  }
 }
 ```
 

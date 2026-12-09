@@ -1,7 +1,9 @@
 package com.kmwllc.lucille.message;
 
+import com.codahale.metrics.Timer;
 import com.kmwllc.lucille.core.Document;
 import com.kmwllc.lucille.core.Event;
+import com.kmwllc.lucille.core.EventFieldConfig;
 import com.kmwllc.lucille.core.KafkaDocument;
 import com.typesafe.config.Config;
 import org.apache.commons.lang3.RandomStringUtils;
@@ -11,9 +13,12 @@ import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
+import org.apache.kafka.common.errors.RecordDeserializationException;
+import java.util.concurrent.ExecutionException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
 import java.util.Collections;
 
 public class KafkaWorkerMessenger implements WorkerMessenger {
@@ -23,43 +28,85 @@ public class KafkaWorkerMessenger implements WorkerMessenger {
   private final KafkaProducer<String, Document> kafkaDocumentProducer;
   private final KafkaProducer<String, String> kafkaEventProducer;
   private final Config config;
+  private final Duration pollInterval;
   private final String pipelineName;
+  private final EventFieldConfig eventFieldConfig;
+  private final DeserializationErrorHandler deserializationErrorHandler;
+  private final KafkaConsumerMetrics consumerMetrics;
+  // Whether the consumer's position may have moved since the last successful commit: set when a poll returns a record or
+  // a poll skips an undeserializable one. The Worker commits after every empty poll, so without this an idle worker would
+  // send a commit to the broker every poll interval.
+  private boolean positionAdvanced = false;
 
   public KafkaWorkerMessenger(Config config, String pipelineName) {
-    this.config = config;
-    this.pipelineName = pipelineName;
-    this.kafkaDocumentProducer = KafkaUtils.createDocumentProducer(config);
-    this.kafkaEventProducer = KafkaUtils.createEventProducer(config);
+    this(config, pipelineName, createSourceConsumer(config, pipelineName));
+  }
+
+  private static Consumer<String, KafkaDocument> createSourceConsumer(Config config, String pipelineName) {
     // append random string to kafka client ID to prevent kafka from issuing a warning when multiple consumers
     // with the same client ID are started in separate worker threads
     String kafkaClientId = "com.kmwllc.lucille-worker-" + pipelineName + "-" + RandomStringUtils.randomAlphanumeric(8);
-    this.sourceConsumer = KafkaUtils.createDocumentConsumer(config, kafkaClientId);
+    return KafkaUtils.createDocumentConsumer(config, kafkaClientId);
+  }
+
+  // takes the source consumer, so tests can supply one
+  KafkaWorkerMessenger(Config config, String pipelineName, Consumer<String, KafkaDocument> sourceConsumer) {
+    this.config = config;
+    this.pollInterval = KafkaUtils.getPollInterval(config);
+    this.pipelineName = pipelineName;
+    this.eventFieldConfig = EventFieldConfig.fromConfig(config);
+    this.kafkaDocumentProducer = KafkaUtils.createDocumentProducer(config);
+    this.kafkaEventProducer = KafkaUtils.createEventProducer(config);
+    this.sourceConsumer = sourceConsumer;
     this.sourceConsumer.subscribe(Collections.singletonList(KafkaUtils.getSourceTopicName(pipelineName, config)));
+    this.deserializationErrorHandler =
+        new DeserializationErrorHandler(config, sourceConsumer);
+    this.consumerMetrics = KafkaConsumerMetrics.forWorker(pipelineName);
   }
 
   /**
-   * Polls for a document that is waiting to be processed by the pipeline.
-   *
+   * Polls for a document that is waiting to be processed by the pipeline. The poll is timed (see
+   * {@link KafkaConsumerMetrics}).
    */
   @Override
-  public Document pollDocToProcess() throws Exception {
-    ConsumerRecords<String, KafkaDocument> consumerRecords = sourceConsumer.poll(KafkaUtils.POLL_INTERVAL);
+  public Document pollDocToProcess() throws MessengerException {
+    ConsumerRecords<String, KafkaDocument> consumerRecords;
+    try (Timer.Context ignored = consumerMetrics.timePoll()) {
+      consumerRecords = sourceConsumer.poll(pollInterval);
+    } catch (RecordDeserializationException e) {
+      // throws unless configured to skip; the Worker commits the advanced position when we return null
+      deserializationErrorHandler.handleOrThrow(e);
+      positionAdvanced = true;
+      return null;
+    }
     KafkaUtils.validateAtMostOneRecord(consumerRecords);
     if (consumerRecords.count() > 0) {
+      positionAdvanced = true;
       ConsumerRecord<String, KafkaDocument> record = consumerRecords.iterator().next();
+      deserializationErrorHandler.onSuccessfulPoll(record);
       KafkaDocument doc = record.value();
-      doc.setKafkaMetadata(record);
+      if (doc == null) {
+        // the Worker commits the advanced position when we return null
+        KafkaUtils.logSkippedNullRecord(record);
+        return null;
+      }
+      doc.setKafkaMetadata(record.topic(), record.partition(), record.offset(), record.key());
       return doc;
     }
     return null;
   }
 
   @Override
-  public void commitPendingDocOffsets() throws Exception {
-    // offsets are committed synchronously to ensure that offsets are successfully committed before the documents are sent to
-    // the destination (typically an indexer). This reduces the number of documents that might
-    // be re-processed through the pipeline in the event of worker crash and/or consumer group rebalance.
-    sourceConsumer.commitSync();
+  public void commitPendingDocOffsets() {
+    // Called after the documents made from the polled record have been sent to the destination topic, each send waiting for
+    // the broker's acknowledgment, so the record is safe to commit. The commit is synchronous, so that a worker crash or a
+    // consumer group rebalance re-processes as few records as possible. The commit is timed, and counted if it throws.
+    // Skipped when nothing has been polled since the last successful commit; a failed commit is retried on the next call.
+    if (!positionAdvanced) {
+      return;
+    }
+    consumerMetrics.commit(() -> sourceConsumer.commitSync());
+    positionAdvanced = false;
   }
 
   /**
@@ -67,23 +114,28 @@ public class KafkaWorkerMessenger implements WorkerMessenger {
    *
    */
   @Override
-  public void sendForIndexing(Document document) throws Exception {
-    RecordMetadata result = kafkaDocumentProducer.send(
-        new ProducerRecord<>(KafkaUtils.getDestTopicName(pipelineName), document.getId(), document)).get();
+  public void sendForIndexing(Document document) throws MessengerException {
+    try {
+      kafkaDocumentProducer.send(
+          new ProducerRecord<>(KafkaUtils.getDestTopicName(pipelineName), document.getId(), document)).get();
+    } catch (ExecutionException e) {
+      throw KafkaUtils.toMessengerException("Sending document " + document.getId() + " for indexing", e);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new MessengerException("Sending document " + document.getId() + " for indexing was interrupted", e);
+    }
   }
 
-  public void sendFailed(Document document) throws Exception {
-    ProducerRecord<String, Document> producerRecord =
-        new ProducerRecord<>(KafkaUtils.getFailTopicName(pipelineName), document.getId(), document);
-    RecordMetadata metadata = kafkaDocumentProducer.send(producerRecord).get();
+  public void sendFailed(Document document) throws MessengerException {
+    KafkaUtils.sendToFailTopic(kafkaDocumentProducer, pipelineName, document);
   }
 
   @Override
-  public void sendEvent(Document document, String message, Event.Type type) throws Exception {
+  public void sendEvent(Document document, String message, Event.Type type) throws MessengerException {
     if (kafkaEventProducer == null) {
       return;
     }
-    Event event = new Event(document, message, type);
+    Event event = new Event(document, message, type, eventFieldConfig);
     sendEvent(event);
   }
 
@@ -92,17 +144,24 @@ public class KafkaWorkerMessenger implements WorkerMessenger {
    *
    */
   @Override
-  public void sendEvent(Event event) throws Exception {
+  public void sendEvent(Event event) throws MessengerException {
     if (kafkaEventProducer == null) {
       return;
     }
     String confirmationTopicName = KafkaUtils.getEventTopicName(config, pipelineName, event.getRunId());
-    RecordMetadata result = kafkaEventProducer.send(
-        new ProducerRecord<>(confirmationTopicName, event.getDocumentId(), event.toString())).get();
+    try {
+      kafkaEventProducer.send(
+          new ProducerRecord<>(confirmationTopicName, event.getDocumentId(), event.toString())).get();
+    } catch (ExecutionException e) {
+      throw KafkaUtils.toMessengerException("Sending " + event.getType() + " event for document " + event.getDocumentId(), e);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new MessengerException("Sending " + event.getType() + " event for document " + event.getDocumentId() + " was interrupted", e);
+    }
   }
 
   @Override
-  public void close() throws Exception {
+  public void close() {
     if (sourceConsumer != null) {
       sourceConsumer.close();
     }

@@ -5,6 +5,7 @@ import com.typesafe.config.Config;
 import com.typesafe.config.ConfigFactory;
 import java.util.ArrayList;
 import java.util.List;
+import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.io.FilenameUtils;
 import org.junit.Test;
 
@@ -13,7 +14,10 @@ import java.io.FileInputStream;
 import java.util.Iterator;
 import java.util.Map;
 
-import static org.junit.Assert.*;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
 
 public class VideoFileHandlerTest {
 
@@ -33,12 +37,11 @@ public class VideoFileHandlerTest {
     Document first = docs.next();
 
     String leaf = FilenameUtils.getName(filePath);
-    String stem = FilenameUtils.removeExtension(leaf);
 
-    assertEquals(stem + "-f0", first.getId());
+    assertEquals(DigestUtils.md5Hex(filePath) + "-f0", first.getId());
 
-    assertEquals(filePath, first.getString("source"));
-    assertEquals(leaf, first.getString("file_name"));
+    assertEquals(filePath, first.getString("file_path"));
+    assertEquals(leaf, first.getString("filename"));
 
     Integer frameIndex = first.getInt("frame_index");
     assertNotNull(frameIndex);
@@ -60,6 +63,40 @@ public class VideoFileHandlerTest {
     byte[] imageBytes = first.getBytes("frame_image");
     assertNotNull(imageBytes);
     assertTrue(imageBytes.length > 0);
+  }
+
+  @Test
+  public void testFilePathFieldDefaultsToFilePath() throws Exception {
+    String filePath = "src/test/resources/VideoFileHandlerTest/sample.mp4";
+
+    // the default matches the storage clients and CsvFileHandler
+    Document byDefault = firstFrame(new VideoFileHandler(ConfigFactory.empty()), filePath);
+    assertEquals(filePath, byDefault.getString("file_path"));
+    assertFalse(byDefault.has("source"));
+
+    // the old field is still available by setting it
+    Document configured = firstFrame(new VideoFileHandler(ConfigFactory.parseMap(Map.of("filePathField", "source"))), filePath);
+    assertEquals(filePath, configured.getString("source"));
+    assertFalse(configured.has("file_path"));
+  }
+
+  @Test
+  public void testFilenameFieldDefaultsToFilename() throws Exception {
+    String filePath = "src/test/resources/VideoFileHandlerTest/sample.mp4";
+
+    // the default matches CsvFileHandler
+    Document byDefault = firstFrame(new VideoFileHandler(ConfigFactory.empty()), filePath);
+    assertEquals("sample.mp4", byDefault.getString("filename"));
+    assertFalse(byDefault.has("file_name"));
+
+    Document configured = firstFrame(new VideoFileHandler(ConfigFactory.parseMap(Map.of("filenameField", "file_name"))), filePath);
+    assertEquals("sample.mp4", configured.getString("file_name"));
+  }
+
+  private static Document firstFrame(VideoFileHandler handler, String filePath) throws Exception {
+    try (FileInputStream fis = new FileInputStream(filePath)) {
+      return handler.processFile(fis, filePath).next();
+    }
   }
 
   @Test
@@ -132,8 +169,8 @@ public class VideoFileHandlerTest {
   public void testConfigurableFieldNames() throws Exception {
     // Use non-default field names for every configurable field
     Config config = ConfigFactory.parseMap(Map.of(
-        "sourceField", "src_path",
-        "fileNameField", "fname",
+        "filePathField", "src_path",
+        "filenameField", "fname",
         "frameIndexField", "frame_idx",
         "frameTimeMsField", "frame_ms",
         "frameTimecodeField", "tc",

@@ -15,10 +15,10 @@ Let's say we wanted to read from an RSS feed into a CSV using Lucille. We can se
 ```hocon
 connectors: [
   {
-    name: "RSSConnector"
+    name: "RssConnector"
     pipeline: "rssPipeline"
-    class: "com.kmwllc.lucille.connector.RSSConnector"
-    rssURL: "https://www.cnbc.com/id/15837362/device/rss/rss.html"
+    class: "com.kmwllc.lucille.connector.RssConnector"
+    rssUrl: "https://www.cnbc.com/id/15837362/device/rss/rss.html"
   }
 ]
 ```
@@ -26,7 +26,7 @@ connectors: [
 There are a few additional configuration options that we won't use here, but are useful:
 
 ```hocon
-    useGuidForDocID: true       # defaults to true; set false to use UUID as ID instead
+    useGuidForDocId: true       # defaults to true; set false to use UUID as ID instead
     pubDateCutoff: "24h"        # only publish items from the last 24 hours
     runDuration: "1h"           # run incrementally for 1 hour total
     refreshIncrement: "5m"      # re-fetch the feed every 5 minutes
@@ -40,7 +40,7 @@ are doing:
 News items in an RSS feed often have some article metadata, and then a link to the actual meat of the article in HTML as a field.
 
 - The fetchURI stage allows us to grab the actual content of our associated news article.
-- The ApplyJSoup stage parses that content into fields that will exist in addition to our article metadata from the RSS feed. These 
+- The ApplyJsoup stage parses that content into fields that will exist in addition to our article metadata from the RSS feed. These 
 fields include the body, bullet points, and the header.
 
 ```hocon
@@ -55,10 +55,10 @@ pipelines: [
         dest: "content"
       }
       {
-        name: "ApplyJSoup"
-        class: "com.kmwllc.lucille.stage.ApplyJSoup"
+        name: "ApplyJsoup"
+        class: "com.kmwllc.lucille.stage.ApplyJsoup"
         byteArrayField: "content"
-        destinationFields: {
+        selectors: {
           paragraphTexts: {
             type: "text",
             selector: ".ArticleBody-articleBody p"
@@ -82,13 +82,11 @@ pipelines: [
 
 ```hocon
 indexer: {
-  type: "csv"
-}
-
-csv: {
-  path: "./rss_results.csv"
-  columns: ["id", "link", "title", "description", "paragraphTexts",
-    "bulletPoints", "headline"]
+  csv {
+    path: "./rss_results.csv"
+    columns: ["id", "link", "title", "description", "paragraphTexts",
+      "bulletPoints", "headline"]
+  }
 }
 ```
 
@@ -97,10 +95,10 @@ Here is the full config file:
 ```hocon
 connectors: [
   {
-    name: "RSSConnector"
+    name: "RssConnector"
     pipeline: "rssPipeline"
-    class: "com.kmwllc.lucille.connector.RSSConnector"
-    rssURL: "https://www.cnbc.com/id/15837362/device/rss/rss.html"
+    class: "com.kmwllc.lucille.connector.RssConnector"
+    rssUrl: "https://www.cnbc.com/id/15837362/device/rss/rss.html"
   }
 ]
 
@@ -115,10 +113,10 @@ pipelines: [
         dest: "content"
       }
       {
-        name: "ApplyJSoup"
-        class: "com.kmwllc.lucille.stage.ApplyJSoup"
+        name: "ApplyJsoup"
+        class: "com.kmwllc.lucille.stage.ApplyJsoup"
         byteArrayField: "content"
-        destinationFields: {
+        selectors: {
           paragraphTexts: {
             type: "text",
             selector: ".ArticleBody-articleBody p"
@@ -138,13 +136,11 @@ pipelines: [
 ]
 
 indexer: {
-  type: "csv"
-}
-
-csv: {
-  path: "./rss_results.csv"
-  columns: ["id", "link", "title", "description", "paragraphTexts",
-    "bulletPoints", "headline"]
+  csv {
+    path: "./rss_results.csv"
+    columns: ["id", "link", "title", "description", "paragraphTexts",
+      "bulletPoints", "headline"]
+  }
 }
 ```
 The CSV file will thus be saved on disk.
@@ -156,10 +152,10 @@ We might also choose to index into another destination, like an OpenSearch index
 ```hocon
 connectors: [
   {
-    name: "RSSConnector"
+    name: "RssConnector"
     pipeline: "rssPipeline"
-    class: "com.kmwllc.lucille.connector.RSSConnector"
-    rssURL: "https://www.cnbc.com/id/15837362/device/rss/rss.html"
+    class: "com.kmwllc.lucille.connector.RssConnector"
+    rssUrl: "https://www.cnbc.com/id/15837362/device/rss/rss.html"
     refreshIncrement: "60s"
     runDuration: "1h"
   }
@@ -173,13 +169,11 @@ pipelines: [
 ]
 
 indexer: {
-  type: "opensearch"
-}
-
-opensearch: {
-  url: <Your OpenSearch URL>
-  index: "rss-index"
-  acceptInvalidCert: true
+  opensearch {
+    url: <Your OpenSearch URL>
+    index: "rss-index"
+    acceptInvalidCert: true
+  }
 }
 ```
 You'll notice we're using incremental mode now, with a `refreshIncrement` of 60s and a `runDuration` of 1h. This means that every 

@@ -8,23 +8,28 @@ description: >
 
 A FileHandler turns a file's content into Documents. Each implementation handles a specific file format — CSV, JSON, XML, or any custom format you need. The `FileConnector` uses FileHandlers to parse files it discovers during traversal.
 
-To create a FileHandler, implement the `FileHandler` interface. The framework handles discovery, instantiation, and integration with the FileConnector.
+To create a FileHandler, extend `BaseFileHandler`, which implements the `FileHandler` interface. The framework handles discovery, instantiation, and integration with the FileConnector.
 
 **What the framework does for you:**
 
 - **Discovery by file extension** — FileHandlers are mapped to file extensions in the connector's `fileHandlers` config block. The framework instantiates your handler and routes files to it based on their extension.
-- **Config validation** — Your `getSpec()` method declares legal properties; the framework validates the config at startup.
-- **InputStream management** — The framework opens the file (from local disk, S3, Azure, GCS, or inside archives) and passes you an `InputStream`. You don't need to know where the file came from.
+- **Config validation** — The `BaseFileHandler` constructor validates `config` against your class's `SPEC` field, so missing or unrecognized properties fail at startup.
+- **Publishing** — `FileHandler` provides a default `processFileAndPublish()` that iterates `processFile()` and publishes each document, skipping records that can't be read (see [The Iterator Contract](#the-iterator-contract)).
+- **Document ID prefix** — `BaseFileHandler` reads the standard `docIdPrefix` property. Build every document id with `createDocId(id)`, which applies the prefix and refuses a blank id.
+- **InputStream management** — The framework opens the file (from local disk, S3, Azure, GCS, or inside archives) and passes you an `InputStream`. You don't need to know where the file came from. The default `processFileAndPublish()` closes the stream however it ends, including when publishing fails partway through the file.
+- **One instance per thread** — Lucille creates a separate handler instance for each thread that uses it, so your handler doesn't need to be thread-safe. Keeping a parser or reader in a field is fine.
 
 **What you implement:**
 
 | Method | Required | Purpose |
 |---|---|---|
-| `processFile(InputStream, String pathStr)` | Yes | Parse the stream and return an `Iterator<Document>`. The iterator should close resources when exhausted. |
-| `processFileAndPublish(Publisher, InputStream, String)` | Yes | Parse and publish directly. For most handlers, this iterates `processFile()` and calls `publisher.publish()` for each document. |
-| `getSpec()` | Yes | Return a `Spec` declaring your handler's legal config properties. |
+| `processFile(InputStream, String pathStr)` | Yes | Parse the stream and return an `Iterator<Document>` that follows [the iterator contract](#the-iterator-contract). |
+| `processFileAndPublish(Publisher, InputStream, String)` | No | Parse and publish directly. `FileHandler` provides a default; override it only for a format that can't be read through an iterator, or that needs to manage resources differently. An override must close the stream however it ends, and log a failure to close it rather than throw, since the file has been read by then. |
+| `supportsProcessFile()` | No | Return `false` if your handler can only publish, and throws from `processFile()`. Defaults to `true`. Stages that need an iterator, such as `ApplyFileHandlers`, reject such a handler when they start. |
 
-**Constructor:** Your handler must have a public constructor that takes a single `Config` argument.
+**What you declare:** a `public static final Spec SPEC`, built with `SpecBuilder.fileHandler()`, which already includes `class` and `docIdPrefix`.
+
+**Constructor:** Your handler must have a public constructor that takes a single `Config` argument and calls `super(config)`.
 
 **What's in `config`:** The `Config` passed to your FileHandler constructor contains only the properties defined inside your handler's config block — the `{ ... }` value for your file extension key within the `fileHandlers` map. For example, if the user writes:
 
@@ -59,7 +64,7 @@ connectors: [{
       idField: "name"
     }
     csv: {
-      # no class needed — uses built-in CSVFileHandler
+      # no class needed — uses built-in CsvFileHandler
       separator: ","
     }
   }
@@ -70,6 +75,10 @@ When the FileConnector encounters a file ending in `.yaml`, it passes its conten
 
 ---
 
+## Naming a File Handler
+
+A custom file handler's class name is what users put in `class`, so it is hard to change once the handler is released: a rename breaks every config that uses it. Name it for the file format it parses, followed by `FileHandler`, such as `CsvFileHandler`, following the conventions in [Component Naming]({{< relref "docs/developer-guide/component-naming#file-handlers" >}}).
+
 ## Skeleton
 
 Every file handler must follow the [Javadoc Standards]({{< relref "docs/developer-guide/javadocs" >}}).
@@ -78,9 +87,8 @@ Every file handler must follow the [Javadoc Standards]({{< relref "docs/develope
 package com.mycompany.lucille.filehandler;
 
 import com.kmwllc.lucille.core.Document;
-import com.kmwllc.lucille.core.Publisher;
-import com.kmwllc.lucille.core.fileHandler.FileHandler;
-import com.kmwllc.lucille.core.fileHandler.FileHandlerException;
+import com.kmwllc.lucille.core.filehandler.BaseFileHandler;
+import com.kmwllc.lucille.core.filehandler.FileHandlerException;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.spec.SpecBuilder;
 import com.typesafe.config.Config;
@@ -88,6 +96,7 @@ import java.io.InputStream;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import org.apache.commons.io.IOUtils;
 import org.yaml.snakeyaml.Yaml;
 
 /**
@@ -99,23 +108,18 @@ import org.yaml.snakeyaml.Yaml;
  *   <li>docIdPrefix (String, Optional) : Prefix to prepend to document IDs. Defaults to empty string.</li>
  * </ul>
  */
-public class YamlFileHandler implements FileHandler {
+public class YamlFileHandler extends BaseFileHandler {
 
+  // docIdPrefix is already declared by SpecBuilder.fileHandler()
   public static final Spec SPEC = SpecBuilder.fileHandler()
-      .optionalString("idField", "docIdPrefix")
+      .optionalString("idField")
       .build();
 
   private final String idField;
-  private final String docIdPrefix;
 
   public YamlFileHandler(Config config) {
+    super(config);
     this.idField = config.hasPath("idField") ? config.getString("idField") : null;
-    this.docIdPrefix = config.hasPath("docIdPrefix") ? config.getString("docIdPrefix") : "";
-  }
-
-  @Override
-  public Spec getSpec() {
-    return SPEC;
   }
 
   @Override
@@ -130,26 +134,33 @@ public class YamlFileHandler implements FileHandler {
 
       @Override
       public boolean hasNext() {
-        return yamlDocs.hasNext();
+        if (yamlDocs.hasNext()) {
+          return true;
+        }
+        // the file is finished: close the stream
+        IOUtils.closeQuietly(inputStream);
+        return false;
       }
 
       @Override
       public Document next() {
         Object raw = yamlDocs.next();
+        int current = index++;
         if (!(raw instanceof Map)) {
-          throw new RuntimeException("YAML document at index " + index + " in " + pathStr
+          // one bad record: the caller skips it and carries on with the next
+          throw new IllegalArgumentException("YAML document at index " + current + " in " + pathStr
               + " is not a mapping");
         }
 
         @SuppressWarnings("unchecked")
         Map<String, Object> fields = (Map<String, Object>) raw;
 
-        // Determine document ID
+        // createDocId applies docIdPrefix
         String id;
         if (idField != null && fields.containsKey(idField)) {
-          id = docIdPrefix + fields.get(idField).toString();
+          id = createDocId(fields.get(idField).toString());
         } else {
-          id = docIdPrefix + pathStr + "-" + index;
+          id = createDocId(pathStr + "-" + current);
         }
 
         Document doc = Document.create(id);
@@ -157,36 +168,34 @@ public class YamlFileHandler implements FileHandler {
           doc.setField(entry.getKey(), entry.getValue().toString());
         }
 
-        index++;
         return doc;
       }
     };
-  }
-
-  @Override
-  public void processFileAndPublish(Publisher publisher, InputStream inputStream, String pathStr)
-      throws FileHandlerException {
-    Iterator<Document> docs = processFile(inputStream, pathStr);
-    while (docs.hasNext()) {
-      try {
-        publisher.publish(docs.next());
-      } catch (Exception e) {
-        throw new FileHandlerException("Error publishing document from " + pathStr, e);
-      }
-    }
   }
 }
 ```
 
 ---
 
+## The Iterator Contract
+
+The iterator returned by `processFile()` is read by the default `processFileAndPublish()` and by the `ApplyFileHandlers` stage, which both rely on this contract:
+
+- **A bad record** — When one record can't be turned into a Document, throw from `next()`. The iterator must stay usable afterwards: the caller logs and skips that record, then calls `hasNext()` again to carry on with the next one.
+- **A file that can't be read** — When reading can't continue (an I/O error, a file in the wrong format, too many bad records in a row), throw a RuntimeException from `hasNext()`. The caller stops reading the file, and `processFileAndPublish()` reports it as a `FileHandlerException`.
+- **Nothing to return** — `next()` may return `null`, which the caller skips.
+- **Closing** — Close your resources, including the InputStream, when `hasNext()` returns false and before `hasNext()` throws. Keep them open when `next()` throws for a bad record, because reading carries on.
+
+`processFile()` itself throws `FileHandlerException` when the file can't be read at all, for example when its header is missing.
+
+---
+
 ## Guidelines
 
 - **Return a lazy iterator** — Don't load the entire file into memory. Parse incrementally when the format supports it (YAML's `loadAll`, JSON streaming, etc.).
-- **Close resources when exhausted** — If your iterator opens readers or parsers, close them when `hasNext()` returns false or when an exception is thrown.
+- **Build ids with `createDocId`** — It applies `docIdPrefix` the same way as every other handler. If a record's id may be blank, check it with `Document.isValidId(id)` and skip the record; `createDocId` throws on a blank id.
 - **Use `pathStr` for IDs and logging** — The path string identifies the file for error messages and can be used as part of document ID generation. Don't use it to open the file — the InputStream is already open.
-- **Handle malformed input gracefully** — Throw `FileHandlerException` with a descriptive message rather than letting raw parsing exceptions propagate.
-- **`processFileAndPublish` can usually delegate** — The pattern shown above (iterate `processFile()` and publish each document) works for most handlers. Override with a custom implementation only if you need to manage resources differently or publish in batches.
+- **Leave `processFileAndPublish` to the default** — It iterates `processFile()`, publishes each document and closes the stream. Override it only for a format that can't be read through an iterator, as `XmlFileHandler` does; then also return `false` from `supportsProcessFile()`.
 
 ---
 
@@ -222,7 +231,7 @@ For full pipeline integration tests, see [Testing Pipelines]({{< relref "docs/de
 
 ## Custom File Content Fetchers
 
-Several built-in stages (`ApplyFileHandlers`, `FetchFileContent`, `TextExtractor`, `ExtractEntities`) need to read file content from a path stored on a document. They do this through a `FileContentFetcher` — an interface that resolves a path string to an `InputStream`. The default implementation handles local files, classpath resources, and cloud storage (S3, Azure, GCS) transparently.
+Several built-in stages (`ApplyFileHandlers`, `FetchFileContent`, `ExtractText`, `ExtractEntities`) need to read file content from a path stored on a document. They do this through a `FileContentFetcher` — an interface that resolves a path string to an `InputStream`. The default implementation handles local files, classpath resources, and cloud storage (S3, Azure, GCS) transparently.
 
 If you need custom path resolution logic — for example, looking up a path in a database, fetching content from a proprietary CMS API, or interpreting paths relative to a document's metadata — you can provide a custom `FileContentFetcher` implementation.
 
@@ -248,9 +257,9 @@ The entire stage config is passed to your fetcher's constructor, so you can read
 ```java
 public interface FileContentFetcher {
 
-  void startup() throws IOException;
+  void start() throws IOException;
 
-  void shutdown();
+  void stop();
 
   InputStream getInputStream(String path) throws IOException;
 
@@ -274,8 +283,8 @@ The `Document`-accepting overloads allow your fetcher to make decisions based on
 
 ### Lifecycle
 
-- `startup()` is called once when the stage's `start()` method runs (once per worker thread). Open connections here.
-- `shutdown()` is called when the stage's `stop()` method runs. Close connections here.
+- `start()` is called once when the stage's `start()` method runs (once per worker thread). Open connections here.
+- `stop()` is called when the stage's `stop()` method runs. Close connections here.
 - `getInputStream()` / `getReader()` are called per document during `processDocument()`.
 
 ### Skeleton
@@ -307,12 +316,12 @@ public class CmsFetcher implements FileContentFetcher {
   }
 
   @Override
-  public void startup() throws IOException {
+  public void start() throws IOException {
     // Validate connectivity if needed
   }
 
   @Override
-  public void shutdown() {
+  public void stop() {
     // Close any persistent connections
   }
 
@@ -376,7 +385,7 @@ Any stage that calls `FileContentFetcher.create(config)` in its constructor supp
 
 - `ApplyFileHandlers` — applies FileHandlers to content fetched from a path field
 - `FetchFileContent` — fetches raw file content into a document field
-- `TextExtractor` (lucille-tika plugin) — extracts text from binary files
+- `ExtractText` (lucille-tika plugin) — extracts text from binary files
 - `ExtractEntities` — loads entity dictionaries from file paths
 
 ### What's in `config`

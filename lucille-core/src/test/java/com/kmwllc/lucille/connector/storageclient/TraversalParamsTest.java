@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import java.net.URI;
@@ -126,6 +127,24 @@ public class TraversalParamsTest {
     assertTrue(incrementalParams().includeFile("doc.json", BASE_TIME.plusMillis(1), BASE_TIME));
   }
 
+  // a FileReference may return a null lastModified
+
+  @Test
+  public void nullModifiedIncludesInIncrementalMode() {
+    // an unchanged file can't be detected without a modification time, so it is published again
+    assertTrue(incrementalParams().includeFile("doc.json", null, LATER_TIME));
+    assertTrue(incrementalParams().includeFile("doc.json", null, null));
+  }
+
+  @Test
+  public void nullModifiedPassesLastModifiedCutoff() {
+    TraversalParams params = paramsWithFilterOptions(Map.of("lastModifiedCutoff", "1h"));
+    assertTrue(params.includeFile("doc.json", null, null));
+    // the other filters still apply
+    TraversalParams withExcludes = paramsWithFilterOptions(Map.of("lastModifiedCutoff", "1h", "excludes", List.of(".*\\.json")));
+    assertFalse(withExcludes.includeFile("doc.json", null, null));
+  }
+
   // incremental scenarios
 
   @Test
@@ -191,7 +210,8 @@ public class TraversalParamsTest {
 
   @Test
   public void fullModeIgnoresLastPublishedCutoff() {
-    // full mode should ignore lastPublishedCutoff and always include
+    // at the params level, full mode does not consult lastPublishedCutoff; FileConnector rejects this combination at
+    // construction so a configured cutoff is never silently ignored
     Instant now = Instant.now();
     TraversalParams params = paramsWithFilterOptions(Map.of("publishMode", "full", "lastPublishedCutoff", "24h"));
     assertTrue(params.includeFile("doc.json", now, now.minus(Duration.ofHours(1))));

@@ -48,32 +48,40 @@ worker {
 
   # Maximum time (seconds) between Kafka polls before the worker shuts down
   # (only relevant in Kafka mode; requires exitOnTimeout: true)
+  # Has no effect in a WorkerIndexer.
   # Must be greater than Lucille's internal poll timeout (50ms local, 2s distributed),
   # otherwise an idle worker can be incorrectly flagged as stuck.
   maxProcessingSecs: 600
 
   # Shut down if no message is polled within maxProcessingSecs
+  # Has no effect in a WorkerIndexer.
   exitOnTimeout: true
 
   # Maximum number of processing attempts for any document across all workers.
-  # Requires zookeeper.connectString to be configured.
+  # With the default retry counter, requires zookeeper.connectString to be configured.
   # Documents exceeding this limit are routed to a dead-letter queue and
   # do not block the rest of the run. Omit to disable retry tracking entirely.
   maxRetries: 3
 
+  # Optional RetryCounter implementation used when maxRetries is set
+  # (default: com.kmwllc.lucille.core.ZKRetryCounter).
+  # The class must have a public constructor that takes a Config.
+  # retryCounter.class: "com.example.MyRetryCounter"
+
   # Write a heartbeat.log file periodically for liveness checks.
-  # Frequency is controlled by log.seconds.
+  # Frequency is controlled by log.intervalSecs.
+  # Has no effect in a WorkerIndexer.
   enableHeartbeat: true
 }
 
-# Required when worker.maxRetries is set
+# Required when worker.maxRetries is set and the default retry counter is used
 zookeeper {
   connectString: "localhost:2181"
 }
 
 # Controls how often Workers, Publishers, and Indexers log status updates and heartbeats
 log {
-  seconds: 30
+  intervalSecs: 30
 }
 ```
 
@@ -93,6 +101,8 @@ The run does not stop on a per-document failure. Individual document failures ar
 
 A "poison pill" is a document that repeatedly causes the Worker process itself to crash. If `worker.maxRetries` is configured (requires ZooKeeper), the retry counter tracks crash counts across all Worker instances. When a document exceeds the retry limit, it is routed to a dead-letter queue, and the rest of the ingest continues.
 
+By default, retry counts are stored in ZooKeeper by `ZKRetryCounter`. To store them elsewhere, set `worker.retryCounter.class` to a class that implements `com.kmwllc.lucille.core.RetryCounter` and has a public constructor that takes a `Config`. The Worker passes it the full config, so the class can read its own settings from a top-level block of its own. The Worker calls the counter's `close()` when it stops, so release any connections there. If the class can't be found or created, the Worker fails at startup.
+
 ## Metrics
 
 Each Worker reports Codahale metrics to the shared registry:
@@ -100,7 +110,7 @@ Each Worker reports Codahale metrics to the shared registry:
 - **Document processing time**: Mean latency per document through the full pipeline.
 - **Error counts**: Number of documents that caused exceptions.
 
-The `WorkerPool` logs a periodic status update every `log.seconds` seconds:
+The `WorkerPool` logs a periodic status update every `log.intervalSecs` seconds:
 
 ```
 INFO WorkerPool: 27017 docs processed. One minute rate: 1787.10 docs/sec. Mean pipeline latency: 10.63 ms/doc.
@@ -123,8 +133,9 @@ In distributed mode, start a Worker as a separate process:
 
 ```bash
 java \
+  -Dlog4j2.configurationFile=classpath:lucille-log4j2.xml \
   -Dconfig.file=<PATH/TO/YOUR/CONFIG.conf> \
-  -cp 'lucille-core/target/lucille.jar:lucille-core/target/lib/*' \
+  -cp 'lucille-all/target/lib/*' \
   com.kmwllc.lucille.core.Worker \
   <pipeline-name>
 ```
@@ -145,8 +156,9 @@ The pipeline name argument tells the Worker which pipeline to run and which Kafk
 
 ```bash
 java \
+  -Dlog4j2.configurationFile=classpath:lucille-log4j2.xml \
   -Dconfig.file=<PATH/TO/YOUR/CONFIG.conf> \
-  -cp 'lucille-core/target/lucille.jar:lucille-core/target/lib/*' \
+  -cp 'lucille-all/target/lib/*' \
   com.kmwllc.lucille.core.WorkerIndexer \
   <pipeline-name>
 ```
@@ -158,6 +170,8 @@ worker {
   threads: 4   # 4 Worker+Indexer thread pairs in this JVM
 }
 ```
+
+**Heartbeat and stuck-worker settings do not apply.** `worker.enableHeartbeat`, `worker.maxProcessingSecs` and `worker.exitOnTimeout` have no effect in a WorkerIndexer. These settings are acted on by the watcher thread of a `WorkerPool`, which a WorkerIndexer does not have. In this mode no heartbeat log is written, so do not point a liveness probe at it, and a Worker that is stuck on one document is not reported or interrupted. A WorkerIndexer logs a warning at startup when any of the three is set.
 
 In a multi-node deployment, you can run multiple WorkerIndexer processes consuming from the same Kafka topic. Kafka's consumer group protocol distributes source documents across them automatically. WorkerIndexer is particularly useful in [streaming mode]({{< relref "docs/operations/deployment#streaming-mode-connectorless" >}}) where no Runner is coordinating the run.
 

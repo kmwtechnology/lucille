@@ -49,13 +49,13 @@ pipelines: [
       # Combine title and body into a single text field for embedding
       {
         class: "com.kmwllc.lucille.stage.Concatenate"
-        source: ["title", "body"]
         dest: "text_to_embed"
-        delimiter: " "
+        formatString: "{title} {body}"
+        defaultInputs: { title: "", body: "" }
       },
       # Generate a vector embedding using OpenAI
       {
-        class: "com.kmwllc.lucille.stage.OpenAIEmbed"
+        class: "com.kmwllc.lucille.stage.EmbedTextOpenAI"
         source: "text_to_embed"
         dest: "content_vector"
         modelName: "text-embedding-3-small"
@@ -68,25 +68,25 @@ pipelines: [
 ]
 
 indexer {
-  class: "com.kmwllc.lucille.pinecone.indexer.PineconeIndexer"
-}
-
-pinecone {
-  apiKey: ${PINECONE_API_KEY}
-  index: "articles-index"
-  vectorField: "content_vector"
-  namespace: "articles"
+  pinecone {
+    apiKey: ${PINECONE_API_KEY}
+    index: "articles-index"
+    defaultEmbeddingField: "content_vector"
+  }
 }
 ```
 
-## Recipe 2: PDF Files → Tika → Chunk → Local Embeddings (JLama) → Pinecone
+## Recipe 2: PDF Files → Tika → Local Embeddings (JLama) → Pinecone
 
-Index PDF documents without sending data to an external API. The `JlamaEmbed` stage generates embeddings locally.
+Index PDF documents without sending data to an external API. The `EmbedTextJlama` stage generates embeddings locally.
+
+`EmbedTextJlama` embeds a field of the Document itself, not attached child chunks, so this recipe embeds each PDF's whole extracted text as one vector. For a vector per chunk, chunk with `ChunkText` and embed with `EmbedTextOpenAI` and `embedChildren: true` (see Recipe 5).
 
 **Prerequisites:**
 - `lucille-tika` plugin (for text extraction)
 - `lucille-jlama` plugin (for local embedding)
 - `lucille-pinecone` plugin (for indexing)
+- A Pinecone index with 384 dimensions, the output size of `intfloat/e5-small-v2`
 
 ```hocon
 connectors: [
@@ -112,42 +112,29 @@ pipelines: [
     stages: [
       # Extract text from PDF bytes using Apache Tika
       {
-        class: "com.kmwllc.lucille.tika.stage.TextExtractor"
-        source: "file_content"
-        dest: "extracted_text"
+        class: "com.kmwllc.lucille.tika.stage.ExtractText"
+        byteArrayField: "file_content"
+        textField: "extracted_text"
       },
-      # Split long text into smaller chunks (each chunk → child document)
+      # Generate an embedding of the whole text locally (no external API call)
       {
-        class: "com.kmwllc.lucille.stage.ChunkText"
+        class: "com.kmwllc.lucille.jlama.stage.EmbedTextJlama"
         source: "extracted_text"
-        dest: "text"
-        chunkingMethod: "sentence"
-        chunksToMerge: 5
-        chunksToOverlap: 1
-        cleanChunks: true
-        characterLimit: 2000
-      },
-      # Generate embeddings locally (no external API call) — only embed child chunks
-      {
-        class: "com.kmwllc.lucille.jlama.stage.JlamaEmbed"
-        source: "text"
         dest: "content_vector"
-        modelPath: "/models/all-MiniLM-L6-v2"
-        embedDocument: false
-        embedChildren: true
+        modelName: "intfloat/e5-small-v2"
+        # directory the model is downloaded to and loaded from
+        modelDownloadPath: "/models"
       }
     ]
   }
 ]
 
 indexer {
-  class: "com.kmwllc.lucille.pinecone.indexer.PineconeIndexer"
-}
-
-pinecone {
-  apiKey: ${PINECONE_API_KEY}
-  index: "pdf-index"
-  vectorField: "content_vector"
+  pinecone {
+    apiKey: ${PINECONE_API_KEY}
+    index: "pdf-index"
+    defaultEmbeddingField: "content_vector"
+  }
 }
 ```
 
@@ -166,6 +153,7 @@ connectors: [
     class: "com.kmwllc.lucille.parquet.connector.ParquetConnector"
     pipeline: "vector-pipeline"
     path: "/data/embeddings.parquet"
+    fileSystemUri: "file:///"
     idField: "doc_id"
   }
 ]
@@ -178,19 +166,17 @@ pipelines: [
 ]
 
 indexer {
-  class: "com.kmwllc.lucille.pinecone.indexer.PineconeIndexer"
-}
-
-pinecone {
-  apiKey: ${PINECONE_API_KEY}
-  index: "my-vectors"
-  vectorField: "embedding"
+  pinecone {
+    apiKey: ${PINECONE_API_KEY}
+    index: "my-vectors"
+    defaultEmbeddingField: "embedding"
+  }
 }
 ```
 
 ## Recipe 4: Chunking Strategy
 
-The `ChunkText` Stage splits a long text field into chunks and emits each chunk as a **child document**. The child documents flow through all downstream stages and are indexed independently — the parent document is also indexed (unless dropped).
+The `ChunkText` Stage splits a long text field into chunks and **attaches** each chunk to the Document as a child document. Attached children travel with the parent: the Solr indexer sends them as nested child documents, and the OpenSearch and Elasticsearch indexers send them only when `childDocumentsField` is set. To index each chunk as its own Document, which Pinecone and Weaviate require, add an `EmitNestedChildren` stage after chunking (and after embedding, if you embed with `embedChildren: true`). See [ChunkText]({{< relref "docs/ingest-design/stages/chunk_text" >}}).
 
 ```hocon
 {
@@ -206,23 +192,115 @@ The `ChunkText` Stage splits a long text field into chunks and emits each chunk 
 ```
 
 After chunking, each child document has:
-- `id`: `{parent-id}-chunk-{n}` (e.g., `doc-42-chunk-0`, `doc-42-chunk-1`, ...)
+- `id`: `{parent_id}-chunk-{chunk_number}` (e.g., `doc-42-chunk-1`, `doc-42-chunk-2`, ...)
 - `parent_id`: ID of the parent document
-- `chunk_number`: zero-based index
+- `chunk_number`: one-based index
 - `total_chunks`: total number of chunks from this parent
-- `offset`: character offset of this chunk in the original text
+- `offset`: sum of the lengths of the preceding chunks (not the position in the original text once cleaning, merging, or overlap changes the chunks)
 - `length`: character length of this chunk
 - `text` (or whatever `dest` is set to): the chunk text
 
-Parent document fields are **not** automatically copied to child documents.
+Parent document fields are **not** automatically copied to child documents. `EmitNestedChildren` can copy them with `fieldMapping`.
 
-## Recipe 5: Conditional Embedding
+## Recipe 5: Keeping Chunks in Sync with Their Source
+
+When a source document is deleted, all of its chunks must be deleted. When it is re-ingested with less text, chunks with higher numbers from the earlier version must not stay behind. Neither failure produces an error: stale chunks simply remain searchable. How you handle this depends on how chunks are indexed.
+
+### Nested chunks: handled by the backend
+
+If chunks stay attached to the parent (no `EmitNestedChildren`), they are indexed as part of the parent:
+
+- **Solr** indexes them as nested child documents. Deleting the parent by ID deletes the whole block, and re-indexing the parent replaces its children.
+- **OpenSearch and Elasticsearch** with `childDocumentsField` store them in a field of the parent document, so deleting or re-indexing the parent deletes or replaces them.
+
+An ordinary delete by ID (`deletionMarker`) on the parent, including a FileConnector tombstone, is enough.
+
+### Emitted chunks: deleting a parent's chunks
+
+Once `EmitNestedChildren` emits chunks as independent Documents, deleting the parent's ID does not touch them. Delete them by their `parent_id` field instead.
+
+**Solr, OpenSearch, Elasticsearch: delete-by-query.** Give each deletion Document two extra fields: one naming the destination field to match (`parent_id`), one holding the value (the parent's ID). The Indexer then issues a delete-by-query instead of a delete by ID. This example reads rows from a database whose query returns `is_deleted` as the string `"true"` for deleted records:
+
+```hocon
+pipelines: [
+  {
+    name: "chunk-pipeline"
+    stages: [
+      # Deletion Documents: delete every chunk whose parent_id is this Document's ID
+      {
+        class: "com.kmwllc.lucille.stage.SetStaticValues"
+        staticValues: { delete_by_field: "parent_id" }
+        conditions: [ { fields: ["is_deleted"], values: ["true"] } ]
+      },
+      {
+        class: "com.kmwllc.lucille.stage.CopyFields"
+        fieldMapping: { id: "delete_by_value" }
+        conditions: [ { fields: ["is_deleted"], values: ["true"] } ]
+      },
+      # Live Documents: chunk, embed, and emit the chunks
+      {
+        class: "com.kmwllc.lucille.stage.ChunkText"
+        source: "body"
+        dest: "text"
+        conditions: [ { fields: ["is_deleted"], values: ["true"], operator: "must_not" } ]
+      },
+      {
+        class: "com.kmwllc.lucille.stage.EmbedTextOpenAI"
+        source: "text"
+        dest: "content_vector"
+        modelName: "text-embedding-3-small"
+        apiKey: ${OPENAI_API_KEY}
+        embedDocument: false
+        embedChildren: true
+      },
+      {
+        class: "com.kmwllc.lucille.stage.EmitNestedChildren"
+        dropParent: true
+      }
+    ]
+  }
+]
+
+indexer {
+  deletionMarker {
+    field: "is_deleted"
+    value: "true"
+  }
+  deleteByQuery {
+    fieldNameField: "delete_by_field"
+    valueField: "delete_by_value"
+  }
+
+  opensearch {
+    url: "https://localhost:9200"
+    index: "chunks"
+  }
+}
+```
+
+`EmitNestedChildren` leaves a deletion Document alone, because it has no children, so the Indexer receives it. The delete-by-query replaces the delete by ID: if you index the parent too (`dropParent: false`), copy its `id` into its own `parent_id` field so the same query deletes it.
+
+**Pinecone: delete by prefix.** Pinecone has no delete-by-query. Use [EmitDocsToDeleteByPrefix]({{< relref "docs/ingest-design/stages/emit_docs_to_delete_by_prefix" >}}) with `addPrefix: "-chunk-"` to delete every vector whose ID starts with `{parent_id}-chunk-`. The match is a plain prefix, but it can only reach another parent's chunks if parent IDs themselves contain `-chunk-`.
+
+**Weaviate** does not support deletion.
+
+{{% alert title="FileConnector tombstones cannot delete emitted chunks" color="warning" %}}
+FileConnector tombstones for deleted files are marked skipped, so they bypass every stage. No stage can add the delete-by-query fields or run `EmitDocsToDeleteByPrefix`, and the tombstone deletes only the Document whose ID is the file's ID. With emitted chunks and `dropParent: true`, nothing was indexed under that ID, so the file's chunks remain. If you ingest files and need deletions to remove chunks, index the chunks nested (Solr, or OpenSearch and Elasticsearch with `childDocumentsField`), or remove orphaned chunks outside Lucille.
+{{% /alert %}}
+
+### Emitted chunks: re-ingesting a shorter document
+
+Re-indexing a document that now produces fewer chunks overwrites the chunks it still produces, but leaves the higher-numbered ones from the earlier version. A single pipeline cannot clear them safely: a parent reaches the Indexer after its emitted chunks, so a delete-by-query carried by the parent would delete the new chunks too.
+
+The workaround is a deletion pass before the indexing pass, using two connectors over the same changed records in one run. Each connector finishes, with all of its Documents indexed, before the next one starts. The first connector's pipeline marks every Document for deletion and adds the delete-by-query fields (or runs `EmitDocsToDeleteByPrefix` for Pinecone); the second re-indexes. The chunks of the changed records are missing from the index between the two passes. This suits sources that can select the same changed records twice, such as a database query on a modification time.
+
+## Recipe 6: Conditional Embedding
 
 Only generate embeddings for documents that have content, skipping short or empty documents:
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.OpenAIEmbed"
+  class: "com.kmwllc.lucille.stage.EmbedTextOpenAI"
   source: "content"
   dest: "content_vector"
   modelName: "text-embedding-3-small"
@@ -235,7 +313,7 @@ Only generate embeddings for documents that have content, skipping short or empt
 }
 ```
 
-## Recipe 6: Database → Ollama Summarization → Embeddings → OpenSearch
+## Recipe 7: Database → Ollama Summarization → Embeddings → OpenSearch
 
 Enrich database records with LLM-generated summaries before embedding.
 
@@ -247,6 +325,8 @@ connectors: [
     pipeline: "enrich-embed"
     driver: "org.postgresql.Driver"
     connectionString: "jdbc:postgresql://localhost:5432/mydb"
+    jdbcUser: ${DB_USER}
+    jdbcPassword: ${DB_PASSWORD}
     sql: "SELECT id, title, body FROM documents"
     idField: "id"
   }
@@ -259,14 +339,14 @@ pipelines: [
       # Generate a concise summary using a local Ollama model
       {
         class: "com.kmwllc.lucille.stage.PromptOllama"
-        hostURL: "http://localhost:11434"
+        hostUrl: "http://localhost:11434"
         modelName: "llama3"
         systemPrompt: "Summarize the following document in 2-3 sentences. Output only a JSON object with a single field: summary."
         fields: ["body"]
       },
       # Embed the summary
       {
-        class: "com.kmwllc.lucille.stage.OpenAIEmbed"
+        class: "com.kmwllc.lucille.stage.EmbedTextOpenAI"
         source: "summary"
         dest: "summary_vector"
         modelName: "text-embedding-3-small"
@@ -278,12 +358,12 @@ pipelines: [
   }
 ]
 
-indexer { type: "opensearch" }
-
-opensearch {
-  url: "https://localhost:9200"
-  index: "enriched-docs"
-  acceptInvalidCert: true
+indexer {
+  opensearch {
+    url: "https://localhost:9200"
+    index: "enriched-docs"
+    acceptInvalidCert: true
+  }
 }
 ```
 
@@ -291,8 +371,8 @@ opensearch {
 
 | Model | Stage | Requires | Privacy |
 |---|---|---|---|
-| OpenAI `text-embedding-*` | `OpenAIEmbed` | API key | Data sent to OpenAI |
-| Local model via Jlama | `JlamaEmbed` | `lucille-jlama` plugin, model file | Data stays local |
+| OpenAI `text-embedding-*` | `EmbedTextOpenAI` | API key | Data sent to OpenAI |
+| Local model via Jlama | `EmbedTextJlama` | `lucille-jlama` plugin, model file | Data stays local |
 | Ollama models | `PromptOllama` | Running Ollama server | Data stays local |
 
 ## Tips
@@ -300,4 +380,4 @@ opensearch {
 - **Batch size:** Embedding API calls benefit from larger batches. The default `indexer.batchSize` (100) is a good starting point.
 - **Rate limiting:** If you hit OpenAI rate limits, reduce `worker.threads` or add retry logic.
 - **Model dimensions:** Your Pinecone/Weaviate index dimensions must match the embedding model's output (e.g., `text-embedding-3-small` outputs 1536 dimensions).
-- **Testing:** Use `RandomVector` Stage to generate fake embeddings during development without API calls.
+- **Testing:** Use `AddRandomVector` Stage to generate fake embeddings during development without API calls.

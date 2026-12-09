@@ -1,10 +1,12 @@
 ---
 title: Why Lucille
-weight: 1
+weight: 2
 date: 2025-06-09
 description: >
   What Lucille does, what it excels at, and how to know if it's right for your problem.
 ---
+
+Lucille is a search ETL framework. If you're new to the term, start with [What Is Search ETL?]({{< relref "what-is-search-etl" >}}), which explains why getting data into a search engine is a different problem from general-purpose ETL.
 
 ## What Lucille Does
 
@@ -16,7 +18,7 @@ The framework handles the hard parts of production search ingestion — concurre
 
 ## What Lucille Excels At
 
-**Search-native indexing.** Lucille's indexers understand search engine bulk APIs, batching semantics, deletion markers, index routing, and retry logic. The document model represents data the way search engines think about it — typed fields, single-valued and multi-valued, with operations that map directly to search engine semantics. You don't adapt a generic ETL tool to speak search; the framework already does.
+**Search-native indexing.** Lucille's indexers understand search engine bulk APIs, batching semantics, deletion markers, index routing, and retry logic. The document model represents data the way search engines think about it — typed fields, single-valued and multi-valued, with operations that map directly to search engine semantics.
 
 **Inline enrichment.** A large library of built-in stages covers common search ingestion tasks without custom code: text extraction, NLP, entity recognition, language detection, embedding generation, text chunking, database lookups, HTTP enrichment, scripting (JavaScript, Python), and JSONata transformations. Enrichment happens inside the pipeline as documents flow through — not as a separate post-processing step.
 
@@ -55,7 +57,7 @@ Lucille is probably not the best choice when:
 - **You need a massive SaaS connector catalog.** Lucille's built-in connectors cover databases, filesystems, Kafka, RSS, and search engines. If you need to ingest from hundreds of SaaS applications (Salesforce, HubSpot, Zendesk), tools with larger connector ecosystems may be more practical.
 - **Sub-second real-time indexing latency is a hard requirement.** Lucille's streaming mode is continuous but routes through Kafka, a Worker pipeline, and a batching Indexer — adding latency that dedicated CDC-to-search connectors can avoid.
 - **A visual workflow editor is required.** Lucille pipelines are defined in configuration files. There is no drag-and-drop UI or graphical pipeline designer.
-- **Your team has no Java engineers and no interest in Java.** Custom connectors and stages are Java classes. The `EmbeddedPython` and `ExternalPython` stages provide a Python authoring path for enrichment logic, but the framework itself is Java.
+- **Your team has no Java engineers and no interest in Java.** Custom connectors and stages are Java classes. The `ApplyPython` and `ApplyExternalPython` stages provide a Python authoring path for enrichment logic, but the framework itself is Java.
 
 ---
 

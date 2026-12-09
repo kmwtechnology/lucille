@@ -17,10 +17,12 @@ In containerized deployments (Docker, Kubernetes), credentials and environment-s
 Lucille handles this through HOCON's substitution syntax:
 
 ```hocon
-opensearch {
-  # default value in the file; overridden by env var if present
-  url: "http://localhost:9200"
-  url: ${?OPENSEARCH_URL}
+indexer {
+  opensearch {
+    # default value in the file; overridden by env var if present
+    url: "http://localhost:9200"
+    url: ${?OPENSEARCH_URL}
+  }
 }
 ```
 
@@ -41,12 +43,14 @@ No application code is involved. The config library resolves everything before a
 The most common pattern in Lucille configs is declaring a default and then overriding it with an optional environment variable:
 
 ```hocon
-opensearch {
-  url: "http://localhost:9200"
-  url: ${?OPENSEARCH_URL}
+indexer {
+  opensearch {
+    url: "http://localhost:9200"
+    url: ${?OPENSEARCH_URL}
 
-  index: "my-index"
-  index: ${?OPENSEARCH_INDEX}
+    index: "my-index"
+    index: ${?OPENSEARCH_INDEX}
+  }
 }
 ```
 
@@ -116,7 +120,7 @@ FROM eclipse-temurin:21
 COPY target/ /target/
 COPY conf/ /conf/
 ENV CONF=""
-ENTRYPOINT java -Dconfig.file=${CONF} -cp 'target/lib/*' com.kmwllc.lucille.core.Runner
+ENTRYPOINT java -Dlog4j2.configurationFile=classpath:lucille-log4j2.xml -Dconfig.file=${CONF} -cp 'target/lib/*' com.kmwllc.lucille.core.Runner
 ```
 
 The container is launched with:
@@ -145,7 +149,7 @@ All errors are reported at once — not fail-fast on the first error. This means
 Configuration can also be validated without execution using the `-validate` flag:
 
 ```bash
-java -Dconfig.file=conf/my-ingest.conf -cp 'target/lib/*' com.kmwllc.lucille.core.Runner -validate
+java -Dlog4j2.configurationFile=classpath:lucille-log4j2.xml -Dconfig.file=conf/my-ingest.conf -cp 'target/lib/*' com.kmwllc.lucille.core.Runner -validate
 ```
 
 This is useful in CI pipelines that want to catch config errors before deployment without actually running an ingest.
@@ -153,7 +157,7 @@ This is useful in CI pipelines that want to catch config errors before deploymen
 The `-render` flag prints the fully resolved config (with all substitutions applied) so you can verify what values Lucille will actually see at runtime:
 
 ```bash
-java -Dconfig.file=conf/my-ingest.conf -cp 'target/lib/*' com.kmwllc.lucille.core.Runner -render
+java -Dlog4j2.configurationFile=classpath:lucille-log4j2.xml -Dconfig.file=conf/my-ingest.conf -cp 'target/lib/*' com.kmwllc.lucille.core.Runner -render
 ```
 
 ---
@@ -170,7 +174,7 @@ List<String> fields = config.getStringList("columns");
 
 // Optional parameters with defaults — use ConfigUtils.getOrDefault
 String dest = ConfigUtils.getOrDefault(config, "dest", "output");
-int timeout = ConfigUtils.getOrDefault(config, "batchTimeout", 100);
+int timeout = ConfigUtils.getOrDefault(config, "batchTimeoutMs", 100);
 boolean flag = ConfigUtils.getOrDefault(config, "acceptInvalidCert", false);
 
 // Check presence before reading
@@ -194,8 +198,9 @@ A complete Lucille config has the following top-level structure:
 ```hocon
 connectors: [...]     # list of connector definitions (executed in sequence)
 pipelines: [...]      # list of pipeline definitions (referenced by connectors)
-indexer { ... }       # indexer type and general settings
-solr { ... }          # or opensearch { ... } or elastic { ... } — backend-specific settings
+indexer {             # general indexer settings
+  solr { ... }        # or opensearch { ... }, elasticsearch { ... } — backend-specific settings
+}
 worker { ... }        # worker thread count, timeout, retry settings
 kafka { ... }         # Kafka connection info (for distributed mode)
 publisher { ... }     # backpressure settings

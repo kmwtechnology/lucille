@@ -1,11 +1,22 @@
 package com.kmwllc.lucille.core;
 
+import com.kmwllc.lucille.util.EmbeddedKafkaUtils;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
+import com.codahale.metrics.Gauge;
+import com.codahale.metrics.MetricRegistry;
+import com.codahale.metrics.SharedMetricRegistries;
+import com.kmwllc.lucille.core.spec.Spec;
+import com.kmwllc.lucille.core.spec.SpecBuilder;
+import com.kmwllc.lucille.message.HybridWorkerMessenger;
+import com.kmwllc.lucille.message.KafkaConsumerMetrics;
 import com.kmwllc.lucille.message.KafkaUtils;
+import com.kmwllc.lucille.util.LogUtils;
 import com.kmwllc.lucille.util.CounterUtils;
 import com.kmwllc.lucille.util.RecordingLinkedBlockingQueue;
 import com.typesafe.config.Config;
@@ -17,7 +28,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.AdminClientConfig;
 import org.apache.kafka.clients.admin.NewTopic;
@@ -42,7 +55,6 @@ import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
 import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.kafka.core.ProducerFactory;
 import org.springframework.kafka.test.EmbeddedKafkaBroker;
-import org.springframework.kafka.test.EmbeddedKafkaKraftBroker;
 import org.springframework.kafka.test.utils.KafkaTestUtils;
 
 public class HybridKafkaTest {
@@ -56,8 +68,8 @@ public class HybridKafkaTest {
 
   @BeforeClass
   public static void startKafka() throws Exception {
-    embeddedKafka = new EmbeddedKafkaKraftBroker(1, 1);
-    embeddedKafka.afterPropertiesSet();
+    // a warmed-up broker, so the one-time creation of __consumer_offsets does not land inside a test's time budget
+    embeddedKafka = EmbeddedKafkaUtils.startBroker();
   }
 
 
@@ -115,11 +127,8 @@ public class HybridKafkaTest {
     RecordingLinkedBlockingQueue<Document> pipelineDest =
         new RecordingLinkedBlockingQueue<>();
 
-    RecordingLinkedBlockingQueue<Map<TopicPartition, OffsetAndMetadata>> offsets =
-        new RecordingLinkedBlockingQueue<>();
-
     Set<String> idSet = CounterUtils.getThreadSafeSet();
-    workerIndexer.start(config, "pipeline1", pipelineDest, offsets, true, idSet);
+    workerIndexer.start(config, "pipeline1", pipelineDest, true, idSet);
 
     // send docs 2 and 3
     sendDoc("doc2", topicName);
@@ -143,18 +152,89 @@ public class HybridKafkaTest {
     assertNotNull(retrievedOffsets.get(topicPartition));
     assertEquals(3, retrievedOffsets.get(topicPartition).offset());
 
-    // pipelineDest and offset queues should have been drained
+    // the pipelineDest queue should have been drained
     assertEquals(0, pipelineDest.size());
-    assertEquals(0, offsets.size());
 
     // three docs should have been added to pipelineDest queue
     // each of the three docs we added should have generated two children
     assertEquals(9, pipelineDest.getHistory().size());
 
-    // one offset map should have been added to offset queue, containing offset 3 for partition 0
-    assertEquals(1, offsets.getHistory().size());
-    assertEquals(1, offsets.getHistory().get(0).entrySet().size());
-    assertEquals(3, offsets.getHistory().get(0).get(topicPartition).offset());
+  }
+
+  /**
+   * A document the pipeline drops never reaches the Indexer, so no completed batch reports its offset. It must still not
+   * hold back the commit: once the documents after it are indexed, the committed offset should move past all three.
+   */
+  @Test
+  public void testDroppedDocumentDoesNotHoldBackTheCommit() throws Exception {
+    Config config = loadTestConfig("HybridKafkaTest/dropConfig.conf");
+    String topicName = config.getString("kafka.sourceTopic");
+    embeddedKafka.addTopics(new NewTopic(topicName, 1, (short) 1));
+
+    Document dropped = Document.create("doc1");
+    dropped.setField("drop", "true");
+    producer.send(new ProducerRecord<>(topicName, dropped.getId(), dropped.toString()));
+    sendDoc("doc2", topicName);
+    sendDoc("doc3", topicName);
+
+    WorkerIndexer workerIndexer = new WorkerIndexer();
+    Set<String> idSet = CounterUtils.getThreadSafeSet();
+    workerIndexer.start(config, "pipeline1", new LinkedBlockingQueue<>(), true, idSet);
+    try {
+      // doc2 and doc3 are indexed; doc1 is dropped
+      CounterUtils.waitUnique(idSet, 2);
+      assertEquals("the dropped doc1 at offset 0 must not hold back the commit (-1: nothing committed)", 3,
+          awaitCommittedOffset(config, topicName, 3));
+    } finally {
+      workerIndexer.stop();
+    }
+  }
+
+  /**
+   * A parent the pipeline drops after creating children never reaches the Indexer itself, but its children do. Its offset
+   * must be committed once they are indexed.
+   */
+  @Test
+  public void testDroppedParentIsCommittedOnceItsChildrenAreIndexed() throws Exception {
+    Config config = loadTestConfig("HybridKafkaTest/dropParentConfig.conf");
+    String topicName = config.getString("kafka.sourceTopic");
+    embeddedKafka.addTopics(new NewTopic(topicName, 1, (short) 1));
+    sendDoc("doc1", topicName);
+    sendDoc("doc2", topicName);
+
+    WorkerIndexer workerIndexer = new WorkerIndexer();
+    Set<String> idSet = CounterUtils.getThreadSafeSet();
+    workerIndexer.start(config, "pipeline1", new LinkedBlockingQueue<>(), true, idSet);
+    try {
+      // two children of each parent are indexed; the parents are dropped
+      CounterUtils.waitUnique(idSet, 4);
+      assertEquals("the dropped parents must not hold back the commit (-1: nothing committed)", 2,
+          awaitCommittedOffset(config, topicName, 2));
+    } finally {
+      workerIndexer.stop();
+    }
+  }
+
+  // The worker commits after each poll, so a commit follows shortly after the documents are indexed. Waits up to 10
+  // seconds for the group's committed offset on partition 0 to reach the expected one, and returns the last seen (-1 if
+  // nothing was committed).
+  private static long awaitCommittedOffset(Config config, String topicName, long expected) throws Exception {
+    TopicPartition topicPartition = new TopicPartition(topicName, 0);
+    Properties props = new Properties();
+    props.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, config.getString("kafka.bootstrapServers"));
+    try (Admin kafkaAdminClient = Admin.create(props)) {
+      long committed = -1;
+      long deadline = System.currentTimeMillis() + 10000;
+      while (committed != expected && System.currentTimeMillis() < deadline) {
+        OffsetAndMetadata offset = kafkaAdminClient.listConsumerGroupOffsets(config.getString("kafka.consumerGroupId"))
+            .partitionsToOffsetAndMetadata().get().get(topicPartition);
+        committed = offset == null ? -1 : offset.offset();
+        if (committed != expected) {
+          Thread.sleep(100);
+        }
+      }
+      return committed;
+    }
   }
 
   @Test
@@ -170,10 +250,9 @@ public class HybridKafkaTest {
 
     WorkerIndexer workerIndexer = new WorkerIndexer();
     LinkedBlockingQueue<Document> pipelineDest = new LinkedBlockingQueue<>();
-    LinkedBlockingQueue<Map<TopicPartition, OffsetAndMetadata>> offsets = new LinkedBlockingQueue<>();
     Set<String> idSet = CounterUtils.getThreadSafeSet();
 
-    workerIndexer.start(config, "pipeline1", pipelineDest, offsets, true, idSet);
+    workerIndexer.start(config, "pipeline1", pipelineDest, true, idSet);
 
     sendDoc("doc2", RUN_ID, topicName);
     sendDoc("doc3", RUN_ID, topicName);
@@ -218,10 +297,8 @@ public class HybridKafkaTest {
 
     RecordingLinkedBlockingQueue<Document> pipelineDest1 =
         new RecordingLinkedBlockingQueue<>();
-    RecordingLinkedBlockingQueue<Map<TopicPartition, OffsetAndMetadata>> offsets1 =
-        new RecordingLinkedBlockingQueue<>();
     WorkerIndexer workerIndexer1 = new WorkerIndexer();
-    workerIndexer1.start(config, "pipeline1", pipelineDest1, offsets1, true, idSet);
+    workerIndexer1.start(config, "pipeline1", pipelineDest1, true, idSet);
 
     CounterUtils.waitUnique(idSet, 100);
 
@@ -232,10 +309,8 @@ public class HybridKafkaTest {
     // it to make sure it doesn't cause anything else to go obviously wrong
     RecordingLinkedBlockingQueue<Document> pipelineDest2 =
         new RecordingLinkedBlockingQueue<>();
-    RecordingLinkedBlockingQueue<Map<TopicPartition, OffsetAndMetadata>> offsets2 =
-        new RecordingLinkedBlockingQueue<>();
     WorkerIndexer workerIndexer2 = new WorkerIndexer();
-    workerIndexer2.start(config, "pipeline1", pipelineDest2, offsets2, true, idSet);
+    workerIndexer2.start(config, "pipeline1", pipelineDest2, true, idSet);
 
     for (int i = 500; i < 1000; i++) {
       sendDoc("doc" + i, topicName);
@@ -249,79 +324,16 @@ public class HybridKafkaTest {
     KafkaConsumer<String, KafkaDocument> consumer = KafkaUtils.createDocumentConsumer(config, "test-client");
     TopicPartition p0 = new TopicPartition(topicName, 0);
     TopicPartition p1 = new TopicPartition(topicName, 1);
-    ArrayList partitions = new ArrayList<>();
+    List<TopicPartition> partitions = new ArrayList<>();
     partitions.add(p0);
     partitions.add(p1);
     consumer.assign(partitions);
 
-    // the sum of offsets across the two partitions should be the same as the number of documents
-    // consumed. All 1000 documents we added to the source topic should have been consumed.
-    // however, it is possible that a partition, say partition 1,
-    // was reassigned from worker 1 to worker 2 near
-    // the end of the run. In this case, worker 2 might have finished reading from that partition 1 and
-    // committed the end offset, while worker 1 might have been delayed in committing
-    // the offset for its own last read. This will cause the lower offset committed late by worker 1
-    // to overwrite the higher offset committed earlier in time by worker 2. Therefore,
-    // we can only check >= and not == below
-    assertTrue(1000 >= consumer.position(p0) + consumer.position(p1));
+    // the committed offsets across the two partitions should add up to the 1000 documents consumed: a worker never
+    // commits for a partition it no longer owns, so a late commit by worker 1 cannot rewind worker 2's
+    assertEquals(1000, consumer.position(p0) + consumer.position(p1));
 
     consumer.close();
-
-    // now we compute the maximum offsets added to the offset queue for each worker for each partition;
-    // again, these max offsets might be higher than the latest committed offsets
-    long worker1MaxP0Offset = 0;
-    long worker1MaxP1Offset = 0;
-    long worker2MaxP0Offset = 0;
-    long worker2MaxP1Offset = 0;
-
-    ArrayList<Map<TopicPartition, OffsetAndMetadata>> offsets1History = offsets1.getHistory();
-    ArrayList<Map<TopicPartition, OffsetAndMetadata>> offsets2History = offsets2.getHistory();
-
-    for (Map<TopicPartition, OffsetAndMetadata> map : offsets1History) {
-      for (TopicPartition tp : map.keySet()) {
-        long offset = map.get(tp).offset();
-        if (tp.partition() == 0) {
-          if (worker1MaxP0Offset > offset) {
-            fail("worker 1 offsets for partition 0 not monotonically increasing");
-          } else {
-            worker1MaxP0Offset = offset;
-          }
-        } else if (tp.partition() == 1) {
-          if (worker1MaxP1Offset > offset) {
-            fail("worker 1 offsets for partition 1 not monotonically increasing");
-          } else {
-            worker1MaxP1Offset = offset;
-          }
-        }
-      }
-    }
-
-    for (Map<TopicPartition, OffsetAndMetadata> map : offsets2History) {
-      for (TopicPartition tp : map.keySet()) {
-        long offset = map.get(tp).offset();
-        if (tp.partition() == 0) {
-          if (worker2MaxP0Offset > offset) {
-            fail("worker 2 offsets for partition 0 not monotonically increasing");
-          } else {
-            worker2MaxP0Offset = offset;
-          }
-        } else if (tp.partition() == 1) {
-          if (worker2MaxP1Offset > offset) {
-            fail("worker 2 offsets for partition 1 not monotonically increasing");
-          } else {
-            worker2MaxP1Offset = offset;
-          }
-        }
-      }
-    }
-
-    long maxP0Offset = Math.max(worker1MaxP0Offset, worker2MaxP0Offset);
-    long maxP1Offset = Math.max(worker1MaxP1Offset, worker2MaxP1Offset);
-
-    // though we weren't able to assert that the sum of the current committed offsets
-    // was strictly equal to 1000, we CAN assert that the sum of the
-    // max offsets added to the offset queues should equal 1000
-    assertEquals(1000, maxP0Offset + maxP1Offset);
 
     // we currently have no way to guarantee that each WorkerIndexer
     // received and processed some work
@@ -337,7 +349,7 @@ public class HybridKafkaTest {
 
     // make sure each doc we generated is present in at least one of the destination queues,
     // and there are no others
-    HashSet<String> idsProcessed = new HashSet<>();
+    Set<String> idsProcessed = new HashSet<>();
     for (Document d : pipelineDest1.getHistory()) {
       idsProcessed.add(d.getId());
     }
@@ -372,11 +384,9 @@ public class HybridKafkaTest {
 
     RecordingLinkedBlockingQueue<Document> pipelineDest =
         new RecordingLinkedBlockingQueue<>();
-    RecordingLinkedBlockingQueue<Map<TopicPartition, OffsetAndMetadata>> offsets =
-        new RecordingLinkedBlockingQueue<>();
 
     Set<String> idSet = CounterUtils.getThreadSafeSet();
-    workerIndexer.start(config, "pipeline1", pipelineDest, offsets, true, idSet);
+    workerIndexer.start(config, "pipeline1", pipelineDest, true, idSet);
 
     CounterUtils.waitUnique(idSet, 1);
 
@@ -388,7 +398,9 @@ public class HybridKafkaTest {
 
   @Test
   public void testWorkerIndexerPool() throws Exception {
-    Config config = loadTestConfig("HybridKafkaTest/poolConfig.conf");
+    // a capacity other than the default, to check that each pair's queue is created with it
+    Config config = loadTestConfig("HybridKafkaTest/poolConfig.conf")
+        .withValue("worker.indexerQueueCapacity", ConfigValueFactory.fromAnyRef(500));
 
     String topicName = config.getString("kafka.sourceTopic");
 
@@ -399,6 +411,7 @@ public class HybridKafkaTest {
         new WorkerIndexerPool(config, "pipeline1", true, idSet);
 
     assertEquals(5, pool.getNumWorkers());
+    assertEquals(500, pool.getIndexerQueueCapacity());
 
     for (int i = 0; i < 500; i++) {
       sendDoc("doc" + i, topicName);
@@ -412,7 +425,18 @@ public class HybridKafkaTest {
 
     CounterUtils.waitUnique(idSet, 1000);
 
+    MetricRegistry metrics = SharedMetricRegistries.getOrCreate(LogUtils.METRICS_REG);
+    String gaugeName = "pipeline1" + WorkerIndexerPool.INDEXER_QUEUE_REMAINING_CAPACITY_SUFFIX;
+    Gauge<?> queueGauge = metrics.getGauges().get(gaugeName);
+    assertNotNull(queueGauge);
+    // every document has been indexed, so every pair's indexer queue is empty
+    assertEquals(500, queueGauge.getValue());
+    assertTrue(metrics.timer("pipeline1" + KafkaConsumerMetrics.WORKER_POLL_TIME_SUFFIX).getCount() > 0);
+    assertTrue(metrics.timer("pipeline1" + KafkaConsumerMetrics.WORKER_COMMIT_TIME_SUFFIX).getCount() > 0);
+
     pool.stop();
+
+    assertNull(metrics.getGauges().get(gaugeName));
 
     Properties props = new Properties();
     props.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, config.getString("kafka.bootstrapServers"));
@@ -453,11 +477,8 @@ public class HybridKafkaTest {
     RecordingLinkedBlockingQueue<Document> pipelineDest =
         new RecordingLinkedBlockingQueue<>();
 
-    RecordingLinkedBlockingQueue<Map<TopicPartition, OffsetAndMetadata>> offsets =
-        new RecordingLinkedBlockingQueue<>();
-
     Set<String> idSet = CounterUtils.getThreadSafeSet();
-    workerIndexer.start(config, "pipeline1", pipelineDest, offsets, true, idSet);
+    workerIndexer.start(config, "pipeline1", pipelineDest, true, idSet);
 
     CounterUtils.waitUnique(idSet, 2, 20000, CounterUtils.DEFAULT_END_LAG_MS);
 
@@ -493,23 +514,11 @@ public class HybridKafkaTest {
     assertNotNull(retrievedOffsets.get(topicPartition4));
     assertEquals(1, retrievedOffsets.get(topicPartition4).offset());
 
-    // pipelineDest and offset queues should have been drained
+    // the pipelineDest queue should have been drained
     assertEquals(0, pipelineDest.size());
-    assertEquals(0, offsets.size());
 
     // five docs should have been added to pipelineDest queue
     assertEquals(5, pipelineDest.getHistory().size());
-
-    // we should have committed one offset map for the first two topics
-    // and a second offset map for the reamining two topics which were created later
-    assertEquals(2, offsets.getHistory().size());
-    assertEquals(2, offsets.getHistory().get(0).entrySet().size());
-    assertEquals(2, offsets.getHistory().get(1).entrySet().size());
-
-    assertEquals(1, offsets.getHistory().get(0).get(topicPartition1).offset());
-    assertEquals(1, offsets.getHistory().get(0).get(topicPartition2).offset());
-    assertEquals(2, offsets.getHistory().get(1).get(topicPartition3).offset());
-    assertEquals(1, offsets.getHistory().get(1).get(topicPartition4).offset());
 
   }
 
@@ -520,6 +529,169 @@ public class HybridKafkaTest {
     String eventTopic = KafkaUtils.getEventTopicName(config, "pipeline1", RUN_ID);
 
     assertEquals("test_setting_event_topic", eventTopic);
+  }
+
+  /**
+   * A WorkerIndexer whose worker is blocked on a full indexer queue, because its indexer is stuck in a send, still stops
+   * within the time it was given, and the records that were not indexed are redelivered.
+   */
+  @Test
+  public void testStopReturnsWhenIndexerQueueIsFull() throws Exception {
+    Config config = loadTestConfig("HybridKafkaTest/blockingIndexerConfig.conf");
+    String topicName = config.getString("kafka.sourceTopic");
+    embeddedKafka.addTopics(new NewTopic(topicName, 1, (short) 1));
+
+    for (int i = 0; i < 5; i++) {
+      sendDoc("doc" + i, topicName);
+    }
+
+    BlockingIndexer.reset();
+    long queueFullBefore = queueFullCount("pipeline1");
+    WorkerIndexer workerIndexer = new WorkerIndexer();
+    try {
+      // doc0 is taken by the indexer, whose send blocks; doc1 fills the queue; the worker blocks adding doc2
+      workerIndexer.start(config, "pipeline1", new LinkedBlockingQueue<>(1), false, null);
+      awaitQueueFull("pipeline1", queueFullBefore + 1);
+      assertTrue(BlockingIndexer.sendsStarted.get() >= 1);
+
+      long timeoutMs = 1000;
+      long start = System.nanoTime();
+      workerIndexer.stop(timeoutMs);
+      long elapsedMs = (System.nanoTime() - start) / 1_000_000;
+
+      // the wait for the indexer runs out, then the worker is freed and stops well within its own wait
+      assertTrue("stop took " + elapsedMs + " ms", elapsedMs < 2 * timeoutMs + 1000);
+      assertFalse(workerIndexer.getWorker().isAlive());
+    } finally {
+      BlockingIndexer.release.countDown();
+      // a second stop is safe, and now the indexer thread can end too
+      workerIndexer.stop();
+    }
+    assertFalse(workerIndexer.isAlive());
+
+    // nothing was indexed before the stop, so nothing was committed: the group is redelivered the first record
+    try (KafkaConsumer<String, KafkaDocument> redelivery = KafkaUtils.createDocumentConsumer(config, "test-client")) {
+      redelivery.subscribe(List.of(topicName));
+      ConsumerRecord<String, KafkaDocument> first = null;
+      long deadline = System.currentTimeMillis() + 20000;
+      while (first == null && System.currentTimeMillis() < deadline) {
+        ConsumerRecords<String, KafkaDocument> records = redelivery.poll(java.time.Duration.ofMillis(200));
+        if (!records.isEmpty()) {
+          first = records.iterator().next();
+        }
+      }
+      assertNotNull("no record was redelivered", first);
+      assertEquals(0, first.offset());
+      assertEquals("doc0", first.value().getId());
+    }
+  }
+
+  /**
+   * A pool of two WorkerIndexer pairs whose indexers are both stuck in a send stops after one wait for the indexers,
+   * rather than one per pair.
+   */
+  @Test
+  public void testPoolStopSharesItsDeadlineAcrossPairs() throws Exception {
+    Config config = loadTestConfig("HybridKafkaTest/blockingIndexerConfig.conf")
+        .withValue("kafka.sourceTopic", ConfigValueFactory.fromAnyRef("blocking_indexer_pool_topic"))
+        .withValue("worker.threads", ConfigValueFactory.fromAnyRef(2));
+    String topicName = config.getString("kafka.sourceTopic");
+    embeddedKafka.addTopics(new NewTopic(topicName, 2, (short) 1));
+
+    // each pair is assigned one partition
+    for (int partition = 0; partition < 2; partition++) {
+      for (int i = 0; i < 5; i++) {
+        String id = "doc" + partition + "_" + i;
+        producer.send(new ProducerRecord<>(topicName, partition, id, Document.create(id).toString()));
+      }
+    }
+
+    BlockingIndexer.reset();
+    WorkerIndexerPool pool = new WorkerIndexerPool(config, "pipeline1", false, null);
+    try {
+      pool.start();
+      // both indexers are blocked in a send
+      long startDeadline = System.currentTimeMillis() + 30000;
+      while (BlockingIndexer.sendsStarted.get() < 2) {
+        if (System.currentTimeMillis() > startDeadline) {
+          fail("Expected both indexers to start a send, but saw " + BlockingIndexer.sendsStarted.get());
+        }
+        Thread.sleep(50);
+      }
+
+      long timeoutMs = 2000;
+      long start = System.nanoTime();
+      pool.stop(timeoutMs);
+      long elapsedMs = (System.nanoTime() - start) / 1_000_000;
+
+      // one wait for both blocked indexers, then both workers stop quickly; a wait per pair would take 4 seconds
+      assertTrue("stop took " + elapsedMs + " ms", elapsedMs < 2 * timeoutMs - 500);
+      assertFalse(pool.isAlive());
+    } finally {
+      BlockingIndexer.release.countDown();
+      pool.stop();
+    }
+  }
+
+  private static long queueFullCount(String pipelineName) {
+    return SharedMetricRegistries.getOrCreate(LogUtils.METRICS_REG)
+        .meter(pipelineName + HybridWorkerMessenger.INDEXER_QUEUE_FULL_SUFFIX).getCount();
+  }
+
+  // waits until the pipeline's "indexer queue full" meter has reached the given count: that many documents have found
+  // the queue full, and the workers sending them are waiting for space
+  private static void awaitQueueFull(String pipelineName, long expected) throws Exception {
+    long deadline = System.currentTimeMillis() + 30000;
+    while (queueFullCount(pipelineName) < expected) {
+      if (System.currentTimeMillis() > deadline) {
+        fail("Expected " + expected + " documents to find the indexer queue full, but saw " + queueFullCount(pipelineName));
+      }
+      Thread.sleep(50);
+    }
+  }
+
+  // An indexer whose every send blocks until the test counts down the release latch.
+  public static class BlockingIndexer extends Indexer {
+
+    public static final Spec SPEC = SpecBuilder.indexer().build();
+
+    static volatile CountDownLatch release = new CountDownLatch(1);
+    static final AtomicInteger sendsStarted = new AtomicInteger();
+
+    static void reset() {
+      release = new CountDownLatch(1);
+      sendsStarted.set(0);
+    }
+
+    public BlockingIndexer(Config config, IndexerContext context) {
+      super(config, context);
+    }
+
+    @Override
+    protected String getIndexerConfigKey() {
+      return null;
+    }
+
+    @Override
+    protected boolean checkConnection() {
+      return true;
+    }
+
+    @Override
+    public void closeConnection() {
+    }
+
+    @Override
+    protected List<IndexerFailure> sendToIndex(PendingSend send) throws IndexerException {
+      sendsStarted.incrementAndGet();
+      try {
+        release.await();
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new IndexerException("Interrupted while sending", e);
+      }
+      return List.of();
+    }
   }
 
   private Document sendDoc(String id, String topic) {

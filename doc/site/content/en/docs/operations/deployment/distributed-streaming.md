@@ -15,8 +15,9 @@ In streaming mode, Lucille runs without a Runner or Connector. An external syste
 
 ```bash
 java \
+  -Dlog4j2.configurationFile=classpath:lucille-log4j2.xml \
   -Dconfig.file=/path/to/config.conf \
-  -cp 'lucille-core/target/lucille.jar:lucille-core/target/lib/*' \
+  -cp 'lucille-all/target/lib/*' \
   com.kmwllc.lucille.core.Worker \
   my-pipeline-name
 ```
@@ -25,8 +26,9 @@ Or use `WorkerIndexer` to co-locate processing and indexing in one process:
 
 ```bash
 java \
+  -Dlog4j2.configurationFile=classpath:lucille-log4j2.xml \
   -Dconfig.file=/path/to/config.conf \
-  -cp 'lucille-core/target/lucille.jar:lucille-core/target/lib/*' \
+  -cp 'lucille-all/target/lib/*' \
   com.kmwllc.lucille.core.WorkerIndexer \
   my-pipeline-name
 ```
@@ -54,7 +56,7 @@ Note: this behavior applies to `WorkerIndexer` only. A standalone `Worker` subsc
 Streaming mode uses the same pipeline and Kafka configuration as distributed batch mode, with two differences:
 
 - **No `connectors` block** — external producers push documents to the Kafka source topic.
-- **No Publisher** — there is no run boundary and no completion accounting.
+- **No Publisher** — there is no run boundary and no completion accounting. `publisher.maxPendingDocs` and `publisher.queueCapacity` have no effect. A `WorkerIndexer` bounds its in-memory queues with `worker.indexerQueueCapacity` instead; see [Backpressure and Queue Sizing]({{< relref "docs/operations/deployment/production-operations#backpressure-and-queue-sizing" >}}).
 
 #### Run IDs in Streaming Mode
 
@@ -72,6 +74,7 @@ If your external system *wants* to stamp a `run_id` on documents (e.g., to corre
 |---|---|---|
 | No event tracking needed | `kafka.events: false` | Most common for streaming. No Publisher is listening, so events would go unread. |
 | Events needed for external monitoring | `kafka.eventTopic: "lucille_events"` | Sends all events to a fixed topic name. An external system can consume this topic to track document success/failure. |
+| Events must say more about the document than its id (e.g. whether a `FINISH` was a delete) | `kafka.event.includeFields: ["deleted", ...]` | Copies the listed document fields onto each event as `documentFields`. Only small, flat values are copied; see [Enriching Events with Document Fields]({{< relref "docs/architecture/internals/kafka-integration#enriching-events-with-document-fields" >}}). |
 | Events needed with per-document run_ids | `kafka.events: true` (default) | Only works if the external producer stamps `run_id` on documents. Events route to `{pipeline}_event_{runId}`. |
 
 **Recommendation:** Set `kafka.events: false` unless you have a specific consumer for the event topic. If you do need events, set `kafka.eventTopic` to a fixed name to avoid the `_event_null` topic naming issue.
@@ -86,6 +89,11 @@ kafka {
   # Option B: Send events to a fixed topic for external monitoring
   # events: true
   # eventTopic: "lucille_events"
+
+  # Optionally copy selected document fields onto each event (requires events: true)
+  # event {
+  #   includeFields: ["source", "deleted"]
+  # }
 }
 
 pipelines: [
@@ -95,8 +103,9 @@ pipelines: [
   }
 ]
 
-indexer { type: "OpenSearch" }
-opensearch { ... }
+indexer {
+  opensearch { ... }
+}
 ```
 
 ### Batch vs. Streaming: Same Pipeline Logic

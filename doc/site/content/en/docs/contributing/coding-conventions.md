@@ -53,7 +53,7 @@ public class CopyFields extends Stage {
 
   private final Map<String, Object> fieldMapping;
   private final UpdateMode updateMode;
-  private final boolean isNested;
+  private final boolean useNestedPaths;
 ```
 
 **Local variables:** camelCase. Short, descriptive names. Loop variables use standard conventions (`i`, `doc`, `node`, `entry`).
@@ -119,7 +119,7 @@ private static final Logger docLogger = LoggerFactory.getLogger("com.kmwllc.luci
  * <ul>
  *   <li>fieldMapping (Map&lt;String, Object&gt;) : A mapping of source field names to destination field names.</li>
  *   <li>updateMode (String, Optional) : Determines how writing will be handled. Defaults to 'overwrite'.</li>
- *   <li>isNested (Boolean, Optional) : Sets whether to treat field names as nested json paths. Defaults to false.</li>
+ *   <li>useNestedPaths (Boolean, Optional) : Sets whether to treat field names as nested json paths. Defaults to false.</li>
  * </ul>
  */
 ```
@@ -151,6 +151,8 @@ Stage stage = factory.get("CopyFieldsTest/config.conf");
 
 **Mocking:** Mockito is used for mocking external dependencies (HTTP clients, Kafka consumers, Solr clients). The core Lucille components are generally not mocked — test mode provides the full system running in-memory.
 
+**Parallel test JVMs:** Surefire runs test classes in several JVMs at once (`forkCount=1C` in the parent pom). Static state lives in one JVM, so it is safe; anything outside the JVM is shared. Write files under a directory named for the test class (for example `FileConnectorTest/` or `target/FileConnectorTest/`) rather than a generic `temp/` or `state/` in the working directory, and bind test servers to port `0` rather than a fixed port. To rule out a collision while debugging, run serially with `-Dsurefire.forkCount=1`.
+
 ---
 
 ## Deviations from Google Java Style
@@ -176,8 +178,8 @@ Stage stage = factory.get("CopyFieldsTest/config.conf");
 **Config reading pattern:** Required parameters use direct Typesafe Config getters. Optional parameters use `ConfigUtils.getOrDefault`:
 
 ```java
-this.sourceField = config.getString("sourceField");           // required
-this.destField = ConfigUtils.getOrDefault(config, "destField", "output");  // optional with default
+this.source = config.getString("source");                 // required
+this.dest = ConfigUtils.getOrDefault(config, "dest", "output");  // optional with default
 ```
 
 **Exception handling in stages:** Stages throw `StageException` for errors that should fail the current document. They do not catch and swallow exceptions silently. The Worker handles the exception and routes the document to a failure state.

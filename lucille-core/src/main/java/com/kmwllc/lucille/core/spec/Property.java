@@ -8,18 +8,16 @@ import com.typesafe.config.Config;
 /**
  * A property in a Config. Properties have a certain type, a name, and are either required or optional.
  */
-public abstract class Property {
+abstract class Property {
 
   protected static final ObjectMapper MAPPER = new ObjectMapper();
 
   protected final String name;
   protected final boolean required;
-  protected final String description;
 
-  public Property(String name, boolean required, String description) {
+  public Property(String name, boolean required) {
     this.name = name;
     this.required = required;
-    this.description = description;
   }
 
   public String getName() { return name; }
@@ -43,25 +41,14 @@ public abstract class Property {
   }
 
   /**
-   * @return A description describing the purpose of this property. Will be null if no description was provided.
-   */
-  public String getDescription() {
-    return description;
-  }
-
-  /**
    * Return a JsonNode describing this property. Includes <code>name</code>, the name of the field, <code>required</code>, whether it
-   * is required, <code>description</code>, if it has one, and <code>type</code>, the type of the field.
+   * is required, and <code>type</code>, the type of the field.
    */
   public JsonNode json() {
     ObjectNode node = MAPPER.createObjectNode();
 
     node.put("name", name);
     node.put("required", required);
-
-    if (description != null) {
-      node.put("description", description);
-    }
 
     node.set("type", typeJson());
 
@@ -73,7 +60,7 @@ public abstract class Property {
    * the name of the type, and may have either <code>typeReference</code> or <code>child</code>.
    *
    * <p> <code>type</code> is one of <code>STRING</code>, <code>NUMBER</code>, <code>BOOLEAN</code>, <code>LIST</code>,
-   * or <code>OBJECT</code>. (Or, temporarily, <code>ANY</code>.)
+   * <code>STRING_OR_LIST</code>, or <code>OBJECT</code>.
    *
    * <p> If this property is a List or an Object, the returned node will contain <i>either</i> <code>typeReference</code> or <code>child</code>.
    *

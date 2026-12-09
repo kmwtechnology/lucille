@@ -67,7 +67,7 @@ Not natively. Lucille runs are bounded: a connector runs to completion or fails.
 
 **What happens when a Stage throws an exception?**
 
-The document is marked as failed and a FAIL event is sent to the Publisher. The run continues — other documents in the pipeline are not affected. The run summary reports the failure count. To fail the entire run on a document error, set `runner.failOnDocumentError: true`.
+The document is marked as failed and a FAIL event is sent to the Publisher. The run continues — other documents in the pipeline are not affected. The run summary reports the failure count. Document failures do not change the run's exit code, and there is no setting to make them fail the run. To detect a partial success, check `RunResult.hasFailingDocs()` when running Lucille from Java, or look for `RUN SUMMARY: Partial success.` in the log. In Kafka modes, `worker.sendFailedDocsToTopic` and `indexer.sendFailedDocsToTopic` also copy failed documents to a fail topic. See [Exit Codes]({{< relref "docs/operations/deployment/production-operations#exit-codes" >}}).
 
 **How do I skip a Stage for some documents?**
 
@@ -77,7 +77,7 @@ Use the `conditions` block on the Stage. Conditions can check field presence, fi
 
 **Dropping** (setting `___dropped = true`) removes the document from the pipeline entirely. It will not be sent to the Indexer. A DROP event is sent to the Publisher. Use this to filter out documents you do not want to index.
 
-**Skipping** (setting `___skipped = true`) bypasses all downstream Stages but the document still reaches the Indexer. The Indexer interprets this as a deletion marker and issues a delete against the search backend for that document's ID. Use this for CDC scenarios where your source emits delete events.
+**Skipping** (setting `___skipped = true`) bypasses all downstream Stages but the document still reaches the Indexer, which indexes it like any other document. Skipping does not delete anything. For CDC scenarios where your source emits delete events, configure `indexer.deletionMarker` (for example `deletionMarker { field: "is_deleted", value: "true" }`) so the Indexer issues a delete for documents carrying that field and value; skipping them as well keeps them out of the enrichment stages. See [Deletion Mechanics]({{< relref "docs/ingest-design/indexers#deletion-mechanics" >}}).
 
 **What is a child document?**
 
@@ -89,9 +89,9 @@ The most common use case is chunking: a `ChunkText` Stage attaches text chunks t
 
 Two options are available depending on how much Python environment you need.
 
-`EmbeddedPython` runs Python code via an embedded GraalPy interpreter with no external Python installation required. It accepts either an inline `script` string or a `scriptPath` to a file. This is the simpler option for self-contained scripts with no third-party dependencies.
+`ApplyPython` runs Python code via an embedded GraalPy interpreter with no external Python installation required. It accepts either an inline `script` string or a `scriptPath` to a file. This is the simpler option for self-contained scripts with no third-party dependencies.
 
-`ExternalPython` manages a CPython virtualenv, installs dependencies from a `requirements.txt`, and calls your Python function per document via Py4J. Use this when your logic depends on PyPI packages (NumPy, spaCy, transformers, etc.).
+`ApplyExternalPython` manages a CPython virtualenv, installs dependencies from a `requirements.txt`, and calls your Python function per document via Py4J. Use this when your logic depends on PyPI packages (NumPy, spaCy, transformers, etc.).
 
 Constraints that apply to both: only one Python stage configuration can be active per JVM at a time; the function cannot emit child documents; any field absent from the returned dict is removed from the document.
 
@@ -111,7 +111,7 @@ By design. A Stage that only needs the primary value of a field does not need to
 
 **How are reserved fields named?**
 
-Reserved internal fields use a triple-underscore prefix: `___dropped`, `___skipped`, `___children`. The `id` and `run_id` fields are also reserved. Stages cannot write to these fields; `validateFieldNames()` enforces this on every write. Reserved fields are stripped by the Indexer before documents reach the search backend.
+Reserved internal fields use a triple-underscore prefix: `___dropped`, `___skipped`, `___children`. The `id` and `run_id` fields are also reserved. Stages cannot write to these fields; `validateFieldNames()` enforces this on every write. The Indexer always omits `___children` and the `___failure_*` fields (set on documents sent to the fail topic); the other reserved fields, including `run_id` and `___skipped`, reach the search backend unless `includeFields` leaves them out or `excludeFields` names them.
 
 **How do I control the document ID?**
 
@@ -155,7 +155,7 @@ Yes. Start one or more Worker (or WorkerIndexer) processes pointed at a Kafka so
 
 **What plugins are available?**
 
-Optional extension modules are available as separate Maven dependencies: `lucille-tika` (text extraction from 1000+ file formats), `lucille-ocr` (Tesseract OCR), `lucille-entity-extraction` (OpenNLP NER), `lucille-jlama` (local LLM embeddings with no external API), `lucille-parquet` (Parquet file support), `lucille-pinecone` (Pinecone indexer), `lucille-weaviate` (Weaviate indexer), `lucille-video` (video frame extraction), and `lucille-api` (REST API for run triggering). Each is a separate Maven module that does not bloat the core JAR. Plugin stages are documented in [All Stages]({{< relref "docs/ingest-design/stages/all-stages" >}}); plugin connectors and indexers are documented in the [Connectors]({{< relref "docs/ingest-design/connectors" >}}) and [Indexers]({{< relref "docs/ingest-design/indexers" >}}) sections.
+Optional extension modules are available as separate Maven dependencies: `lucille-tika` (text extraction from 1000+ file formats), `lucille-ocr` (Tesseract OCR), `lucille-entity-extraction` (OpenNLP NER), `lucille-jlama` (local LLM embeddings with no external API), `lucille-parquet` (Parquet file support), `lucille-pinecone` (Pinecone indexer), `lucille-weaviate` (Weaviate indexer), `lucille-video` (video frame extraction), and `lucille-api` (REST API for run triggering). Each is a separate Maven module that does not bloat the core JAR. Plugin stages are documented in the [Stages]({{< relref "docs/ingest-design/stages" >}}) section; plugin connectors and indexers are documented in the [Connectors]({{< relref "docs/ingest-design/connectors" >}}) and [Indexers]({{< relref "docs/ingest-design/indexers" >}}) sections.
 
 **When should a component go in `lucille-core` vs. a plugin?**
 
@@ -163,7 +163,7 @@ Add to `lucille-core` if the component is general-purpose and has no heavy trans
 
 **How do I write a new Stage?**
 
-Implement the `Stage` interface: override `start()` for initialization, `processDocument()` for per-document logic, and `stop()` for cleanup. Declare a `public static final Spec SPEC` describing all configuration parameters. See [Developing New Components]({{< relref "docs/developer-guide/developing-new-components" >}}).
+Implement the `Stage` interface: override `start()` for initialization, `processDocument()` for per-document logic, and `stop()` for cleanup. Declare a `public static final Spec SPEC` describing all configuration parameters. See [Extending Lucille]({{< relref "docs/developer-guide/developing-new-components" >}}) and [Developing Stages]({{< relref "docs/developer-guide/developing-stages" >}}).
 
 ---
 
@@ -175,7 +175,7 @@ Check the periodic log messages. If "Waiting on N docs" is not decreasing, docum
 - The Indexer can't reach the search backend (check for connection errors in the Indexer thread's logs).
 - A Worker is stuck on a single document (check for "Worker has not polled in N seconds" warnings from the WorkerWatcherExecutorService).
 - An event was lost (extremely rare — look for "RUN WILL HANG" in the logs).
-- The connector timeout hasn't been reached yet (default: 24 hours). Set `runner.connectorTimeout` to a shorter value if appropriate.
+- The connector timeout hasn't been reached yet (default: 24 hours). Set `runner.connectorTimeoutMs` to a shorter value if appropriate.
 
 See [Log Inspection and Analysis]({{< relref "docs/operations/log-analysis" >}}) for how to diagnose from log output.
 
@@ -193,7 +193,7 @@ For Solr, a commit is required to make documents visible. Issue a commit with `o
 
 **How do I inspect what documents look like mid-pipeline, or replay a pipeline run without re-running enrichment?**
 
-The `Print` stage logs documents as JSON at any point in the pipeline and can write them to a JSONL file. Combined with a `NopIndexer`, this lets you capture fully-enriched documents to disk without indexing anything. You can then replay that file using `FileConnector` with the JSON handler and an empty pipeline, sending the already-processed documents directly to a live search backend. This is useful for iterating on indexer configuration or field mappings without repeating expensive enrichment steps (OCR, embeddings, database lookups). See the Print stage entry in [All Stages]({{< relref "docs/ingest-design/stages/all-stages" >}}) for the full pattern.
+The `Print` stage logs documents as JSON at any point in the pipeline and can write them to a JSONL file. Combined with a `NopIndexer`, this lets you capture fully-enriched documents to disk without indexing anything. You can then replay that file using `FileConnector` with the JSON handler and an empty pipeline, sending the already-processed documents directly to a live search backend. This is useful for iterating on indexer configuration or field mappings without repeating expensive enrichment steps (OCR, embeddings, database lookups). See the [Print]({{< relref "docs/ingest-design/stages/print" >}}) stage for the full pattern.
 
 **A Stage is initializing a large model for every document instead of once per thread.**
 
@@ -201,7 +201,7 @@ Put initialization in `start()`, not in `processDocument()`. `start()` is called
 
 **Lucille is running out of memory.**
 
-Set `-Xmx` explicitly — Lucille will otherwise use all available JVM heap. In local mode, set `publisher.queueCapacity` to bound the number of in-flight documents. In distributed mode, set `publisher.maxPendingDocs`. See [Memory Sizing]({{< relref "docs/operations/deployment" >}}).
+Set `-Xmx` explicitly — Lucille will otherwise use all available JVM heap. In local mode, lower `publisher.queueCapacity` to bound the number of in-flight documents; `publisher.maxPendingDocs` is not needed there. For a `WorkerIndexer`, lower `worker.indexerQueueCapacity`. In Kafka modes with a Runner, set `publisher.maxPendingDocs` to keep the Connector from getting far ahead of the Workers. See [Backpressure and Queue Sizing]({{< relref "docs/operations/deployment/production-operations#backpressure-and-queue-sizing" >}}).
 
 **How do I report a bug or request a feature?**
 

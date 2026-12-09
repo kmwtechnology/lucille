@@ -55,9 +55,9 @@ stages: [
 ```hocon
 stages: [
   {
-    class: "com.kmwllc.lucille.tika.stage.TextExtractor"
+    class: "com.kmwllc.lucille.tika.stage.ExtractText"
     byteArrayField: "file_content"
-    dest: "body"
+    textField: "body"
   },
   {
     class: "com.kmwllc.lucille.stage.DeleteFields"
@@ -86,15 +86,19 @@ Every Stage supports a `conditions` block that controls whether it executes for 
 ```hocon
 stages: [
   {
-    class: "com.kmwllc.lucille.tika.stage.TextExtractor"
+    class: "com.kmwllc.lucille.tika.stage.ExtractText"
     byteArrayField: "file_content"
+    textField: "body"
     conditions: [
       { fields: ["file_content"], operator: "must" }
     ]
   },
   {
-    class: "com.kmwllc.lucille.stage.OpenAIEmbed"
+    class: "com.kmwllc.lucille.stage.EmbedTextOpenAI"
     source: "body"
+    apiKey: ${OPENAI_API_KEY}
+    embedDocument: true
+    embedChildren: false
     conditions: [
       { fields: ["body"], operator: "must" }
       { fields: ["content_type"], values: ["article", "page"], operator: "must" }
@@ -105,8 +109,8 @@ stages: [
 ```
 
 In this example:
-- `TextExtractor` only runs on documents that actually have `file_content` — documents without it skip the stage entirely (zero cost).
-- `OpenAIEmbed` only runs on documents that have a `body` field AND a `content_type` of "article" or "page" — other documents skip the expensive embedding call.
+- `ExtractText` only runs on documents that actually have `file_content` — documents without it skip the stage entirely (zero cost).
+- `EmbedTextOpenAI` only runs on documents that have a `body` field AND a `content_type` of "article" or "page" — other documents skip the expensive embedding call.
 
 **This is free performance.** Conditional execution is evaluated in the base `Stage` class before `processDocument()` is called. There is no overhead for documents that don't match — they are simply not processed by that stage. For pipelines that handle heterogeneous documents (some with files, some without; some needing embeddings, some not), conditions can dramatically reduce the average pipeline latency.
 
@@ -144,9 +148,9 @@ If your pipelines don't depend on each other, you can run them in parallel with 
 ```bash
 #!/bin/bash
 # Run three independent pipelines in parallel
-java -Dconfig.file=conf/database-ingest.conf -cp 'target/lib/*' com.kmwllc.lucille.core.Runner &
-java -Dconfig.file=conf/file-ingest.conf -cp 'target/lib/*' com.kmwllc.lucille.core.Runner &
-java -Dconfig.file=conf/api-ingest.conf -cp 'target/lib/*' com.kmwllc.lucille.core.Runner &
+java -Dlog4j2.configurationFile=classpath:lucille-log4j2.xml -Dconfig.file=conf/database-ingest.conf -cp 'target/lib/*' com.kmwllc.lucille.core.Runner &
+java -Dlog4j2.configurationFile=classpath:lucille-log4j2.xml -Dconfig.file=conf/file-ingest.conf -cp 'target/lib/*' com.kmwllc.lucille.core.Runner &
+java -Dlog4j2.configurationFile=classpath:lucille-log4j2.xml -Dconfig.file=conf/api-ingest.conf -cp 'target/lib/*' com.kmwllc.lucille.core.Runner &
 wait
 echo "All ingests complete"
 ```
@@ -194,7 +198,9 @@ INFO Indexer: 17016 docs indexed. One minute rate: 455.07 docs/sec. Mean backend
 
 **Indexer rate** (Indexer message): How fast the search backend accepts batches.
 
-**"Waiting on N docs"**: The number of documents currently in flight (published but not yet indexed or failed). If this number is consistently at `maxPendingDocs` or `queueCapacity`, the Connector is being throttled by backpressure — downstream is the bottleneck.
+**Backend latency** (Indexer message): The mean wall time of one bulk send divided by the batch size, including retries and their backoff waits. It is a per-send figure. With `indexer.maxConcurrentBatches` above 1, sends overlap but each is still timed on its own, so ms/doc stays near the single-send latency (and rises if the backend saturates) while docs/sec goes up; the rate is then no longer about 1000 ÷ ms/doc, as it is at 1. Time the Indexer spends waiting for a free slot or for an older batch is not counted, and batches whose send failed are not sampled.
+
+**"Waiting on N docs"**: The number of documents currently in flight (published but not yet indexed or failed). If this number is consistently at `maxPendingDocs`, or (in local mode) near 2 × `queueCapacity`, the Connector is being throttled by backpressure — downstream is the bottleneck.
 
 ### Identifying the Bottleneck
 
@@ -306,15 +312,21 @@ The timeout ensures documents are flushed even when volume is low:
 
 ```hocon
 indexer {
-  batchTimeout: 5000  # milliseconds; default is 100
+  batchTimeoutMs: 5000  # milliseconds; default is 100
 }
 ```
 
 A higher timeout allows more documents to accumulate (better throughput) but increases the time between a document being processed and appearing in the index.
 
+### Concurrent Bulk Sends
+
+Batch size amortizes per-request overhead but does not overlap the time the indexer spends waiting for the destination to respond — the indexer still sends one bulk request at a time. When the Indexer is the bottleneck and the search backend has spare capacity, `indexer.maxConcurrentBatches` lets a single indexer keep several bulk requests in flight at once. This is often the highest-leverage indexing optimization once batch size is tuned, and in some cases (a single-partition topic, or a delete-by-query workload) it is the only way to add send parallelism at all.
+
+See [Indexing Throughput]({{< relref "docs/operations/indexing-throughput" >}}) for a full treatment: choosing `maxConcurrentBatches`, its ordering and delivery guarantees, how it compares to adding more consumers, the delete-by-query/single-partition case, and hybrid/distributed fan-out.
+
 ### Recommended Starting Points
 
-| Scenario | batchSize | batchTimeout |
+| Scenario | batchSize | batchTimeoutMs |
 |---|---|---|
 | High-volume batch ingest | 500–2000 | 5000–10000 ms |
 | Low-volume incremental | 50–100 | 100–500 ms |
@@ -331,7 +343,7 @@ In distributed mode, adding Worker processes increases throughput proportionally
 
 ```bash
 # Start additional Worker processes
-java -Dconfig.file=config.conf -cp 'target/lib/*' com.kmwllc.lucille.core.Worker my-pipeline
+java -Dlog4j2.configurationFile=classpath:lucille-log4j2.xml -Dconfig.file=config.conf -cp 'target/lib/*' com.kmwllc.lucille.core.Worker my-pipeline
 ```
 
 Each Worker joins the same Kafka consumer group. Kafka distributes partitions automatically.
@@ -347,14 +359,16 @@ Workers can be added to a running ingest. The new Worker joins the consumer grou
 If the Indexer is not a separate bottleneck, use WorkerIndexer to avoid the Kafka round-trip between Worker and Indexer:
 
 ```bash
-java -Dconfig.file=config.conf -cp 'target/lib/*' com.kmwllc.lucille.core.WorkerIndexer my-pipeline
+java -Dlog4j2.configurationFile=classpath:lucille-log4j2.xml -Dconfig.file=config.conf -cp 'target/lib/*' com.kmwllc.lucille.core.WorkerIndexer my-pipeline
 ```
 
-Each WorkerIndexer process pairs one Worker with one Indexer, communicating via an in-memory queue. Scale by adding more WorkerIndexer processes.
+Each WorkerIndexer process runs one Worker and Indexer pair per worker thread (`worker.threads`). Each pair passes documents through its own in-memory queue, sized by `worker.indexerQueueCapacity` (default 10,000). Scale by adding more WorkerIndexer processes.
 
 ---
 
 ## Backpressure Tuning
+
+Which setting applies depends on the deployment mode. See [Backpressure and Queue Sizing]({{< relref "docs/operations/deployment/production-operations#backpressure-and-queue-sizing" >}}) for a table covering every mode.
 
 ### Local Mode: Queue Capacity
 
@@ -364,9 +378,9 @@ publisher {
 }
 ```
 
-This bounds the in-memory processing and indexing queues. If the Connector publishes faster than Workers consume, `publish()` blocks when the queue is full. Increasing this allows more documents to buffer in memory (higher throughput burst capacity) at the cost of memory.
+This bounds the in-memory processing and indexing queues. If the Connector publishes faster than Workers consume, `publish()` blocks when the queue is full; if the Indexer falls behind, Workers block, which also bounds the child documents they create. Increasing this allows more documents to buffer in memory (higher throughput burst capacity) at the cost of memory. This is the setting to tune in local mode: leave `maxPendingDocs` unset there.
 
-### Distributed Mode: Max Pending Docs
+### Kafka Modes with a Runner: Max Pending Docs
 
 ```hocon
 publisher {
@@ -378,6 +392,18 @@ This blocks the Connector when too many documents are in flight (published but n
 
 **Rule of thumb**: Set `maxPendingDocs` to roughly 2–5× the number of documents your Workers can process per minute.
 
+This applies in external, distributed batch, and hybrid batch modes. Streaming deployments have no Publisher, so it has no effect there.
+
+### WorkerIndexer: Indexer Queue Capacity
+
+```hocon
+worker {
+  indexerQueueCapacity: 10000  # default
+}
+```
+
+This bounds the in-memory queue between each worker thread and its Indexer in a WorkerIndexer process. A worker blocks when its queue is full. Each worker thread has its own queue, so a process can hold up to `worker.threads` × `indexerQueueCapacity` queued documents. The Indexer needs only a few batches queued to stay busy, so a value of a few times `indexer.batchSize` is usually enough. A smaller queue uses less memory and means fewer records are redelivered after a crash or a rebalance, since queued documents come from Kafka records whose offsets are not yet committed.
+
 ---
 
 ## Memory Tuning
@@ -387,7 +413,7 @@ This blocks the Connector when too many documents are in flight (published but n
 Always set `-Xmx` explicitly:
 
 ```bash
-java -Xmx4g -Dconfig.file=config.conf -cp 'target/lib/*' com.kmwllc.lucille.core.Runner
+java -Xmx4g -Dlog4j2.configurationFile=classpath:lucille-log4j2.xml -Dconfig.file=config.conf -cp 'target/lib/*' com.kmwllc.lucille.core.Runner
 ```
 
 ### Memory Budget
@@ -395,7 +421,7 @@ java -Xmx4g -Dconfig.file=config.conf -cp 'target/lib/*' com.kmwllc.lucille.core
 | Component | Memory Driver |
 |---|---|
 | Worker threads | Stage resources × number of threads (models, connections, caches) |
-| Queue capacity | `queueCapacity` × average document size |
+| Queue capacity | Local mode: about 2 × `publisher.queueCapacity` × average document size. WorkerIndexer: `worker.threads` × `worker.indexerQueueCapacity` × average document size |
 | Indexer batch | `batchSize` × average document size |
 | Document overhead | Jackson ObjectNode per document in flight |
 
@@ -408,7 +434,7 @@ java -Xmx4g -Dconfig.file=config.conf -cp 'target/lib/*' com.kmwllc.lucille.core
 ### Reducing Memory Usage
 
 - Reduce `worker.threads` (fewer model copies)
-- Reduce `publisher.queueCapacity` (fewer buffered documents)
+- Reduce `publisher.queueCapacity` in local mode, or `worker.indexerQueueCapacity` in a WorkerIndexer (fewer buffered documents)
 - Reduce `indexer.batchSize` (smaller batches in memory)
 - Use singleton pattern for large shared resources (see Quick Reference: Threading Model)
 - Delete large fields (e.g., `file_content`) after extraction stages are done with them
@@ -448,17 +474,37 @@ To improve this: reduce chunk count (larger chunks), or add more Worker threads 
 
 ## Kafka Tuning for Distributed Mode
 
-### maxPollIntervalSecs
+### maxPollIntervalMs
 
 ```hocon
 kafka {
-  maxPollIntervalSecs: 600  # 10 minutes
+  maxPollIntervalMs: 600000  # 10 minutes
 }
 ```
 
 This is the maximum time between Kafka `poll()` calls before the consumer is evicted from the group. If a single document takes longer than this to process, the Worker is kicked from the group and the document is redelivered to another Worker.
 
 **Set this higher than your slowest expected document processing time.** If you have stages that call slow external APIs or process very large documents, increase this value.
+
+**For a standalone Indexer (distributed mode), also set it to at least three times your slowest bulk request, including retries.** The Indexer does not poll Kafka while it waits on a bulk request, and Kafka also waits at most this long for each member to rejoin during a rebalance. Before rejoining, the Indexer finishes the bulk requests it has in progress so their offsets are committed. With `indexer.maxConcurrentBatches` greater than 1, the wait in progress plus that drain can add up to about three bulk requests back to back (about two at the default of 1).
+
+To estimate the slowest bulk request, multiply the number of attempts (`indexer.maxRetries` + 1) by the longest one attempt can wait on an unresponsive destination, then add the retry backoff waits. For OpenSearch and Elasticsearch that per-attempt wait is `connectTimeoutMs` + `socketTimeoutMs` (5 s + 30 s by default); for Solr, SolrJ's own client timeouts apply. The backoff starts at `indexer.retryWaitDurationMs` (1 s) and doubles on each retry up to `indexer.retryMaxWaitDurationMs` (30 s), with up to ±50% jitter. Some examples, against a destination that is timing out:
+
+* Retries off (the default): about 35 s, so 3× is about 105 s and 600 s is ample.
+* `maxRetries: 3`: about 4 × 35 s + 10 s ≈ 150 s, so 3× is about 450 s.
+* `maxRetries: 5`: about 6 × 35 s + 47 s ≈ 260 s, so 3× is about 780 s, more than 600 s.
+
+Setting `socketTimeoutMs: -1` removes the per-attempt limit, so no interval is long enough if the destination hangs. If the interval is exceeded, the Indexer is evicted from the group and the documents it had in progress are re-delivered (indexed again, with duplicate completion events), not lost. A request still running at eviction can also finish after the new owner's replay and leave stale destination state, such as a deleted document reappearing. See [Indexing Throughput]({{< relref "docs/operations/indexing-throughput" >}}).
+
+### pollIntervalMs
+
+```hocon
+kafka {
+  pollIntervalMs: 2000  # default
+}
+```
+
+How long a Worker, Indexer, or Publisher blocks in each Kafka `poll()` when no records are available. A poll returns as soon as a record arrives, so this does not limit throughput under load. It does set how long an idle component waits: the Publisher needs one empty poll to detect the end of a run, shutdown waits for in-flight polls to return, and an expired Indexer batch is flushed only when a poll returns. Lowering it shortens those waits, but an idle Worker calls `commitSync()` after every empty poll, so a very low value increases commit traffic to the brokers.
 
 ### maxRequestSize
 
@@ -519,10 +565,10 @@ During a run, track these from the periodic log messages:
 - [ ] Consider whether large data (file content, binary blobs) needs to live on the document or whether a path/URL reference is sufficient
 - [ ] Delete large intermediate fields (e.g., `file_content`) immediately after the stage that needs them
 - [ ] Set `worker.threads` appropriate for your pipeline's CPU/memory profile
-- [ ] Set `indexer.batchSize` and `batchTimeout` for your backend's optimal batch size
+- [ ] Set `indexer.batchSize` and `batchTimeoutMs` for your backend's optimal batch size
 - [ ] Set `-Xmx` heap size with headroom for GC
 - [ ] In distributed mode: ensure source topic partition count >= desired Worker count
-- [ ] Set `kafka.maxPollIntervalSecs` higher than your slowest document processing time
-- [ ] Set `publisher.maxPendingDocs` or `publisher.queueCapacity` to prevent memory exhaustion
+- [ ] Set `kafka.maxPollIntervalMs` higher than your slowest document processing time and, for a standalone Indexer, at least three times its slowest bulk request including retries
+- [ ] Bound documents in flight: `publisher.queueCapacity` in local mode, `publisher.maxPendingDocs` in Kafka modes with a Runner, `worker.indexerQueueCapacity` in a WorkerIndexer
 - [ ] Monitor for increasing latency over time (indicates resource pressure)
 

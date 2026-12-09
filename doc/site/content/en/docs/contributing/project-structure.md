@@ -53,7 +53,7 @@ The Bill of Materials POM. It declares all Lucille modules (lucille-core, lucill
     <dependency>
       <groupId>com.kmwllc</groupId>
       <artifactId>lucille-bom</artifactId>
-      <version>0.9.0</version>
+      <version>1.0.0-alpha</version>
       <type>pom</type>
       <scope>import</scope>
     </dependency>
@@ -83,12 +83,23 @@ The framework itself. Contains:
 - The core architecture: `Runner`, `Worker`, `Indexer`, `Publisher`, `Pipeline`, `Document`
 - The messenger abstractions: `LocalMessenger`, `TestMessenger`, `KafkaWorkerMessenger`, etc.
 - Built-in Stages (field manipulation, regex, date parsing, text operations, database enrichment, HTTP enrichment, scripting, etc.)
-- Built-in Connectors (FileConnector, DatabaseConnector, SolrConnector, etc.)
-- Built-in Indexers (SolrIndexer, OpenSearchIndexer, ElasticsearchIndexer, CSVIndexer)
+- Built-in Connectors (FileConnector, DatabaseConnector, KafkaConnector, RssConnector, etc.)
+- Built-in Indexers (CsvIndexer, NopIndexer). The Solr, OpenSearch and Elasticsearch indexers are in the `lucille-solr`, `lucille-opensearch` and `lucille-elasticsearch` plugins.
 - The SPEC validation system
-- Test infrastructure (`TestMessenger`, `RunType.TEST`)
+- Test mode, a supported dry-run mode for pipeline development and tests (`Runner.runInTestMode`, `TestMessenger`)
 
 This is the only module required for a minimal Lucille deployment. If your pipeline doesn't need Tika, Pinecone, OCR, etc., you only need lucille-core.
+
+### lucille-logging
+
+Lucille's runtime logging backend, packaged as a separate, opt-in module. lucille-core depends only on `slf4j-api` (the logging facade). It does **not** bundle a logging implementation or configuration. This keeps a project that embeds lucille-core as a library free to supply its own SLF4J backend, rather than having Log4j2 and Lucille's logging config forced on it.
+
+lucille-logging provides:
+
+- The Log4j2 backend bindings (`log4j-slf4j2-impl`, `log4j-core`, etc.)
+- The default logging configuration, shipped as `lucille-log4j2.xml` on the classpath (deliberately **not** named `log4j2.xml`, so it is not auto-discovered and never leaks into an embedder's app)
+
+Lucille's runnable artifacts — the Docker images and the examples — depend on lucille-logging and select its configuration explicitly with `-Dlog4j2.configurationFile` (see the [logging docs]({{< relref "docs/operations/logging" >}})). Projects embedding lucille-core either depend on lucille-logging to get Lucille's defaults, or bring their own backend.
 
 ### lucille-plugins
 
@@ -106,6 +117,14 @@ The `provided` scope on lucille-core means the plugin compiles against core but 
 - The dependency is licensed in a way that not all users would accept
 - The component is specialized enough that most users won't need it
 - Including it in core would bloat the core JAR or cause transitive dependency conflicts
+
+**Wiring up a new plugin module:**
+
+A new plugin needs to be registered in these places:
+
+- **`lucille-plugins/pom.xml`**: add the module to `<modules>`
+- **`lucille-bom/pom.xml`**: add a `<dependency>` entry so consumers who import the BOM can declare the plugin without a version.
+- **`lucille-all/pom.xml`**: add it if the plugin should ship in the batteries-included `lucille-all` image. Skip it for plugins that should stay opt-in.
 
 ### lucille-examples
 
@@ -167,8 +186,9 @@ mvn clean install -pl lucille-plugins/lucille-tika
 
 ### What artifacts are produced
 
-- **lucille-core:** `target/lucille.jar` — a thin JAR containing only Lucille's own classes (named `lucille.jar` via `finalName` in the POM). Runtime dependencies are copied to `target/lib/`. To run Lucille, both must be on the classpath: `-cp 'target/lucille.jar:target/lib/*'` (or simply `-cp 'target/lib/*'` since the lucille JAR is also copied there).
-- **Each plugin:** a **shaded (fat) JAR** that bundles the plugin's own dependencies into a single artifact. This avoids classpath conflicts when multiple plugins are used together. Plugins that produce shaded JARs include: lucille-tika, lucille-pinecone, lucille-weaviate, lucille-jlama, lucille-parquet, lucille-ocr, lucille-video, and lucille-api.
+- **lucille-core:** `target/lucille.jar` — a thin JAR containing only Lucille's own classes (named `lucille.jar` via `finalName` in the POM). Runtime dependencies are copied to `target/lib/`; the lucille JAR itself is not. `target/lib/` has no logging backend: that comes from `lucille-logging` (`lucille-logging/target/lucille-logging.jar` plus `lucille-logging/target/lib/`).
+- **lucille-all:** `target/lib/` holds lucille-core, lucille-logging, every plugin, and all their runtime dependencies. This is the simplest classpath for command-line runs, and what the `kmwtechnology/lucille-all` Docker image contains.
+- **Each plugin:** a thin JAR, and optionally a **shaded (fat) JAR** that bundles the plugin's own dependencies into a single artifact. Plugins have no `target/lib/`. Every plugin module (including lucille-solr, lucille-opensearch, lucille-elasticsearch and lucille-api) can produce a shaded JAR. Shading does not relocate packages, so it does not isolate a plugin's dependencies from core's or other plugins'. The shaded JAR (`target/<plugin>-plugin.jar`) is built only when the `shaded-plugin-jars` profile is active, e.g. `mvn clean install -Pshaded-plugin-jars`; a default build produces only the plugin's thin JAR, which keeps `mvn verify` fast since tests do not use the shaded JARs. The lucille-api shaded JAR never contains the admin UI; the UI is a separate `lucille-admin-ui` jar that the API serves at `/admin` when it is on the classpath. It is only built when the `admin-ui` profile is active (`-Padmin-ui`).
 - **Each example:** a thin JAR plus `target/lib/` containing all runtime dependencies (via `maven-dependency-plugin` copy-dependencies).
 
 ### Thin JAR vs. Shaded JAR
@@ -176,21 +196,22 @@ mvn clean install -pl lucille-plugins/lucille-tika
 | Module | JAR Type | Why |
 |---|---|---|
 | `lucille-core` | Thin JAR + `target/lib/` | Core is always on the classpath alongside its dependencies. No need to shade. |
-| Plugins (tika, pinecone, etc.) | Shaded (fat) JAR | Plugins bundle their heavyweight dependencies to avoid version conflicts with core or other plugins. A single plugin JAR can be dropped onto the classpath without worrying about transitive dependency management. |
+| Plugins (tika, pinecone, etc.) | Thin JAR; shaded (fat) JAR with `-Pshaded-plugin-jars` | A shaded plugin JAR can be dropped onto the classpath without collecting its transitive dependencies. Packages are not relocated, so it can still clash with other versions of the same libraries on the classpath. |
 | Examples | Thin JAR + `target/lib/` | Examples are runnable projects, not libraries. Dependencies are copied for easy classpath setup. |
 
 **When running Lucille from the command line**, the classpath typically looks like:
 
 ```bash
-java -Dconfig.file=config.conf \
-  -cp 'lucille-core/target/lucille.jar:lucille-core/target/lib/*:lucille-plugins/lucille-tika/target/lucille-tika-*.jar' \
+java -Dlog4j2.configurationFile=classpath:lucille-log4j2.xml \
+  -Dconfig.file=config.conf \
+  -cp 'lucille-all/target/lib/*' \
   com.kmwllc.lucille.core.Runner
 ```
 
-Or more simply from an example directory where everything is in `target/lib/`:
+Or from an example directory, where the example's dependencies are in `target/lib/`:
 
 ```bash
-java -Dconfig.file=conf/my-config.conf -cp 'target/lib/*' com.kmwllc.lucille.core.Runner
+java -Dlog4j2.configurationFile=classpath:lucille-log4j2.xml -Dconfig.file=conf/my-config.conf -cp 'target/lib/*' com.kmwllc.lucille.core.Runner
 ```
 
 ### Running an example
@@ -198,7 +219,7 @@ java -Dconfig.file=conf/my-config.conf -cp 'target/lib/*' com.kmwllc.lucille.cor
 After building, from an example's directory:
 
 ```bash
-java -Dconfig.file=conf/file-to-file-example.conf -cp 'target/lib/*' com.kmwllc.lucille.core.Runner
+java -Dlog4j2.configurationFile=classpath:lucille-log4j2.xml -Dconfig.file=conf/file-to-file-example.conf -cp 'target/lib/*' com.kmwllc.lucille.core.Runner
 ```
 
 ---
@@ -217,7 +238,7 @@ If you write your own Connector or Stage in a separate Maven project, you need t
     <dependency>
       <groupId>com.kmwllc</groupId>
       <artifactId>lucille-bom</artifactId>
-      <version>0.9.0</version>
+      <version>1.0.0-alpha</version>
       <type>pom</type>
       <scope>import</scope>
     </dependency>
@@ -280,9 +301,7 @@ lucille-core/
 │   │   │   ├── message/       # Messenger interfaces and implementations
 │   │   │   ├── stage/         # built-in Stages
 │   │   │   └── util/          # utilities (ConfigUtils, LogUtils, etc.)
-│   │   └── resources/
-│   │       ├── reference.conf           # default config values
-│   │       └── validConfigProperties.conf  # config validation rules
+│   │   └── resources/                    # bundled runtime resources (no logging config — see lucille-logging)
 │   └── test/
 │       ├── java/com/kmwllc/lucille/     # test classes
 │       └── resources/                    # test config files
@@ -299,7 +318,7 @@ lucille-core/
 
 ### Test JARs
 
-lucille-core produces a test JAR (`lucille-core-0.9.0-SNAPSHOT-tests.jar`) that is available to other modules for testing. The examples module depends on this test JAR, which provides test utilities and base classes for writing integration tests against the framework.
+lucille-core produces a test JAR (`lucille-core-{version}-tests.jar`) that is available to other modules for testing. The examples module depends on this test JAR, which provides test utilities and base classes for writing integration tests against the framework.
 
 ---
 
@@ -322,6 +341,7 @@ This publishes lucille-core, lucille-bom, and all plugin modules. Examples are e
 | lucille-parent | Version management, dependency versions, build config | Yes |
 | lucille-bom | Version-aligned dependency declarations for consumers | Yes |
 | lucille-core | The framework (all core components) | Yes |
+| lucille-logging | Runtime logging backend + default config (opt-in) | Yes |
 | lucille-plugins/* | Optional modules with heavy dependencies | Yes (each) |
 | lucille-examples/* | Runnable reference implementations | No |
 
@@ -333,3 +353,4 @@ The key things a developer needs to know:
 4. **Version is in lucille-parent.** All modules inherit it.
 5. **Examples show the patterns.** Start from an example when building a new ingest project.
 6. **The BOM simplifies dependency management.** Import it and you don't need to specify Lucille module versions.
+7. **A new module must be registered in several places.** Add it to the plugins `<modules>` and the BOM (and to `lucille-all` if it ships there).

@@ -10,11 +10,11 @@ To create a Stage, extend the abstract `Stage` class and implement `processDocum
 
 **What the base class does for you:**
 
-- **Config validation** — The constructor calls `getSpec().validate(config)` using your class's `SPEC` field. If the config has missing required properties, unknown properties, or type mismatches, validation fails at startup with a clear error message. You never call this yourself.
+- **Config validation** — The constructor validates `config` against your class's `SPEC` field. If the config has missing required properties, unknown properties, or type mismatches, validation fails at startup with a clear error message. You never call this yourself.
 - **Condition evaluation** — If the user configures `conditions` on your stage, the base class evaluates them before calling `processDocument()`. If conditions are not met, your method is never invoked for that document. You write `processDocument()` as if conditions are always satisfied.
 - **Thread isolation** — Each worker thread gets its own instance of your stage. Instance fields are effectively thread-local; no synchronization is needed.
 - **Metrics** — The base class tracks per-stage document count, latency, error count, and child count automatically.
-- **Error handling** — If `processDocument()` throws a `StageException`, the framework catches it, marks the document as failed, and continues processing other documents.
+- **Error handling** — If `processDocument()` throws a `StageException`, the framework catches it, marks the document as failed, and continues processing other documents. A `RuntimeException` (or an `Error` local to the document, such as a `StackOverflowError`) is handled the same way; only a fatal `Error` such as `OutOfMemoryError` stops the worker. Every failure, including one thrown while producing a child document, is counted in the stage's error metric.
 
 **What you implement:**
 
@@ -22,7 +22,7 @@ To create a Stage, extend the abstract `Stage` class and implement `processDocum
 |---|---|---|
 | `processDocument(Document doc)` | Yes | Transform the document. Return `null` if no child documents are emitted, or an `Iterator<Document>` of children. |
 | `start()` | No | Acquire resources (connections, models, compiled expressions) before processing begins. Called once per worker thread. |
-| `stop()` | No | Release resources after processing ends. Called once per worker thread. |
+| `stop()` | No | Release resources after processing ends. Called once per worker thread, and also when `start()` was never called or failed (see below). |
 
 **What you declare:**
 
@@ -31,6 +31,8 @@ To create a Stage, extend the abstract `Stage` class and implement `processDocum
 | `public static final Spec SPEC` | Yes | Declares the legal config properties for your stage. Accessed reflectively by the base class constructor. |
 
 Your constructor must call `super(config)` — this triggers SPEC validation and condition parsing. After `super()` returns, you can safely read config values into instance fields.
+
+Acquire resources in `start()`, not in the constructor. Lucille constructs every stage when it validates a config, then calls `stop()` on it without calling `start()`. It also calls `stop()` on a stage whose `start()` threw. So `stop()` must release only what was actually acquired, for example by checking fields for `null`, and must not do anything that assumes the stage ran, such as deleting files the stage would have created.
 
 **What's in `config`:** The `Config` passed to your Stage constructor contains only the properties defined inside your stage's config block — the `{ ... }` element from the `stages` list. It does not contain the full Lucille config. You read your parameters directly: `config.getString("myParam")`. Your SPEC should declare only the properties that belong to your stage.
 
@@ -106,6 +108,10 @@ There are legitimate exceptions. Some stages return early from `processDocument(
 
 For the full conditions reference and all other control flow options — skipping, dropping, error handling, child documents, and connector sequencing — see [Control Flow]({{< relref "docs/ingest-design/control-flow" >}}).
 
+## Naming a Stage
+
+A stage's class name is what users put in `class`, so it is hard to change once the stage is released: a rename breaks every config that uses it. Name it with a verb phrase, such as `CopyFields` or `ExtractEntities`, following the conventions in [Component Naming]({{< relref "docs/developer-guide/component-naming#stage-names" >}}).
+
 ## Stage Scope: One Stage or Several?
 
 When designing a stage, you'll sometimes face the question of whether to build one stage that performs multiple internal steps, or several smaller stages that the user composes in config.
@@ -141,7 +147,7 @@ private FileContentFetcher fileFetcher;
 public void start() throws StageException {
   this.fileFetcher = FileContentFetcher.create(config);
   try {
-    fileFetcher.startup();
+    fileFetcher.start();
   } catch (IOException e) {
     throw new StageException("Failed to initialize file fetcher", e);
   }
@@ -160,7 +166,7 @@ public Iterator<Document> processDocument(Document doc) throws StageException {
 
 @Override
 public void stop() throws StageException {
-  fileFetcher.shutdown();
+  fileFetcher.stop();
 }
 ```
 

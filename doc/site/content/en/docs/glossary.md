@@ -6,6 +6,13 @@ description: >
   Definitions of key terms and concepts used throughout Lucille's documentation and codebase.
 ---
 
+## Domain
+
+**Search ETL**
+The work of extracting data from source systems, enriching it, and loading it into a search engine or vector database as search-ready documents. It differs from warehouse ETL in its unit of work (documents that fan out into children, not rows), its transformations (expensive enrichment such as text extraction and embeddings), and its destination (bulk indexing APIs with partial failures, deletes and ordering). See [What Is Search ETL?]({{< relref "docs/getting-started/what-is-search-etl" >}}).
+
+---
+
 ## Core Components
 
 **Connector**
@@ -49,7 +56,7 @@ An execution model where a finite set of data is retrieved from a source system,
 An execution model where an unbounded supply of documents arrives continuously. There is no run boundary, no completion accounting, and no Connector or Publisher. Workers consume directly from a Kafka topic populated by an external system.
 
 **Connector Timeout**
-The maximum time (default: 24 hours) the Runner will wait for a Connector's work to complete before declaring the run failed. Configured via `runner.connectorTimeout`.
+The maximum time (default: 24 hours) the Runner will wait for a Connector's work to complete before declaring the run failed. Configured via `runner.connectorTimeoutMs`.
 
 ---
 
@@ -65,13 +72,13 @@ A field containing a list of values rather than a single value. Created by calli
 An enum controlling how a field write behaves: `OVERWRITE` (replace existing values), `APPEND` (add to existing values), or `SKIP` (write only if the field doesn't already exist).
 
 **Reserved Fields**
-Internal control fields that cannot be written to by Stages: `id`, `run_id`, `___children`, `___dropped`, `___skipped`. These are stripped by the Indexer before sending to the search backend.
+Internal control fields that cannot be written to by Stages: `id`, `run_id`, `___children`, `___dropped`, `___skipped`. The Indexer always omits `___children` and the `___failure_*` fields; `run_id` and `___skipped` reach the search backend unless `includeFields` or `excludeFields` filters them.
 
 **Dropped Document**
 A Document marked with `___dropped = true`. It is ignored by all downstream Stages and is NOT sent to the Indexer. The Worker sends a DROP event to the Publisher. Use this to filter out documents entirely.
 
 **Skipped Document**
-A Document marked with `___skipped = true`. It is ignored by all downstream Stages but IS still sent to the Indexer. Used for deletion markers — the document bypasses enrichment but reaches the Indexer so it can issue a delete against the search backend.
+A Document marked with `___skipped = true`. It is ignored by all downstream Stages but IS still sent to the Indexer. The Indexer indexes it like any other document; skipping alone does not delete it. For deletes, combine it with `indexer.deletionMarker`, which makes the Indexer issue a delete for documents carrying the marker field and value.
 
 **Child Document (Attached)**
 A Document stored inside a parent via `doc.addChild(childDoc)`. Attached children travel with the parent as nested data. They are not independently tracked by the Publisher and are not indexed as separate records.
@@ -137,7 +144,7 @@ Manages a pool of Worker threads within a single JVM. Includes a watcher thread 
 ## Reliability Concepts
 
 **Backpressure**
-A mechanism that prevents a fast Connector from overwhelming downstream components. In local mode: bounded queue capacity (`publisher.queueCapacity`). In distributed mode: `publisher.maxPendingDocs` blocks `publish()` when too many documents are in flight.
+A mechanism that prevents a fast Connector from overwhelming downstream components. In local mode: bounded queue capacity (`publisher.queueCapacity`). In Kafka modes with a Runner: `publisher.maxPendingDocs` blocks `publish()` when too many documents are in flight. In a WorkerIndexer: bounded queue capacity between each worker thread and its Indexer (`worker.indexerQueueCapacity`).
 
 **Poison Pill**
 A document that repeatedly causes a Worker process to crash (e.g., due to a bug in third-party code triggered by malformed input). Detected by a `RetryCounter` backed by ZooKeeper or Redis. After exceeding `worker.maxRetries`, the document is routed to the dead letter queue.
@@ -175,19 +182,19 @@ HOCON's `${?ENV_VAR}` syntax for optionally overriding a config value from an en
 ## Indexing Concepts
 
 **Batch**
-A group of documents accumulated by the Indexer before sending to the search backend in a single bulk API call. Flushes when `indexer.batchSize` is reached or `indexer.batchTimeout` milliseconds have elapsed.
+A group of documents accumulated by the Indexer before sending to the search backend in a single bulk API call. Flushes when `indexer.batchSize` is reached or `indexer.batchTimeoutMs` milliseconds have elapsed.
 
 **MultiBatch**
 A variant of Batch that maintains separate batches per destination index. Used when `indexer.indexOverrideField` is configured and documents in the same run go to different indices.
 
 **Deletion Marker**
-A document field/value combination (`indexer.deletionMarkerField` + `indexer.deletionMarkerFieldValue`) that signals the Indexer to issue a delete operation instead of an index operation.
+A document field/value combination (`indexer.deletionMarker`) that signals the Indexer to issue a delete operation instead of an index operation.
 
 **Delete-by-Query**
-A deletion mode where the Indexer deletes all documents in the index matching a field/value pair, rather than deleting a single document by ID. Configured via `indexer.deleteByFieldField` and `indexer.deleteByFieldValue`.
+A deletion mode where the Indexer deletes all documents in the index matching a field/value pair, rather than deleting a single document by ID. Configured via `indexer.deleteByQuery`.
 
-**Field Filtering (Whitelist/Blacklist)**
-Configuration that controls which document fields are sent to the search backend. `indexer.whitelist` includes only listed fields; `indexer.blacklist` excludes listed fields. Reserved fields are always stripped.
+**Field Filtering (includeFields/excludeFields)**
+Configuration that controls which document fields are sent to the search backend. `indexer.includeFields` includes only listed fields; `indexer.excludeFields` excludes listed fields. `___children` and the `___failure_*` fields are always omitted; other reserved fields are filtered like any other field.
 
 **Bypass Mode**
 When `bypass = true` (test mode), the Indexer skips all actual backend communication. Documents are still batched and events are still sent, but `sendToIndex()` is not called.
@@ -209,10 +216,10 @@ The average time (ms/doc) to process a single document through all pipeline stag
 The average time (ms/doc) for the search engine to accept a batch, normalized by batch size (total batch time / number of documents in batch).
 
 **WorkerWatcherExecutorService**
-A daemon thread started by the WorkerPool that logs periodic pipeline statistics, detects stuck workers, and emits heartbeats for Kubernetes liveness probes.
+A daemon thread started by the WorkerPool that logs periodic pipeline statistics, detects stuck workers, and emits heartbeats for Kubernetes liveness probes. A WorkerIndexer has no watcher, so it has no stuck-worker detection and no heartbeat.
 
 **Heartbeat**
-A periodic log message written to a dedicated logger (`com.kmwllc.lucille.core.Heartbeat`) that Kubernetes liveness probes can monitor. Enabled via `worker.enableHeartbeat`.
+A periodic log message written to a dedicated logger (`com.kmwllc.lucille.core.Heartbeat`) that Kubernetes liveness probes can monitor. Enabled via `worker.enableHeartbeat`. Not written by a WorkerIndexer, where the setting has no effect.
 
 ---
 

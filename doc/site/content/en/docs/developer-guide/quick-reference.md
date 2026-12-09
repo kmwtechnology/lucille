@@ -56,7 +56,7 @@ List<String> fields = config.getStringList("fields");
 // Optional parameters — use ConfigUtils.getOrDefault
 String dest = ConfigUtils.getOrDefault(config, "dest", "output");
 int limit = ConfigUtils.getOrDefault(config, "limit", 100);
-boolean nested = ConfigUtils.getOrDefault(config, "isNested", false);
+boolean nested = ConfigUtils.getOrDefault(config, "useNestedPaths", false);
 
 // Check presence before reading
 if (config.hasPath("optionalBlock")) {
@@ -101,7 +101,7 @@ Instant ts = doc.getInstant("created_at");
 if (doc.has("optionalField")) { ... }
 
 // Drop a document (will not be sent to the indexer)
-doc.setField(Document.DROP_FIELD, true);
+doc.setDropped(true);
 
 // Reserved field names
 // Document.ID_FIELD = "id"
@@ -183,7 +183,7 @@ stages: [
   {
     class: "com.kmwllc.lucille.stage.EmitNestedChildren"
     dropParent: true
-    fieldsToCopy: { "title": "parent_title" }
+    fieldMapping: { "title": "parent_title" }
   }
 ]
 ```
@@ -196,7 +196,7 @@ Every Stage automatically supports a `conditions` configuration block:
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.OpenAIEmbed"
+  class: "com.kmwllc.lucille.stage.EmbedTextOpenAI"
   source: "text"
   conditions: [
     { fields: ["text"], operator: "must" }

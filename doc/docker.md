@@ -2,20 +2,43 @@
 
 The Lucille base Docker image provides a ready-to-run Lucille environment. Downstream consumers supply their own configuration files and optionally customize JVM and Runner settings via environment variables.
 
+## Which Image?
+
+Lucille publishes a few images for different needs:
+
+| Image | Contents | Use when |
+|---|---|---|
+| `kmwtechnology/lucille` | `lucille-core` only. Built from `Dockerfile` (the default `core` stage). | You want a minimal image and will either stick to core components or extend the image with the specific plugin jars you need. |
+| `kmwtechnology/lucille-all` | `lucille-core` **plus every component plugin** (Solr, OpenSearch, Elasticsearch, Pinecone, Weaviate, Parquet, Tika, OCR, Jlama, entity-extraction, video), **plus the Admin API and UI**. Built from the same `Dockerfile` with `--target all`. | You want everything available out of the box and are willing to accept a larger image. Lowest barrier to entry. Run with `LUCILLE_ROLE=api` to use the Admin UI with every component (see [Running the Admin API and UI](#running-the-admin-api-and-ui-lucille-all)). |
+| `kmwtechnology/lucille-api` | `lucille-core` plus the Dropwizard-based Admin API web layer. Built from `lucille-plugins/lucille-api/Dockerfile`. | You want to drive/monitor Lucille over the REST Admin API. |
+
+`lucille-all` is a large image. It is also tied to one CPU architecture: `lucille-jlama` resolves its native library to the architecture the image is **built** on (e.g. `osx-aarch_64`), so build `lucille-all` on — or cross-build it for — the architecture you will run it on, or the Jlama stage will fail to load its native code.
+
+If you only need one or two components, the smaller `lucille` (core) image plus just those plugin jars is much leaner. See [Adding a Plugin to the Core Image](#adding-a-plugin-to-the-core-image) below.
+
+The rest of this document describes the `lucille` image. The `lucille-all` image takes the same environment variables and entrypoint, so everything below applies to it as well.
+
 ## Environment Variables
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `LUCILLE_CONF` | **Yes** | *(none)* | Path to the Lucille config file inside the container |
+| `LUCILLE_CONF` | **Yes**, except with `LUCILLE_ROLE=api` | *(none)* | Path to the Lucille config file inside the container |
+| `LUCILLE_ROLE` | No | `runner` | Component to run: `runner`, `worker`, `indexer`, `worker-indexer`, or `api` (`lucille-all` only) |
+| `DROPWIZARD_CONF` | With `LUCILLE_ROLE=api` | `/lucille/conf/api.yml` in `lucille-all` | Admin API config file |
+| `LUCILLE_API_PASSWORD` | With `LUCILLE_ROLE=api` and the default `api.yml` | *(none)* | Password for the Admin API and UI |
 | `JAVA_OPTS` | No | *(empty)* | JVM flags (heap size, GC tuning, etc.) |
 | `LUCILLE_OPTS` | No | *(empty)* | Lucille Runner CLI flags (e.g. `-distributed`, `-external`) |
 
-## Building the Base Image
+## Building the Images
 
-From the Lucille project root, after running `mvn clean install`:
+Both images are built from the single multi-stage `Dockerfile`. From the Lucille project root, after running `mvn clean install`:
 
 ```bash
+# Core image (minimal) — the default stage, so no --target needed
 docker build -t lucille:latest .
+
+# All-plugins image (batteries included) — explicit opt-in
+docker build --target all -t lucille-all:latest .
 ```
 
 ## Usage
@@ -55,6 +78,88 @@ docker run \
   -v /path/on/host/data:/lucille/data \
   lucille:latest
 ```
+
+### Running the Admin API and UI (lucille-all)
+
+The `lucille-all` image includes the Admin API, so the UI can use every component. Build it with `mvn clean install -Padmin-ui` (needs network access for Node) so the UI jar is included; without `-Padmin-ui` the API still runs, but `/admin` isn't served.
+
+```bash
+docker run --env LUCILLE_ROLE=api --env LUCILLE_API_PASSWORD=<password> -p 8080:8080 lucille-all:latest
+```
+
+The UI is at `http://localhost:8080/admin`. Configs are POSTed to the API instead of passed in `LUCILLE_CONF`, and file paths and hosts in them are resolved inside the container. `localhost` there is the container itself, so reach a service running on your machine via `host.docker.internal` (Docker Desktop), or run both containers on a shared Docker network and use the container name.
+
+## Adding a Plugin to the Core Image
+
+There are multiple ways to do this. Below will explain how to use what exists in DockerHub and Maven Central without needing to build lucille yourself.
+
+The published `kmwtechnology/lucille` image contains only `lucille-core`. If your pipeline uses a plugin component, add that plugin on top of the image.
+
+Pull the published `lucille` image from Docker Hub as your base, and get the plugin jar (and its dependencies) from Maven Central, where every Lucille module is published. 
+The image supplies `lucille-core` on the classpath (`/lucille/lib`), so you only need to add the plugin and its *non-core* dependencies. This keeps your image lean instead of shipping the whole `lucille-all` bundle.
+
+### 1. Gather the plugin jars from Maven Central
+
+Declare `lucille-core` as `provided`, the image already has it, so you don't want to copy it in. Then add the plugin you need, and let `copy-dependencies` collect the plugin and its transitive dependencies:
+
+```xml
+<dependencies>
+  <dependency>
+    <groupId>com.kmwllc</groupId>
+    <artifactId>lucille-core</artifactId>
+    <version>VERSION</version>  <!-- match the image tag -->
+    <scope>provided</scope>
+  </dependency>
+  <dependency>
+    <groupId>com.kmwllc</groupId>
+    <artifactId>lucille-solr</artifactId>
+    <version>VERSION</version>
+  </dependency>
+</dependencies>
+```
+
+```bash
+mvn dependency:copy-dependencies -DincludeScope=runtime -DoutputDirectory=plugin-lib
+# plugin-lib/ now holds lucille-solr and the SolrJ client stack, but not lucille-core
+```
+
+### 2. Extend the published image
+
+```dockerfile
+# Use the same version tag you compiled the plugin jars against.
+FROM kmwtechnology/lucille:VERSION.0
+
+# Everything on /lucille/lib is on the classpath; lucille-core is already there.
+COPY plugin-lib/ /lucille/lib/
+
+COPY my-config.conf /lucille/conf/my-config.conf
+ENV LUCILLE_CONF=/lucille/conf/my-config.conf
+```
+
+```bash
+docker build -t my-lucille-solr .
+```
+
+> Match the plugin version to the image tag. A plugin built against a different `lucille-core` version than the image ships is not supported.
+
+### Alternative: a single shaded plugin jar (from a source build)
+
+If you are already building Lucille from source and would rather add one file than a directory, build the shaded `*-plugin.jar`. It bundles the plugin and its dependencies into a single artifact and deliberately excludes `lucille-core` (the image already provides it):
+
+```bash
+# from the Lucille repo root
+mvn clean package -pl lucille-plugins/lucille-solr -am -Pshaded-plugin-jars
+# produces lucille-plugins/lucille-solr/target/lucille-solr-plugin.jar
+```
+
+```dockerfile
+FROM kmwtechnology/lucille:VERSION.0
+COPY lucille-solr-plugin.jar /lucille/lib/
+COPY my-config.conf /lucille/conf/my-config.conf
+ENV LUCILLE_CONF=/lucille/conf/my-config.conf
+```
+
+> If you need several plugins, or would rather not manage any of this, use the `lucille-all` image instead — it already contains every component plugin.
 
 ## Configuring JVM Arguments
 
@@ -102,7 +207,7 @@ docker run -v /path/on/host/logs:/log ...
 ## Example: Complete Production Setup
 
 ```dockerfile
-FROM lucille:0.5.0
+FROM lucille:VERSION.0
 
 COPY conf/production.conf /lucille/conf/production.conf
 COPY conf/application.conf /lucille/conf/application.conf
@@ -114,6 +219,6 @@ ENV LUCILLE_OPTS=""
 ```
 
 ```bash
-docker build -t my-lucille-prod:1.0.0 .
-docker run --memory=4g my-lucille-prod:1.0.0
+docker build -t my-lucille-prod:VERSION.0 .
+docker run --memory=4g my-lucille-prod:VERSION.0
 ```

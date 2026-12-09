@@ -152,7 +152,7 @@ If a connector has no pipeline (e.g., it performs setup work only), you'll see `
 
 ### Phase 3: Periodic Progress (During Processing)
 
-Three types of periodic messages appear every `log.seconds` (default 30 seconds):
+Three types of periodic messages appear every `log.intervalSecs` (default 30 seconds):
 
 **Publisher (main thread):**
 ```
@@ -287,10 +287,10 @@ These documents were sent to the `{pipeline}_fail` Kafka topic. Consume that top
 jq 'select(.level == "ERROR" and .id != null)' lucille-json.log
 ```
 
-**In test mode** (Java), use the `RunResult` API to get failed document IDs programmatically:
+**In test mode** (Java), collect the IDs of FAIL events from the connector's `TestMessenger`:
 ```java
-RunResult result = Runner.runInTestMode(config);
-List<Event> events = result.getEvents("my-connector");
+TestMessenger history = Runner.runInTestMode(config).get("my-connector");
+List<Event> events = history.getSentEvents();
 List<String> failedIds = events.stream()
     .filter(e -> e.getType() == Event.Type.FAIL)
     .map(Event::getDocumentId)
@@ -319,7 +319,7 @@ Three distinct latency measurements appear in the periodic logs:
 
 ### What does "Waiting on {N} docs" mean?
 
-This is the Publisher's pending count — documents that have been published but haven't yet reached a terminal state (indexed, failed, or dropped). If this number stays constant while the connector is still running, it means `maxPendingDocs` backpressure is active and the connector is blocked waiting for downstream components to catch up.
+This is the Publisher's pending count — documents that have been published but haven't yet reached a terminal state (indexed, failed, or dropped). If this number stays constant while the connector is still running, it means backpressure is active (`maxPendingDocs`, or `queueCapacity` in local mode) and the connector is blocked waiting for downstream components to catch up.
 
 ### If the run is not complete yet, what are we waiting for?
 
@@ -404,7 +404,7 @@ If a connector failed, the summary indicates which one and why. Subsequent conne
 
 The `WorkerWatcherExecutorService` is a daemon thread started by the `WorkerPool`. It runs a scheduled task every 500ms that:
 
-1. **Logs periodic pipeline statistics** (every `log.seconds`): docs processed, one-minute rate, mean latency
+1. **Logs periodic pipeline statistics** (every `log.intervalSecs`): docs processed, one-minute rate, mean latency
 2. **Detects stuck workers**: checks each worker's last poll timestamp; if any worker hasn't polled within `worker.maxProcessingSecs`, logs an error
 3. **Emits heartbeats** (if `worker.enableHeartbeat` is true): writes to the heartbeat logger for Kubernetes liveness probes
 
