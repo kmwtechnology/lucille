@@ -12,6 +12,11 @@ import org.apache.kafka.clients.consumer.MockConsumer;
 import org.apache.kafka.clients.consumer.OffsetResetStrategy;
 import org.apache.kafka.clients.producer.MockProducer;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
@@ -544,6 +549,108 @@ public class KafkaUtilsTest {
     Config config = ConfigFactory.parseString("connectors: [], pipelines: [], indexer { type: \"Nop\" }\n"
         + BASE_KAFKA + "kafka.failTopic: \"dead_letter\"");
     assertTrue(ConfigValidator.validate(config).toString(), ConfigValidator.validate(config).isEmpty());
+  }
+
+  @Test
+  public void testSourceTopicIsAlwaysALiteralName() {
+    assertEquals("pipeline1_source", KafkaUtils.getSourceTopicName("pipeline1", ConfigFactory.empty()));
+    // a dot is a literal dot, not a regex wildcard
+    for (String name : List.of("orders_source", "orders.v1", "a.b-c_d")) {
+      assertEquals(name, KafkaUtils.getSourceTopicName("pipeline1", ConfigFactory.parseMap(Map.of("kafka.sourceTopic", name))));
+    }
+
+    // what used to be subscribed as a regex is rejected, with a message naming the setting to move it to
+    for (String name : List.of("orders_.*_source", "src[12]", "source topic", "")) {
+      Config config = ConfigFactory.parseMap(Map.of("kafka.sourceTopic", name));
+      IllegalArgumentException e =
+          assertThrows(name, IllegalArgumentException.class, () -> KafkaUtils.getSourceTopicName("pipeline1", config));
+      assertTrue(e.getMessage(), e.getMessage().contains("kafka.sourceTopic \"" + name + "\""));
+      assertTrue(e.getMessage(), e.getMessage().contains("kafka.sourceTopicPattern"));
+    }
+  }
+
+  @Test
+  public void testSourceTopicPattern() {
+    assertNull(KafkaUtils.getSourceTopicPattern(ConfigFactory.empty()));
+    assertNull(KafkaUtils.getSourceTopicPattern(ConfigFactory.parseString("kafka.sourceTopic: \"orders_source\"")));
+    assertEquals("orders_.*_source", KafkaUtils.getSourceTopicPattern(
+        ConfigFactory.parseMap(Map.of("kafka.sourceTopicPattern", "orders_.*_source"))).pattern());
+    // a pattern made only of topic name characters is still a pattern: the setting decides, not the characters
+    assertTrue(KafkaUtils.getSourceTopicPattern(ConfigFactory.parseMap(Map.of("kafka.sourceTopicPattern", "orders.v1")))
+        .matcher("ordersXv1").matches());
+
+    for (String invalid : List.of("orders_[", "")) {
+      Config config = ConfigFactory.parseMap(Map.of("kafka.sourceTopicPattern", invalid));
+      IllegalArgumentException e =
+          assertThrows(invalid, IllegalArgumentException.class, () -> KafkaUtils.getSourceTopicPattern(config));
+      assertTrue(e.getMessage(), e.getMessage().contains("kafka.sourceTopicPattern"));
+    }
+  }
+
+  @Test
+  public void testSourceTopicAndSourceTopicPatternCannotBothBeSet() {
+    Config config = ConfigFactory.parseMap(Map.of("kafka.sourceTopic", "orders_source", "kafka.sourceTopicPattern", "orders_.*"));
+    IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> KafkaUtils.getSourceTopicPattern(config));
+    assertTrue(e.getMessage(), e.getMessage().contains("kafka.sourceTopic "));
+    assertTrue(e.getMessage(), e.getMessage().contains("kafka.sourceTopicPattern"));
+  }
+
+  @Test
+  public void testSourceTopicPatternIsAKnownKafkaProperty() throws Exception {
+    Config config = ConfigFactory.parseString("connectors: [], pipelines: [], indexer { type: \"Nop\" }\n"
+        + BASE_KAFKA + "kafka.sourceTopicPattern: \"orders_.*_source\"");
+    assertTrue(ConfigValidator.validate(config).toString(), ConfigValidator.validate(config).isEmpty());
+  }
+
+  @Test
+  public void testADistributedWorkerRejectsASourceTopicPattern() {
+    // only a WorkerIndexer subscribes by pattern; a Worker that ignored the setting would read the default topic
+    Config config = ConfigFactory.parseString(BASE_KAFKA + "kafka.events: false\nkafka.sourceTopicPattern: \"orders_.*\"");
+    MockConsumer<String, KafkaDocument> consumer = new MockConsumer<>(OffsetResetStrategy.EARLIEST);
+
+    IllegalArgumentException e =
+        assertThrows(IllegalArgumentException.class, () -> new KafkaWorkerMessenger(config, "pipeline1", consumer));
+    assertTrue(e.getMessage(), e.getMessage().contains("kafka.sourceTopicPattern"));
+    assertTrue(e.getMessage(), e.getMessage().contains("WorkerIndexer"));
+    assertTrue(consumer.closed());
+  }
+
+  @Test
+  public void testAFailTopicCheckThatIsWaitingDoesNotBlockAnother() throws Exception {
+    Config config = ConfigFactory.parseString(BASE_KAFKA);
+    CountDownLatch waiting = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    // as a producer waiting max.block.ms for the metadata of a topic that is missing
+    MockProducer<String, Document> slowProducer = new MockProducer<>() {
+      @Override
+      public List<PartitionInfo> partitionsFor(String topic) {
+        waiting.countDown();
+        try {
+          release.await();
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+        return List.of(new PartitionInfo(topic, 0, null, null, null));
+      }
+    };
+    ExecutorService executor = Executors.newFixedThreadPool(2);
+    try {
+      Future<?> slow = executor.submit(
+          () -> KafkaUtils.requireFailTopic(slowProducer, "notBlocking_slow_fail", config, "worker.maxRetries"));
+      assertTrue(waiting.await(5, TimeUnit.SECONDS));
+
+      Future<?> other = executor.submit(
+          () -> KafkaUtils.requireFailTopic(new CountingProducer(), "notBlocking_other_fail", config, "worker.maxRetries"));
+      // fails with a TimeoutException if the first check holds a lock while it waits
+      other.get(5, TimeUnit.SECONDS);
+      assertFalse(slow.isDone());
+
+      release.countDown();
+      slow.get(5, TimeUnit.SECONDS);
+    } finally {
+      release.countDown();
+      executor.shutdownNow();
+    }
   }
 
   // A producer whose fail topic lookup is counted, and fails while failure is set.

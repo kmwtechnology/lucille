@@ -14,12 +14,12 @@ import com.typesafe.config.ConfigValue;
 import com.typesafe.config.ConfigValueType;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 import org.apache.kafka.clients.CommonClientConfigs;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.AdminClientConfig;
@@ -50,6 +50,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Properties;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -71,7 +72,8 @@ public class KafkaUtils {
       .requiredNumber("maxPollIntervalMs", "maxRequestSize")
       .optionalBoolean("events")
       .optionalString("documentSerializer", "documentDeserializer", "consumerPropertiesPath",
-          "producerPropertiesPath", "adminPropertiesPath", "securityProtocol", "sourceTopic", "eventTopic",
+          "producerPropertiesPath", "adminPropertiesPath", "securityProtocol", "sourceTopic", "sourceTopicPattern",
+          "eventTopic",
           "failTopic", "onDeserializationError")
       .optionalNumber("metadataMaxAgeMs", "pollIntervalMs", "maxConsecutiveDeserializationErrors",
           "eventTopicReplicationFactor", "eventTopicMinInsyncReplicas")
@@ -81,12 +83,13 @@ public class KafkaUtils {
       // controls optional enrichment of lifecycle events with source-document fields; see EventFieldConfig
       .optionalParent("event", EventFieldConfig.SPEC).build();
 
-  // A name made only of the characters Kafka allows in a topic name. Any other name can't be a topic, so it is a regex.
+  // A name made only of the characters Kafka allows in a topic name. Any other name can't be a topic.
   static final Pattern LITERAL_TOPIC_NAME = Pattern.compile("[a-zA-Z0-9._-]+");
 
   // The fail topics already found to exist, each with the cluster it is on, so that a topic is checked once per JVM
-  // rather than once per worker thread. Guarded by the class lock.
-  private static final Set<String> CONFIRMED_FAIL_TOPICS = new HashSet<>();
+  // rather than once per worker thread. A concurrent set rather than a lock around the check: the check can wait on
+  // the broker for max.block.ms, and must not hold up a messenger that is checking another topic.
+  private static final Set<String> CONFIRMED_FAIL_TOPICS = ConcurrentHashMap.newKeySet();
 
   /** Default for <code>kafka.pollIntervalMs</code>: how long a consumer poll blocks waiting for records. */
   public static final int DEFAULT_POLL_INTERVAL_MS = 2000;
@@ -428,6 +431,12 @@ public class KafkaUtils {
     String topicName;
     if (config.hasPath("kafka.sourceTopic")) {
       topicName = config.getString("kafka.sourceTopic");
+      if (!LITERAL_TOPIC_NAME.matcher(topicName).matches()) {
+        throw new IllegalArgumentException("Invalid kafka.sourceTopic \"" + topicName
+            + "\": a topic name may contain only letters, digits, '.', '_' and '-'. kafka.sourceTopic is always the "
+            + "name of one topic. To have a WorkerIndexer read every topic matching a regular expression, set "
+            + "kafka.sourceTopicPattern instead.");
+      }
     } else {
       // sanitize pipelineName because it may be used as part of the Kafka topic name passed through as a Pattern
       if (pipelineName == null) {
@@ -450,23 +459,79 @@ public class KafkaUtils {
   }
 
   /**
-   * Subscribes a WorkerIndexer's consumer to its source topic: by name when the name is made only of letters, digits,
-   * <code>.</code>, <code>_</code> and <code>-</code>, and otherwise as a regular expression matched against the
-   * cluster's topics. A consumer subscribed by pattern requests metadata for every topic in the cluster and keeps
-   * refreshing it, which is a heavy load on the brokers of a cluster with many topics, so a pattern is only used for a
-   * name that can't be a topic name. In a name subscribed by name, <code>.</code> is literal.
+   * Returns the regular expression in <code>kafka.sourceTopicPattern</code>, which a WorkerIndexer matches against the
+   * cluster's topics to find the ones it reads, or null when the setting is absent and the WorkerIndexer reads the one
+   * topic named by {@link #getSourceTopicName}.
+   *
+   * @param config The Lucille config.
+   * @return The compiled pattern, or null.
+   * @throws IllegalArgumentException if the pattern is empty or not a valid regular expression, or if
+   * <code>kafka.sourceTopic</code> is set as well.
+   */
+  public static Pattern getSourceTopicPattern(Config config) {
+    if (!config.hasPath("kafka.sourceTopicPattern")) {
+      return null;
+    }
+    if (config.hasPath("kafka.sourceTopic")) {
+      throw new IllegalArgumentException("Both kafka.sourceTopic and kafka.sourceTopicPattern are set. Set "
+          + "kafka.sourceTopic to read one topic by name, or kafka.sourceTopicPattern to read every topic matching a "
+          + "regular expression, not both.");
+    }
+    String pattern = config.getString("kafka.sourceTopicPattern");
+    if (pattern.isEmpty()) {
+      throw new IllegalArgumentException("Invalid kafka.sourceTopicPattern: it is empty.");
+    }
+    try {
+      return Pattern.compile(pattern);
+    } catch (PatternSyntaxException e) {
+      throw new IllegalArgumentException("Invalid kafka.sourceTopicPattern \"" + pattern
+          + "\": it is not a valid regular expression (" + e.getDescription() + ").", e);
+    }
+  }
+
+  /**
+   * Fails for a config that sets <code>kafka.sourceTopicPattern</code>, for a component that reads or writes one source
+   * topic by name and so can't honor a pattern. Without this the pattern would be ignored and the component would
+   * silently use the default topic name.
+   *
+   * @param config The Lucille config.
+   * @param component What can't use the pattern, for the message, such as "A distributed Worker".
+   * @throws IllegalArgumentException if <code>kafka.sourceTopicPattern</code> is set.
+   */
+  static void requireNoSourceTopicPattern(Config config, String component) {
+    if (config.hasPath("kafka.sourceTopicPattern")) {
+      throw new IllegalArgumentException("kafka.sourceTopicPattern is set, but only a WorkerIndexer can read topics by "
+          + "pattern. " + component + " uses one source topic: remove kafka.sourceTopicPattern and name the topic with "
+          + "kafka.sourceTopic.");
+    }
+  }
+
+  /**
+   * Subscribes a WorkerIndexer's consumer to its source: by pattern when <code>kafka.sourceTopicPattern</code> is set,
+   * and otherwise by name to the one topic returned by {@link #getSourceTopicName}. The two are separate settings, so
+   * nothing is inferred from the characters of a value, and a <code>.</code> in <code>kafka.sourceTopic</code> is
+   * always a literal dot.
+   *
+   * <p>A consumer subscribed by pattern requests metadata for every topic in the cluster and keeps refreshing it,
+   * which is a heavy load on the brokers of a cluster with many topics, so a name is the better choice when one topic
+   * is enough.
    *
    * @param consumer The consumer to subscribe.
-   * @param topic The source topic name or pattern, as returned by {@link #getSourceTopicName}.
+   * @param pipelineName The name of the pipeline, which the default topic name is built from.
+   * @param config The Lucille config.
    * @param listener The rebalance listener, registered either way.
+   * @throws IllegalArgumentException if either setting is invalid, or both are set.
    */
-  static void subscribeToSource(Consumer<?, ?> consumer, String topic, ConsumerRebalanceListener listener) {
-    if (LITERAL_TOPIC_NAME.matcher(topic).matches()) {
+  static void subscribeToSource(Consumer<?, ?> consumer, String pipelineName, Config config,
+      ConsumerRebalanceListener listener) {
+    Pattern pattern = getSourceTopicPattern(config);
+    if (pattern != null) {
+      log.info("Subscribing to source topics by pattern {}.", pattern.pattern());
+      consumer.subscribe(pattern, listener);
+    } else {
+      String topic = getSourceTopicName(pipelineName, config);
       log.info("Subscribing to source topic {} by name.", topic);
       consumer.subscribe(List.of(topic), listener);
-    } else {
-      log.info("Subscribing to source topics by pattern {}.", topic);
-      consumer.subscribe(Pattern.compile(topic), listener);
     }
   }
 
@@ -545,8 +610,10 @@ public class KafkaUtils {
    * does what the first send would have done: the topic is created. On any other broker a missing topic fails the check
    * once the producer has waited <code>max.block.ms</code> (60 seconds unless configured) for its metadata.
    *
-   * <p>A topic found to exist is not checked again in this JVM, so the worker threads of a pool check it once between
-   * them.
+   * <p>A topic found to exist is not checked again in this JVM, so the worker threads of a pool rarely check it more
+   * than once between them. No lock is held during the check, which can wait on the broker: messengers that start at
+   * the same moment may each check the same topic, and a check that is waiting on one topic does not delay a messenger
+   * checking another.
    *
    * @param producer The producer that will send to the fail topic.
    * @param failTopic The fail topic's name, from {@link #getFailTopicName}.
@@ -556,7 +623,7 @@ public class KafkaUtils {
    * or this client is not allowed to use it. It names the topic, the underlying error, the settings that enabled the
    * topic and what to do.
    */
-  static synchronized void requireFailTopic(Producer<?, ?> producer, String failTopic, Config config, String enabledBy) {
+  static void requireFailTopic(Producer<?, ?> producer, String failTopic, Config config, String enabledBy) {
     // the same topic name on another cluster is another topic
     String cluster = ConfigUtils.getStringOrDefault(config, "kafka.producerPropertiesPath",
         ConfigUtils.getStringOrDefault(config, "kafka.bootstrapServers", ""));

@@ -146,7 +146,7 @@ public class HybridWorkerMessenger implements WorkerMessenger {
       this.consumerMetrics = KafkaConsumerMetrics.forWorker(pipelineName);
       this.offsetCommitTracker = new OffsetCommitTracker(sourceConsumer, consumerMetrics);
       this.trackerListener = offsetCommitTracker.rebalanceListener();
-      KafkaUtils.subscribeToSource(sourceConsumer, KafkaUtils.getSourceTopicName(pipelineName, config), new RebalanceListener());
+      KafkaUtils.subscribeToSource(sourceConsumer, pipelineName, config, new RebalanceListener());
       this.kafkaEventProducer = KafkaUtils.createEventProducer(config);
       this.failTopic = KafkaUtils.getFailTopicName(config, pipelineName);
       this.failTopicProducer = KafkaUtils.workerFailTopicEnabled(config) ? KafkaUtils.createDocumentProducer(config) : null;

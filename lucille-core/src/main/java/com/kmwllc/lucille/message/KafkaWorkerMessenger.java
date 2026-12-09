@@ -64,6 +64,8 @@ public class KafkaWorkerMessenger implements WorkerMessenger {
       this.failTopic = KafkaUtils.getFailTopicName(config, pipelineName);
       this.kafkaDocumentProducer = KafkaUtils.createDocumentProducer(config);
       this.kafkaEventProducer = KafkaUtils.createEventProducer(config);
+      // a distributed Worker reads one topic by name; a pattern is for a WorkerIndexer, and is not silently ignored
+      KafkaUtils.requireNoSourceTopicPattern(config, "A distributed Worker");
       this.sourceConsumer.subscribe(Collections.singletonList(KafkaUtils.getSourceTopicName(pipelineName, config)));
       this.deserializationErrorHandler =
           new DeserializationErrorHandler(config, sourceConsumer);

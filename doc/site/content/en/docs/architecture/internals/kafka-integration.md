@@ -47,7 +47,7 @@ public static String getEventTopicName(Config config, String pipelineName, Strin
 
 The event topic is **per-run** (includes the runId) because each run needs its own isolated event stream. The source, dest, and fail topics are per-pipeline and persist across runs.
 
-The default source topic name is built from the pipeline name, which is validated to contain only safe characters (`[A-Za-z\d._-]+`). A name set with `kafka.sourceTopic` is checked only for length (at most 249 characters), because a `WorkerIndexer` accepts a regex there. A `WorkerIndexer` subscribes by name when the value is made only of letters, digits, `.`, `_` and `-`, and by pattern (a Java regex) otherwise; in a name subscribed by name, `.` is literal. A standalone Worker always subscribes by name.
+The default source topic name is built from the pipeline name, which is validated to contain only safe characters (`[A-Za-z\d._-]+`). A name set with `kafka.sourceTopic` is validated the same way, and for length (at most 249 characters): it is always the literal name of one topic, and `.` in it is a literal dot. A `WorkerIndexer` subscribes to it by name, unless `kafka.sourceTopicPattern` is set, in which case it subscribes by that pattern (a Java regex) instead. Setting both is an error. A standalone Worker always subscribes by name, and fails at startup when `kafka.sourceTopicPattern` is set.
 
 ## KafkaDocument: Carrying Kafka Metadata
 
@@ -323,6 +323,7 @@ All Kafka settings live under the `kafka` config prefix:
 | `kafka.maxRequestSize` | Max message size in bytes | Yes |
 | `kafka.metadataMaxAgeMs` | Metadata cache TTL | No (default: 30000) |
 | `kafka.sourceTopic` | Override source topic name | No |
+| `kafka.sourceTopicPattern` | Java regex of the source topics a `WorkerIndexer` reads, in place of `kafka.sourceTopic` | No |
 | `kafka.eventTopic` | Override event topic name | No |
 | `kafka.failTopic` | Override fail topic name, for Workers and Indexers | No (default: `{pipeline}_fail`) |
 | `kafka.eventTopicReplicationFactor` | Replication factor of the event topic Lucille creates | No (default: the broker's default) |

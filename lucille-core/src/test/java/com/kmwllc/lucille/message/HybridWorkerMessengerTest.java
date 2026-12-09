@@ -506,7 +506,7 @@ public class HybridWorkerMessengerTest {
     assertEquals(1, metrics.timer(PIPELINE + KafkaConsumerMetrics.WORKER_COMMIT_TIME_SUFFIX).getCount());
   }
 
-  // The consumer a messenger for the given kafka.sourceTopic subscribed: by name, in subscription(), or by pattern.
+  // The consumer a messenger subscribed: by name, in subscription(), or by pattern.
   private static final class SubscriptionRecorder extends MockConsumer<String, KafkaDocument> {
     private Pattern pattern;
 
@@ -521,31 +521,59 @@ public class HybridWorkerMessengerTest {
     }
   }
 
-  private SubscriptionRecorder subscribeTo(String sourceTopic) {
+  // builds a messenger for the default config with the given kafka settings added, such as "sourceTopic"
+  private SubscriptionRecorder subscribeWith(Map<String, String> kafkaSettings) {
     SubscriptionRecorder recorder = new SubscriptionRecorder();
-    Config config = config(300000).withValue("kafka.sourceTopic", ConfigValueFactory.fromAnyRef(sourceTopic));
-    new HybridWorkerMessenger(config, PIPELINE, new LinkedBlockingQueue<>(), recorder);
+    Config config = config(300000);
+    for (Map.Entry<String, String> setting : kafkaSettings.entrySet()) {
+      config = config.withValue("kafka." + setting.getKey(), ConfigValueFactory.fromAnyRef(setting.getValue()));
+    }
+    Config finalConfig = config;
+    try {
+      new HybridWorkerMessenger(finalConfig, PIPELINE, new LinkedBlockingQueue<>(), recorder);
+    } catch (RuntimeException e) {
+      assertTrue("a messenger that fails to be constructed must close its consumer", recorder.closed());
+      throw e;
+    }
     return recorder;
   }
 
   @Test
-  public void testLiteralSourceTopicIsSubscribedByName() {
+  public void testSourceTopicIsSubscribedByName() {
     // the default name, built from the pipeline name
     assertEquals(Set.of(TOPIC), consumer.subscription());
 
-    for (String name : List.of("pipeline1_source", "a.b-c_d")) {
-      SubscriptionRecorder recorder = subscribeTo(name);
+    // "orders.v1" would match other topics as a regex; as kafka.sourceTopic it is one topic's name
+    for (String name : List.of("pipeline1_source", "a.b-c_d", "orders.v1")) {
+      SubscriptionRecorder recorder = subscribeWith(Map.of("sourceTopic", name));
       assertEquals(Set.of(name), recorder.subscription());
-      assertNull("a literal name must not be subscribed as a pattern", recorder.pattern);
+      assertNull("kafka.sourceTopic must not be subscribed as a pattern", recorder.pattern);
     }
   }
 
   @Test
-  public void testSourceTopicWithRegexCharactersIsSubscribedByPattern() {
-    for (String name : List.of("orders_.*_source", "src[12]")) {
-      SubscriptionRecorder recorder = subscribeTo(name);
-      assertEquals(name, recorder.pattern.pattern());
+  public void testSourceTopicPatternIsSubscribedByPattern() {
+    // the last has only topic name characters, and is a pattern all the same
+    for (String pattern : List.of("orders_.*_source", "src[12]", "orders.v1")) {
+      SubscriptionRecorder recorder = subscribeWith(Map.of("sourceTopicPattern", pattern));
+      assertEquals(pattern, recorder.pattern.pattern());
       assertTrue("a pattern subscription names no topic until one matches", recorder.subscription().isEmpty());
     }
+  }
+
+  @Test
+  public void testARegexInSourceTopicIsRejected() {
+    // before kafka.sourceTopicPattern existed, a WorkerIndexer subscribed these as patterns
+    for (String name : List.of("orders_.*_source", "src[12]")) {
+      IllegalArgumentException e =
+          assertThrows(name, IllegalArgumentException.class, () -> subscribeWith(Map.of("sourceTopic", name)));
+      assertTrue(e.getMessage(), e.getMessage().contains("kafka.sourceTopicPattern"));
+    }
+  }
+
+  @Test
+  public void testSourceTopicAndSourceTopicPatternTogetherAreRejected() {
+    assertThrows(IllegalArgumentException.class,
+        () -> subscribeWith(Map.of("sourceTopic", "orders_source", "sourceTopicPattern", "orders_.*")));
   }
 }

@@ -37,30 +37,39 @@ External documents must be placed onto the topic named `{pipeline-name}_source` 
 
 ### Consuming from Multiple Topics with a Pattern
 
-When running a `WorkerIndexer` in streaming mode, `kafka.sourceTopic` can be a Java regex pattern instead of a topic name. Lucille decides which it is from the characters in the value:
+A `WorkerIndexer` reads one source topic by name unless `kafka.sourceTopicPattern` is set. The two settings are separate, and Lucille never guesses which one a value is:
 
-- A value made only of letters, digits, `.`, `_` and `-` is a literal topic name, and the `WorkerIndexer` subscribes to that one topic by name. In such a name `.` is a literal dot: `orders.v1` matches only the topic `orders.v1`, not `ordersXv1`.
-- Any other value is a Java regex, and the `WorkerIndexer` subscribes to every topic it matches.
+- `kafka.sourceTopic` is always the name of one topic. It may contain only letters, digits, `.`, `_` and `-`, and a `.` in it is a literal dot: `orders.v1` is only the topic `orders.v1`, not `ordersXv1`. Any other character is rejected at startup.
+- `kafka.sourceTopicPattern` is always a Java regex, and the `WorkerIndexer` subscribes to every topic it matches.
 
-At startup the `WorkerIndexer` logs which form it used ("by name" or "by pattern").
+Setting both is an error. At startup the `WorkerIndexer` logs which form it used ("by name" or "by pattern").
 
-A single `WorkerIndexer` process can consume from multiple Kafka topics simultaneously by setting `sourceTopic` to a pattern that matches all of them:
+A single `WorkerIndexer` process can consume from multiple Kafka topics simultaneously by setting `sourceTopicPattern` to a pattern that matches all of them:
 
 ```hocon
 kafka {
   bootstrapServers: "kafka:9092"
-  sourceTopic: "orders_.*_source"   # matches orders_us_source, orders_eu_source, etc.
+  sourceTopicPattern: "orders_.*_source"   # matches orders_us_source, orders_eu_source, etc.
   events: false
 }
 ```
 
 Kafka's consumer group protocol assigns partitions from all matching topics to the consumer. As new matching topics are created, the consumer group rebalances and picks them up automatically.
 
-Prefer a literal name when one topic is enough. A consumer subscribed by pattern requests metadata for every topic in the cluster, and keeps refreshing it, so that it can match new topics. On a cluster with many topics and one consumer per worker thread, these requests put a heavy load on the brokers.
+Prefer `sourceTopic` when one topic is enough. A consumer subscribed by pattern requests metadata for every topic in the cluster, and keeps refreshing it, so that it can match new topics. On a cluster with many topics and one consumer per worker thread, these requests put a heavy load on the brokers.
 
-As with a standalone `Worker`, a consumer subscribed by name can cause a broker running with `auto.create.topics.enable=true` to create the source topic if it does not exist. Set `kafka.consumer."allow.auto.create.topics": false` to prevent that.
+{{% alert title="A misspelled sourceTopic can create an empty topic" color="warning" %}}
+A consumer subscribed by name asks the broker for that topic, and a broker running with `auto.create.topics.enable=true` creates it if it does not exist. So a misspelled `kafka.sourceTopic` creates an empty topic, and the `WorkerIndexer` (or a standalone `Worker`) waits on it without logging any error. A pattern subscription never creates a topic. Set `kafka.consumer."allow.auto.create.topics": false` to stop the consumer from creating topics.
+{{% /alert %}}
 
-Note: pattern matching applies to `WorkerIndexer` only. A standalone `Worker` always subscribes to a single exact topic name.
+Note: `kafka.sourceTopicPattern` applies to `WorkerIndexer` only. A standalone `Worker` always reads the single topic named by `kafka.sourceTopic`, and does not start when `kafka.sourceTopicPattern` is set.
+
+#### Upgrading a config that has a regex in `kafka.sourceTopic`
+
+Before Lucille 1.0, a `WorkerIndexer` treated `kafka.sourceTopic` as a regex. Move the regex to `kafka.sourceTopicPattern`:
+
+- A value with a character that can't be in a topic name, such as `orders_.*_source`, now stops the `WorkerIndexer` at startup with a message naming `kafka.sourceTopicPattern`.
+- A regex made only of letters, digits, `.`, `_` and `-`, such as `orders.v1`, can't be told apart from a topic name. It is not rejected: it is now read as the name of one topic. If you relied on `.` matching any character, move the value to `kafka.sourceTopicPattern`.
 
 ### Configuration for Streaming Mode
 

@@ -1,6 +1,7 @@
 package com.kmwllc.lucille.message;
 
 import static com.kmwllc.lucille.util.ThreadNameUtils.areLucilleThreadsRunning;
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -10,11 +11,16 @@ import com.kmwllc.lucille.util.CounterUtils;
 import com.kmwllc.lucille.util.EmbeddedKafkaUtils;
 import com.typesafe.config.Config;
 import com.typesafe.config.ConfigFactory;
+import java.lang.management.ManagementFactory;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicInteger;
+import javax.management.MBeanServer;
+import javax.management.ObjectName;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.AdminClientConfig;
 import org.apache.kafka.clients.admin.NewTopic;
@@ -159,6 +165,32 @@ public class FailTopicStartupCheckTest {
     WorkerIndexerPool pool = new WorkerIndexerPool(config, pipeline, true, CounterUtils.getThreadSafeSet());
 
     assertNames(assertThrows(IllegalStateException.class, pool::start), pipeline + "_fail", "worker.sendFailedDocsToTopic");
+    assertFalse(pool.isAlive());
+    assertFalse(areLucilleThreadsRunning());
+  }
+
+  // The Kafka clients open in this JVM: each registers an app-info MBean when it is created, and removes it as it closes.
+  private static Set<ObjectName> openKafkaClients() throws Exception {
+    MBeanServer server = ManagementFactory.getPlatformMBeanServer();
+    Set<ObjectName> clients = new HashSet<>(server.queryNames(new ObjectName("kafka.consumer:type=app-info,*"), null));
+    clients.addAll(server.queryNames(new ObjectName("kafka.producer:type=app-info,*"), null));
+    return clients;
+  }
+
+  @Test
+  public void testWorkerMessengerIsClosedWhenTheIndexerMessengerFailsToStart() throws Exception {
+    String pipeline = newPipeline();
+    // only the Indexer's messenger checks the fail topic, so the Worker's messenger is built, with its consumer, before
+    // anything fails
+    Config config = config(pipeline, Map.of("indexer.sendFailedDocsToTopic", true, "worker.threads", 1))
+        .withFallback(ConfigFactory.parseString(
+            "pipelines: [{name: \"" + pipeline + "\", stages: []}], indexer { type: \"Nop\", sendEnabled: false }"));
+    Set<ObjectName> before = openKafkaClients();
+    WorkerIndexerPool pool = new WorkerIndexerPool(config, pipeline, true, CounterUtils.getThreadSafeSet());
+
+    assertNames(assertThrows(IllegalStateException.class, pool::start), pipeline + "_fail", "indexer.sendFailedDocsToTopic");
+
+    assertEquals("a Kafka client was left open", before, openKafkaClients());
     assertFalse(pool.isAlive());
     assertFalse(areLucilleThreadsRunning());
   }
