@@ -169,7 +169,7 @@ In hybrid mode (`WorkerIndexer` / `WorkerIndexerPool`), each worker hands docume
 | Metric Name | Type | Registered by | Meaning |
 |-------------|------|---------------|---------|
 | `{pipeline}.hybrid.indexerQueue.full` | Meter | `HybridWorkerMessenger` | Documents that found the indexer queue full, so the worker had to wait for the indexer. |
-| `{pipeline}.hybrid.indexerQueue.remainingCapacity` | Gauge | `WorkerIndexerPool` | The lowest remaining capacity of any pair's indexer queue (capacity 10000). `0` means at least one worker is blocked waiting for its indexer. Registered when the pool starts and removed when it stops. |
+| `{pipeline}.hybrid.indexerQueue.remainingCapacity` | Gauge | `WorkerIndexerPool` | The lowest remaining capacity of any pair's indexer queue (capacity `worker.indexerQueueCapacity`, default 10,000). `0` means at least one worker is blocked waiting for its indexer. Registered when the pool starts and removed when it stops. |
 
 When a worker finds its indexer queue full, it also logs a warning, at most once a minute per worker, and then waits for space. If the queue is full most of the time, the indexer (or the search engine behind it) is the bottleneck, not the pipeline.
 
@@ -254,6 +254,8 @@ if (enableHeartbeat) {
 ```
 
 When `worker.enableHeartbeat` is `true`, the watcher writes to a dedicated heartbeat logger. This can be configured (via logback) to write to a specific file that a Kubernetes liveness probe checks. If the file stops being updated, the probe fails and the pod is restarted.
+
+A WorkerIndexer has no watcher thread, so it writes no heartbeat and does no stuck-worker detection: `worker.enableHeartbeat`, `worker.maxProcessingSecs` and `worker.exitOnTimeout` have no effect there, and it logs a warning at startup when any of them is set.
 
 At DEBUG level, it also dumps all thread stacks — useful for diagnosing what a stuck worker is doing.
 

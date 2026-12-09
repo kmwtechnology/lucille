@@ -21,15 +21,30 @@ Always set `-Xmx` explicitly. Avoid letting Java use all available RAM.
 
 ## Backpressure and Queue Sizing
 
-In local mode, set `publisher.queueCapacity` to bound the number of in-flight documents:
+Three settings bound how many documents are in flight. Each applies only in certain deployment modes:
+
+- **`publisher.queueCapacity`** sizes the two in-memory queues of local mode: published documents waiting for a Worker, and processed documents waiting for the Indexer. When a queue is full, the Connector or the Worker blocks. Default: 10,000.
+- **`publisher.maxPendingDocs`** blocks the Connector's `publish()` while this many documents are pending, meaning published but not yet indexed, failed, or dropped. Child documents count once their creation is reported. Unset by default.
+- **`worker.indexerQueueCapacity`** sizes the in-memory queue between each worker thread and its Indexer in a `WorkerIndexer`. When the queue is full, the worker blocks. Each worker thread has its own queue. Default: 10,000.
+
+| Mode | `publisher.queueCapacity` | `publisher.maxPendingDocs` | `worker.indexerQueueCapacity` | What bounds documents in flight |
+|---|---|---|---|---|
+| Local (Runner, everything in one JVM on in-memory queues) | **Applies, always on** | Works, but adds nothing; leave unset | Ignored | `queueCapacity`: up to 2 × `queueCapacity` documents wait in the two queues; in addition, each worker thread holds the document it is processing, and the Indexer holds its batches |
+| External (Runner, everything in one JVM on Kafka) | Ignored | **Applies** | Ignored | `maxPendingDocs` bounds the Kafka backlog |
+| Distributed batch (Runner, separate Worker and Indexer processes) | Ignored | **Applies** | Ignored | `maxPendingDocs` bounds the Kafka backlog |
+| Hybrid batch (Runner, separate `WorkerIndexer` processes) | Ignored | **Applies** | **Applies** | `maxPendingDocs` bounds the Kafka backlog; each `WorkerIndexer` holds up to `worker.threads` × `indexerQueueCapacity` documents |
+| Distributed streaming (Worker and Indexer processes, no Runner) | Ignored | No effect (no Publisher) | Ignored | Kafka holds the backlog, bounded by topic retention |
+| Hybrid streaming (`WorkerIndexer` processes, no Runner) | Ignored | No effect (no Publisher) | **Applies** | Kafka holds the backlog; each `WorkerIndexer` holds up to `worker.threads` × `indexerQueueCapacity` documents |
+
+**Local mode:** use `queueCapacity`, and leave `maxPendingDocs` unset. `queueCapacity` is always in effect, and it is the only setting that bounds the child documents a Worker creates, because a Worker blocks when the Indexer's queue is full. `maxPendingDocs` only blocks the Connector, and it has no effect unless it is set below about 2 × `queueCapacity`. Lower `queueCapacity` for large documents or for pipelines that create many children:
 
 ```hocon
 publisher {
-  queueCapacity: 10000
+  queueCapacity: 2000
 }
 ```
 
-In distributed mode, use `publisher.maxPendingDocs` to throttle the Connector:
+**Kafka modes with a Runner:** set `maxPendingDocs`. Nothing else stops a fast Connector from publishing far ahead of the Workers, which grows the Kafka backlog and consumer lag:
 
 ```hocon
 publisher {
@@ -37,7 +52,16 @@ publisher {
 }
 ```
 
-Without backpressure, a fast Connector can publish faster than Workers process, causing out-of-memory conditions.
+`maxPendingDocs` bounds the Kafka backlog, not the heap of the Worker and Indexer processes. Those pull one record at a time, so their memory is bounded by their threads and the Indexer's batches.
+
+**`WorkerIndexer`:** lower `worker.indexerQueueCapacity` when documents are large or `worker.threads` is high. The Indexer needs only a few batches queued to stay busy. Queued documents come from Kafka records whose offsets are not yet committed, so a smaller queue also means fewer records are redelivered after a crash or a rebalance:
+
+```hocon
+worker {
+  threads: 8
+  indexerQueueCapacity: 1000   # up to 8,000 queued documents in this process
+}
+```
 
 ## Indexer Batch Tuning
 
@@ -60,6 +84,12 @@ The Runner stops on `SIGINT` (Ctrl+C) and `SIGTERM` through a JVM shutdown hook:
 3. The Indexer is stopped and tries to send its current batch, with a 3-second wait.
 
 This is not a drain. In a local run, documents still on the in-memory queues are not processed and no run summary is logged, so a stopped local run must be re-run. Do not send `SIGKILL` — it skips even these steps.
+
+A WorkerIndexer stops the same way, in two steps:
+1. Each Indexer is stopped and tries to send its current batch, with a 3-second wait shared by all the pairs.
+2. Each Worker is stopped, finishes its current document and commits the offsets of the batches its Indexer completed, with another 3-second wait.
+
+Documents still in the in-memory queue between a Worker and its Indexer are not indexed. Their offsets are not committed, so their records are redelivered on restart. The same applies to a batch that the Indexer was still sending when its wait ran out. A Worker that is waiting because the queue is full, which is normal when the search engine is slower than the pipeline, does not hold up the shutdown.
 
 ## Monitoring
 
@@ -147,7 +177,7 @@ When the Runner receives a signal (e.g. Kubernetes sending `SIGTERM` during a sc
 ## Production Checklist
 
 - [ ] Set `-Xmx` heap limit appropriate for your pipeline's memory usage.
-- [ ] Configure `publisher.queueCapacity` (local mode) or `publisher.maxPendingDocs` (distributed).
+- [ ] Bound documents in flight: `publisher.queueCapacity` in local mode, `publisher.maxPendingDocs` in Kafka modes with a Runner, `worker.indexerQueueCapacity` for `WorkerIndexer` processes (see [Backpressure and Queue Sizing](#backpressure-and-queue-sizing)).
 - [ ] Tune `indexer.batchSize` and `indexer.batchTimeoutMs` for your backend's throughput.
 - [ ] Use environment variable substitution for credentials (`${?VAR_NAME}`) — never hard-code secrets in config files.
 - [ ] Route `DocLogger` output to a separate file in production (see [Logging]({{< relref "docs/operations/logging" >}})).

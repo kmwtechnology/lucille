@@ -87,8 +87,8 @@ In addition to the three required elements, you can configure other parts of a L
 
 | Block | Key Settings | Notes |
 |---|---|---|
-| `worker` | `threads`, `maxRetries`, `exitOnTimeout`, `maxProcessingSecs`, `enableHeartbeat`, `sendFailedDocsToTopic` | Per-thread pipeline isolation. With `exitOnTimeout`, a worker that has not polled for `maxProcessingSecs` is interrupted and reported as failed: a Runner fails the run, and a standalone worker process exits non-zero. `maxRetries` applies only to Kafka workers. |
-| `publisher` | `queueCapacity`, `maxPendingDocs` | Backpressure control. `queueCapacity` for local mode; `maxPendingDocs` for distributed. |
+| `worker` | `threads`, `maxRetries`, `exitOnTimeout`, `maxProcessingSecs`, `enableHeartbeat`, `sendFailedDocsToTopic`, `indexerQueueCapacity` | Per-thread pipeline isolation. With `exitOnTimeout`, a worker that has not polled for `maxProcessingSecs` is interrupted and reported as failed: a Runner fails the run, and a standalone worker process exits non-zero. `maxRetries` applies only to Kafka workers. `exitOnTimeout`, `maxProcessingSecs` and `enableHeartbeat` have no effect in a WorkerIndexer. `indexerQueueCapacity` applies only to a WorkerIndexer: it sizes each worker thread's in-memory queue to its Indexer (default 10,000). |
+| `publisher` | `queueCapacity`, `maxPendingDocs` | Backpressure control. `queueCapacity` for local mode, where it is always in effect (default 10,000); leave `maxPendingDocs` unset there. `maxPendingDocs` for Kafka modes with a Runner, where `queueCapacity` is ignored. See [Backpressure and Queue Sizing]({{< relref "docs/operations/deployment/production-operations#backpressure-and-queue-sizing" >}}). |
 | `runner` | `metricsLoggingLevel`, `connectorTimeoutMs` | `connectorTimeoutMs` defaults to 24 hours. |
 | `kafka` | `bootstrapServers`, `consumerGroupId`, `maxPollIntervalMs`, `maxRequestSize`, `events`, `sourceTopic`, `eventTopic`, security properties | Required when running in distributed or external mode. See [Deployment]({{< relref "docs/operations/deployment" >}}). |
 | `zookeeper` | `connectString` | Required only when `worker.maxRetries` is set. |
