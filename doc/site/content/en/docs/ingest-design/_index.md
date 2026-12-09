@@ -32,4 +32,4 @@ For conceptual explanations of how these components work and why they are design
 
 ## Community Contributions
 
-- [Community Contributions]({{< relref "docs/ingest-design/community-contributions" >}}) — Components contributed by the community and maintained by their authors rather than the Lucille team. They aren't managed by `lucille-bom` or included in `lucille-all`.
+- [Community Contributions]({{< relref "docs/ingest-design/community-contributions" >}}) — Components contributed by the community, which the Lucille team reviews and tests but doesn't commit to maintaining long term. They aren't managed by `lucille-bom` or included in `lucille-all`.

@@ -16,8 +16,8 @@
   <packaging>pom</packaging>
   <name>Lucille Contrib</name>
   <description>
-    Community-contributed modules. Built, tested and published with Lucille, but maintained by their
-    contributors rather than KMW. Deliberately left out of lucille-bom and lucille-all.
+    Community-contributed modules. Built, tested and published with Lucille, but KMW doesn't commit
+    to maintaining them long term. Deliberately left out of lucille-bom and lucille-all.
   </description>
 
   <modules>

@@ -129,17 +129,20 @@ A new plugin needs to be registered in these places:
 
 ### lucille-contrib
 
-An aggregator POM for community contributions: modules written by people outside the core team that KMW has reviewed and merged, but has not committed to maintaining long term. A contrib module is built the same way as a plugin. It has `lucille-core` as a `provided` dependency, produces its own JAR, is published to Maven Central, and is built and tested with every Lucille build.
+An aggregator POM for community contributions: modules written by people outside the core team that KMW has reviewed and merged, but has not committed to maintaining long term. A contrib module is built the same way as a plugin. It has `lucille-core` as a `provided` dependency, produces its own JAR, is published to Maven Central, and is built and tested with every Lucille build, using the tests its contributor provides.
 
 **Plugins vs. contrib:** The difference is who maintains the module, not how it is built.
 
 | | `lucille-plugins` | `lucille-contrib` |
 |---|---|---|
-| Maintained by | KMW, long term | The contributor and the community |
+| Maintained by | KMW, long term | Its contributor, through pull requests KMW reviews |
+| Tested by | KMW's tests | The contributor's tests |
 | In `lucille-bom` | Yes | No |
 | In `lucille-all` | Usually | No |
 | Documented in | The main [Ingest Designer Guide]({{< relref "docs/ingest-design" >}}) references and plugin lists | [Community Contributions]({{< relref "docs/ingest-design/community-contributions" >}}) only |
-| If it breaks | KMW fixes it | It may be left broken, or removed in a later release |
+| If it breaks | KMW fixes it | A failing test fails the build, so it gets fixed. Breakage the tests don't catch is left to the contributor |
+
+**Maintaining a contrib module:** KMW makes mechanical updates to contrib modules, such as adapting them to API changes, to keep them compiling and their tests passing as `lucille-core` changes. Larger fixes and new features are up to the contributor. Contributors don't get direct write access to their modules: every change is a pull request against the Lucille repository, reviewed and merged by the Lucille team. Because the build only runs the contributor's tests, a contribution needs tests that cover its behaviour.
 
 Keeping contrib modules out of the BOM, `lucille-all` and the main references means they don't imply a maintenance commitment, and they stay separate from the rest of the docs and code.
 
