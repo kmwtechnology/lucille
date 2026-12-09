@@ -140,9 +140,9 @@ An aggregator POM for community contributions: modules written by people outside
 | In `lucille-bom` | Yes | No |
 | In `lucille-all` | Usually | No |
 | Documented in | The main [Ingest Designer Guide]({{< relref "docs/ingest-design" >}}) references and plugin lists | [Community Contributions]({{< relref "docs/ingest-design/community-contributions" >}}) only |
-| If it breaks | KMW fixes it | A failing test fails the build, so it gets fixed. Breakage the tests don't catch is left to the contributor |
+| If it breaks | KMW fixes it | A failing test fails the build, so it gets fixed. Breakage the tests don't catch is left to the contributor. If the contributor stops fixing it, KMW may remove it |
 
-**Maintaining a contrib module:** KMW makes mechanical updates to contrib modules, such as adapting them to API changes, to keep them compiling and their tests passing as `lucille-core` changes. Larger fixes and new features are up to the contributor. Contributors don't get direct write access to their modules: every change is a pull request against the Lucille repository, reviewed and merged by the Lucille team. Because the build only runs the contributor's tests, a contribution needs tests that cover its behaviour.
+**Maintaining a contrib module:** KMW makes mechanical updates to contrib modules, such as adapting them to API changes, to keep them compiling and their tests passing as `lucille-core` changes. Larger fixes and new features are up to the contributor. Contributors don't get direct write access to their modules: every change is a pull request against the Lucille repository, reviewed and merged by the Lucille team. Because the build only runs the contributor's tests, a contribution needs tests that cover its behaviour. If a contrib module needs more than a mechanical fix and its contributor stops providing fixes, the Lucille team may remove it in a later release.
 
 Keeping contrib modules out of the BOM, `lucille-all` and the main references means they don't imply a maintenance commitment, and they stay separate from the rest of the docs and code.
 

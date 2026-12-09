@@ -9,7 +9,7 @@ description: >
 Community contributions are components that were contributed to Lucille by people outside the core team. They live in the `lucille-contrib` module of the Lucille repository.
 
 {{% alert title="No long-term maintenance commitment" color="warning" %}}
-The Lucille team reviews each contribution before it is merged, and every Lucille build runs the tests its contributor provides. The team also makes mechanical updates to keep contributions compiling against `lucille-core` as it changes. But the team doesn't commit to maintaining a contribution long term: bug fixes and new features come from its contributor, as pull requests that the Lucille team reviews. Behaviour that its tests don't cover may stop working without anyone noticing.
+The Lucille team reviews each contribution before it is merged, and every Lucille build runs the tests its contributor provides. The team also makes mechanical updates to keep contributions compiling against `lucille-core` as it changes. But the team doesn't commit to maintaining a contribution long term: bug fixes and new features come from its contributor, as pull requests that the Lucille team reviews. Behaviour that its tests don't cover may stop working without anyone noticing. If a contribution needs more than a mechanical fix and its contributor doesn't provide one, the Lucille team may remove it in a later release.
 {{% /alert %}}
 
 ## How contributions differ from plugins
