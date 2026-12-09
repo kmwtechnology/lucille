@@ -62,6 +62,10 @@ public class APIIntegrationTest {
     Response status = client.target(url + "v1/config").request().get();
 
     assertEquals(401, status.getStatus());
+    assertEquals(MediaType.APPLICATION_JSON_TYPE, status.getMediaType());
+    Map<String, Object> body = status.readEntity(Map.class);
+    assertEquals(401, body.get("code"));
+    assertEquals("Credentials are required to access this resource.", body.get("message"));
   }
 
   @Test

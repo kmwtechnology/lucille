@@ -209,6 +209,16 @@ public class LucilleResourceTest {
   }
 
   @Test
+  public void testGetConfig_UnexpectedFailureIs500() {
+    RunnerManager mockManager = mock(RunnerManager.class);
+    when(mockManager.getConfig(anyString())).thenThrow(new RuntimeException("boom"));
+    Response response = new LucilleResource(mockManager).getConfig("any");
+    assertErrorBody(response, Status.INTERNAL_SERVER_ERROR);
+    // the internal message is logged, not returned
+    assertFalse(errorMessage(response).contains("boom"));
+  }
+
+  @Test
   public void testCreateConfig_AtCapacityIs409() throws Exception {
     RunnerManager mockManager = mock(RunnerManager.class);
     when(mockManager.createConfig(any())).thenThrow(new ConfigConflictException("RunnerManager has reached capacity"));

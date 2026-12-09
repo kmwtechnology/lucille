@@ -182,8 +182,8 @@ public class LucilleResource {
       }
       return Response.ok(config.root().unwrapped()).build();
     } catch (Exception e) {
-      return ResponseUtils.buildErrorResponse(Response.Status.INTERNAL_SERVER_ERROR,
-          "Error retrieving configuration: " + e.getMessage());
+      log.error("Unexpected error retrieving config {}", configId, e);
+      return ResponseUtils.buildErrorResponse(Response.Status.INTERNAL_SERVER_ERROR, "Error retrieving configuration.");
     }
   }
 
