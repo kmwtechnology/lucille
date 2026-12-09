@@ -44,6 +44,7 @@ public class WorkerIndexerPool {
   private final Config config;
   private final String pipelineName;
   private Integer numWorkers = null;
+  private final int indexerQueueCapacity;
   private boolean started = false;
   // whether stop() has run, which a second call does not repeat
   private boolean stopped = false;
@@ -65,6 +66,8 @@ public class WorkerIndexerPool {
     if (this.numWorkers == null) {
       this.numWorkers = ConfigUtils.getIntOrDefault(config, "worker.threads", DEFAULT_POOL_SIZE);
     }
+    // read here so that an invalid value fails before any pair is started
+    this.indexerQueueCapacity = WorkerIndexer.getIndexerQueueCapacity(config);
     this.logSeconds = ConfigUtils.getOrDefault(config, "log.intervalSecs", LogUtils.DEFAULT_LOG_SECONDS);
     this.idSet = idSet;
     warnAboutIgnoredWorkerSettings();
@@ -86,7 +89,8 @@ public class WorkerIndexerPool {
       throw new IllegalStateException("WorkerIndexerPool can be started at most once");
     }
     started = true;
-    log.info("Starting {} WorkerIndexer thread pairs for pipeline {}", numWorkers, pipelineName);
+    log.info("Starting {} WorkerIndexer thread pairs for pipeline {}, each with an indexer queue of up to {} documents",
+        numWorkers, pipelineName, indexerQueueCapacity);
 
     for (int i = 0; i < numWorkers; i++) {
       try {
@@ -239,6 +243,13 @@ public class WorkerIndexerPool {
 
   public int getNumWorkers() {
     return numWorkers;
+  }
+
+  /**
+   * @return The capacity of each pair's indexer queue, from {@code worker.indexerQueueCapacity}.
+   */
+  public int getIndexerQueueCapacity() {
+    return indexerQueueCapacity;
   }
 
   /**

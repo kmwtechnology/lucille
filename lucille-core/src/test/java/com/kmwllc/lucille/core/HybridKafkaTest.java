@@ -16,7 +16,6 @@ import com.kmwllc.lucille.core.spec.SpecBuilder;
 import com.kmwllc.lucille.message.HybridWorkerMessenger;
 import com.kmwllc.lucille.message.KafkaConsumerMetrics;
 import com.kmwllc.lucille.message.KafkaUtils;
-import com.kmwllc.lucille.message.LocalMessenger;
 import com.kmwllc.lucille.util.LogUtils;
 import com.kmwllc.lucille.util.CounterUtils;
 import com.kmwllc.lucille.util.RecordingLinkedBlockingQueue;
@@ -399,7 +398,9 @@ public class HybridKafkaTest {
 
   @Test
   public void testWorkerIndexerPool() throws Exception {
-    Config config = loadTestConfig("HybridKafkaTest/poolConfig.conf");
+    // a capacity other than the default, to check that each pair's queue is created with it
+    Config config = loadTestConfig("HybridKafkaTest/poolConfig.conf")
+        .withValue("worker.indexerQueueCapacity", ConfigValueFactory.fromAnyRef(500));
 
     String topicName = config.getString("kafka.sourceTopic");
 
@@ -410,6 +411,7 @@ public class HybridKafkaTest {
         new WorkerIndexerPool(config, "pipeline1", true, idSet);
 
     assertEquals(5, pool.getNumWorkers());
+    assertEquals(500, pool.getIndexerQueueCapacity());
 
     for (int i = 0; i < 500; i++) {
       sendDoc("doc" + i, topicName);
@@ -428,7 +430,7 @@ public class HybridKafkaTest {
     Gauge<?> queueGauge = metrics.getGauges().get(gaugeName);
     assertNotNull(queueGauge);
     // every document has been indexed, so every pair's indexer queue is empty
-    assertEquals(LocalMessenger.DEFAULT_QUEUE_CAPACITY, queueGauge.getValue());
+    assertEquals(500, queueGauge.getValue());
     assertTrue(metrics.timer("pipeline1" + KafkaConsumerMetrics.WORKER_POLL_TIME_SUFFIX).getCount() > 0);
     assertTrue(metrics.timer("pipeline1" + KafkaConsumerMetrics.WORKER_COMMIT_TIME_SUFFIX).getCount() > 0);
 

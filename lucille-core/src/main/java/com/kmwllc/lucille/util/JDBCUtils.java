@@ -8,6 +8,7 @@ import java.sql.SQLException;
 import java.sql.Types;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Map;
 
@@ -142,14 +143,20 @@ public class JDBCUtils {
           }
           break;
         case Types.TIMESTAMP:
+          // pgjdbc reports PostgreSQL timestamptz as TIMESTAMP and refuses to read it as LocalDateTime. timestamptz
+          // stores a UTC instant with no offset, so reading it as an Instant loses nothing.
+          if ("timestamptz".equalsIgnoreCase(columnTypeName(rs, columnIndex))) {
+            OffsetDateTime offsetDateTime = rs.getObject(columnIndex, OffsetDateTime.class);
+            if (offsetDateTime != null) {
+              doc.setOrAdd(fieldName, offsetDateTime.toInstant());
+            }
+            break;
+          }
           LocalDateTime timestamp = rs.getObject(columnIndex, LocalDateTime.class);
           if (timestamp != null) {
             doc.setOrAdd(fieldName, timestamp.toInstant(ZoneOffset.UTC));
           }
           break;
-        // case Types.TIMESTAMP_WITH_TIMEZONE:
-        // if TIMESTAMP_WITH_TIMEZONE = 2023-01-01T00:00:00-4, will be retrieved as 2023-01-01T04:00:00Z in getTimestamp()
-        // better not save it if it would be converted
         case Types.TIME:
           // a zone-less time of day round-trips losslessly as the driver's string form ("10:15:30")
           String timeStr = rs.getString(columnIndex);
