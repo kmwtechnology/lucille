@@ -166,3 +166,50 @@ numpy
   port: 25333
 }
 ```
+
+### Example (Docling)
+
+[Docling](https://github.com/docling-project/docling) is a Python library for layout-aware document parsing: its output keeps reading order, headings and table structure, and it OCRs pages with no text layer. It depends on PyTorch, so it needs ApplyExternalPython rather than ApplyPython. To send only PDFs to Docling, add a condition on the `file_extension` field from [ParseFilePath]({{< relref "docs/ingest-design/stages/parse_file_path" >}}).
+
+#### Python Script
+
+```python
+import threading
+from urllib.parse import unquote, urlparse
+from urllib.request import url2pathname
+
+converter = None
+init_lock = threading.Lock()
+
+def process_document(doc):
+    global converter
+    with init_lock:
+        if converter is None:
+            from docling.document_converter import DocumentConverter
+            converter = DocumentConverter()
+
+    path = doc["file_path"]
+    if path.startswith("file:"):
+        path = url2pathname(unquote(urlparse(path).path))
+
+    doc["docling_markdown"] = converter.convert(path).document.export_to_markdown()
+    return doc
+```
+
+#### Config Parameters
+
+```hocon
+{
+  name: "ApplyExternalPython-Docling"
+  class: "com.kmwllc.lucille.stage.ApplyExternalPython"
+
+  scriptPath: "src/main/resources/docling_extract.py"
+  requirementsPath: "src/main/resources/requirements.txt"
+
+  conditions: [
+    { fields: ["file_extension"], values: ["PDF"] }
+  ]
+}
+```
+
+The [Docling example](https://github.com/kmwtechnology/lucille/tree/main/lucille-examples/lucille-docling-example) adds table extraction and chunking.

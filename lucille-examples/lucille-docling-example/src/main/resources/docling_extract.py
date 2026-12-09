@@ -1,5 +1,5 @@
 """
-Layout-aware extraction with Docling, run by Lucille's ExternalPython stage.
+Layout-aware extraction with Docling, run by Lucille's ApplyExternalPython stage.
 
 Converts the file at the document's path and adds the Docling output, extracted tables and optionally
 HybridChunker chunks. Options, all environment variables:
@@ -18,12 +18,11 @@ Each enabled list field also gets a <field>_count field.
 """
 import os
 import re
+import threading
 from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
 
-from docling.document_converter import DocumentConverter
-
-# ExternalPython gives the script no stage config, so options come from the environment
+# ApplyExternalPython gives the script no stage config, so options come from the environment
 FILE_PATH_FIELD = os.environ.get("DOCLING_FILE_PATH_FIELD", "file_path")
 OUTPUT_FIELD = os.environ.get("DOCLING_OUTPUT_FIELD", "docling_markdown")
 OUTPUT_FORMAT = os.environ.get("DOCLING_OUTPUT_FORMAT", "markdown")
@@ -38,20 +37,30 @@ CHUNK_MAX_TOKENS = os.environ.get("DOCLING_CHUNK_MAX_TOKENS")
 if OUTPUT_FORMAT not in ("markdown", "text", "json"):
     raise ValueError(f"DOCLING_OUTPUT_FORMAT must be markdown, text or json, got '{OUTPUT_FORMAT}'")
 
-# loads layout/table models once; building one per document would dominate runtime
-converter = DocumentConverter()
-
-# only built when enabled: it downloads a HuggingFace tokenizer on first use
+# Docling is imported and built on the first document, not at load: Py4JRuntime allows the script 30s to start,
+# and importing torch plus downloading the tokenizer can exceed that on a fresh venv. Built once and shared;
+# per-document construction would dominate runtime.
+converter = None
 chunker = None
-if CHUNK:
-    from docling.chunking import HybridChunker
-    from docling_core.transforms.chunker.tokenizer.huggingface import HuggingFaceTokenizer
-    # max_tokens=None falls back to the model's own max_seq_length
-    tokenizer = HuggingFaceTokenizer.from_pretrained(
-        model_name=CHUNK_TOKENIZER,
-        max_tokens=int(CHUNK_MAX_TOKENS) if CHUNK_MAX_TOKENS else None,
-    )
-    chunker = HybridChunker(tokenizer=tokenizer)
+_init_lock = threading.Lock()
+
+
+def init_docling():
+    global converter, chunker
+    with _init_lock:
+        if converter is not None:
+            return
+        from docling.document_converter import DocumentConverter
+        if CHUNK:
+            from docling.chunking import HybridChunker
+            from docling_core.transforms.chunker.tokenizer.huggingface import HuggingFaceTokenizer
+            # max_tokens=None falls back to the model's own max_seq_length
+            tokenizer = HuggingFaceTokenizer.from_pretrained(
+                model_name=CHUNK_TOKENIZER,
+                max_tokens=int(CHUNK_MAX_TOKENS) if CHUNK_MAX_TOKENS else None,
+            )
+            chunker = HybridChunker(tokenizer=tokenizer)
+        converter = DocumentConverter()
 
 # "Crude oil ........ 71.85" style leaders; the chunker's triplets repeat the row label per cell, so on
 # statistical tables these roughly tripled the tokens per chunk
@@ -86,7 +95,7 @@ def extract_tables(dl_doc):
     return tables
 
 
-# kept as a nested field on the parent: ExternalPython ignores ___children, so chunks can't be emitted as child docs
+# a nested field on the parent: ApplyExternalPython ignores ___children, so chunks can't be emitted as child docs
 def chunk(dl_doc):
     chunks = []
     for i, c in enumerate(chunker.chunk(dl_doc=dl_doc)):
@@ -101,7 +110,7 @@ def chunk(dl_doc):
     return chunks
 
 
-# ExternalPython drops any field missing from the returned dict, so mutate and return the whole doc
+# ApplyExternalPython drops any field missing from the returned dict, so mutate and return the whole doc
 def process_document(doc):
     path = doc.get(FILE_PATH_FIELD)
     if not path:
@@ -112,6 +121,7 @@ def process_document(doc):
     if parsed.scheme == "file":
         path = url2pathname(unquote(parsed.path))
 
+    init_docling()
     # raises on conversion failure so Lucille marks the document failed rather than indexing it empty
     dl_doc = converter.convert(path).document
     strip_dot_leaders(dl_doc)
