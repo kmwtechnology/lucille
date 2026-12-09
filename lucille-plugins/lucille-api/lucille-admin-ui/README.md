@@ -64,6 +64,10 @@ with a self-signed certificate. `API_PROXY_INSECURE=true` skips certificate veri
 local development only. See [What changes when you run HTTPS](../README.md#what-changes-when-you-run-https).
 The proxy logic is in [`config/api-proxy.ts`](./config/api-proxy.ts).
 
+The defaults for both variables are in [`.env`](./.env). To change them without a shell variable, put
+your values in `.env.local` in this directory, which is git-ignored. A value set in the shell overrides
+both files.
+
 ## Check the packaged UI (optional)
 
 Normal UI work uses the dev server above and does not need this. Do it once if your change touches

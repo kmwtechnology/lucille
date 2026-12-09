@@ -216,9 +216,6 @@ java -jar target/lucille-api-plugin.jar server conf/https_api.yml
 **Docker**
 - The image exposes only 8080. Mount a keystore and an HTTPS config, set `DROPWIZARD_CONF` to it, and publish the port with `-p 8443:8443`.
 
-**Keystore**
-- Do not commit `conf/keystore.jks`. It contains a private key.
-
 #### Production HTTPS
 For a real deployment you want a CA-issued cert, the strict defaults turned back on, and secrets out of the YAML file.
 
