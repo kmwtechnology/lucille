@@ -25,12 +25,16 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.codahale.metrics.Histogram;
+import com.codahale.metrics.MetricRegistry;
+import com.codahale.metrics.SharedMetricRegistries;
 import com.kmwllc.lucille.core.Document;
 import com.kmwllc.lucille.core.Publisher;
 import com.kmwllc.lucille.core.PublisherImpl;
 import com.kmwllc.lucille.core.filehandler.FileHandler;
 import com.kmwllc.lucille.core.filehandler.JsonFileHandler;
 import com.kmwllc.lucille.message.TestMessenger;
+import com.kmwllc.lucille.util.LogUtils;
 import com.typesafe.config.Config;
 import com.typesafe.config.ConfigFactory;
 import java.io.BufferedInputStream;
@@ -49,6 +53,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.TreeSet;
 import java.util.stream.Stream;
@@ -93,6 +98,62 @@ public class S3StorageClientTest {
 
     // verify that the s3 client is closed
     verify(mockClient, times(1)).close();
+  }
+
+  @Test
+  public void testListingMetrics() throws Exception {
+    SharedMetricRegistries.clear();
+    TestMessenger messenger = new TestMessenger();
+    PublisherImpl publisher = new PublisherImpl(ConfigFactory.empty(), messenger, "run1", "pipeline1");
+
+    S3StorageClient s3StorageClient = new S3StorageClient(ConfigFactory.parseMap(Map.of(S3_REGION, "us-east-1")));
+    S3Client mockClient = mock(S3Client.class, RETURNS_DEEP_STUBS);
+    s3StorageClient.setS3ClientForTesting(mockClient);
+    ListObjectsV2Iterable response = mock(ListObjectsV2Iterable.class);
+    when(response.stream()).thenReturn(Stream.of(s3Page("a.txt"), s3Page("b.txt"), s3Page("c.txt")));
+    when(mockClient.listObjectsV2Paginator((ListObjectsV2Request) any())).thenReturn(response);
+
+    TraversalParams params = new TraversalParams(ConfigFactory.parseMap(Map.of("fileOptions", Map.of(GET_FILE_CONTENT, false),
+        "traversal", Map.of("listingMode", "hierarchical"))), URI.create("s3://bucket/"), "prefix-");
+    s3StorageClient.initializeForTesting();
+    s3StorageClient.traverse(publisher, params);
+
+    assertEquals(3, messenger.getDocsSentForProcessing().size());
+    MetricRegistry metrics = SharedMetricRegistries.getOrCreate(LogUtils.METRICS_REG);
+    assertEquals(3, metrics.timer("storageClient.s3.listTime").getCount());
+    Histogram pages = metrics.histogram("storageClient.s3.pagesPerDirectory");
+    assertEquals(1, pages.getCount());
+    assertEquals(3, pages.getSnapshot().getMax());
+  }
+
+  @Test
+  public void testListingMetricsCountOnlyConsumedPages() {
+    SharedMetricRegistries.clear();
+    S3StorageClient s3StorageClient = new S3StorageClient(ConfigFactory.parseMap(Map.of(S3_REGION, "us-east-1")));
+    S3Client mockClient = mock(S3Client.class, RETURNS_DEEP_STUBS);
+    s3StorageClient.setS3ClientForTesting(mockClient);
+    AtomicInteger fetched = new AtomicInteger();
+    ListObjectsV2Iterable response = mock(ListObjectsV2Iterable.class);
+    when(response.stream()).thenReturn(Stream.of(s3Page("a.txt"), s3Page("b.txt"), s3Page("c.txt")).peek(p -> fetched.incrementAndGet()));
+    when(mockClient.listObjectsV2Paginator((ListObjectsV2Request) any())).thenReturn(response);
+
+    TraversalParams params = new TraversalParams(ConfigFactory.empty(), URI.create("s3://bucket/"), "prefix-");
+    try (Stream<BaseStorageClient.ListingEntry> listing = s3StorageClient.listFlat("", params)) {
+      assertTrue(listing.findFirst().isPresent());
+    }
+
+    // the listing stays lazy, so stopping early (maxDocuments) doesn't request the remaining pages
+    assertEquals(1, fetched.get());
+    MetricRegistry metrics = SharedMetricRegistries.getOrCreate(LogUtils.METRICS_REG);
+    assertEquals(1, metrics.timer("storageClient.s3.listTime").getCount());
+    // one sample for a whole flat listing would skew the per-directory histogram
+    assertEquals(0, metrics.histogram("storageClient.s3.pagesPerDirectory").getCount());
+  }
+
+  private static ListObjectsV2Response s3Page(String key) {
+    return ListObjectsV2Response.builder()
+        .contents(S3Object.builder().key(key).size(1L).lastModified(Instant.ofEpochMilli(1)).build())
+        .build();
   }
 
   @Test

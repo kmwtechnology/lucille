@@ -4,6 +4,7 @@ import static com.kmwllc.lucille.connector.storageclient.StorageClientOptions.AZ
 import static com.kmwllc.lucille.connector.storageclient.StorageClientOptions.AZURE_ACCOUNT_NAME;
 import static com.kmwllc.lucille.connector.storageclient.StorageClientOptions.AZURE_CONNECTION_STRING;
 
+import com.azure.core.http.rest.PagedResponse;
 import com.azure.core.util.polling.LongRunningOperationStatus;
 import com.azure.core.util.polling.SyncPoller;
 import com.azure.storage.blob.BlobClient;
@@ -34,6 +35,7 @@ import org.slf4j.LoggerFactory;
 public class AzureStorageClient extends BaseStorageClient {
 
   private static final Logger log = LoggerFactory.getLogger(AzureStorageClient.class);
+  private static final ListingMetrics LISTING_METRICS = new ListingMetrics("azure");
   protected BlobServiceClient serviceClient;
 
   /**
@@ -92,18 +94,21 @@ public class AzureStorageClient extends BaseStorageClient {
 
   @Override
   protected Stream<ListingEntry> listDirectory(String prefix, TraversalParams params) {
-    return serviceClient.getBlobContainerClient(getBucketOrContainerName(params))
-        .listBlobsByHierarchy("/", listOptions(prefix), Duration.ofSeconds(10))
-        .stream()
+    return items(LISTING_METRICS.directoryPages(serviceClient.getBlobContainerClient(getBucketOrContainerName(params))
+        .listBlobsByHierarchy("/", listOptions(prefix), Duration.ofSeconds(10)).streamByPage()))
         .map(blob -> isPrefix(blob) ? ListingEntry.directory(blob.getName()) : fileEntry(blob, params));
   }
 
   @Override
   protected Stream<ListingEntry> listFlat(String prefix, TraversalParams params) {
-    return serviceClient.getBlobContainerClient(getBucketOrContainerName(params))
-        .listBlobs(listOptions(prefix), Duration.ofSeconds(10))
-        .stream()
+    return items(LISTING_METRICS.flatPages(serviceClient.getBlobContainerClient(getBucketOrContainerName(params))
+        .listBlobs(listOptions(prefix), Duration.ofSeconds(10)).streamByPage()))
         .map(blob -> fileEntry(blob, params));
+  }
+
+  // listed by page rather than stream(), so each page request can be timed
+  private static Stream<BlobItem> items(Stream<PagedResponse<BlobItem>> pages) {
+    return pages.flatMap(page -> page.getValue().stream());
   }
 
   private ListBlobsOptions listOptions(String prefix) {

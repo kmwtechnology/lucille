@@ -44,6 +44,8 @@ public class S3StorageClient extends BaseStorageClient {
   // S3 returns at most 1000 keys per LIST request, whatever larger value is asked for.
   private static final int DEFAULT_MAX_RESULTS_PER_PAGE = 1000;
 
+  private static final ListingMetrics LISTING_METRICS = new ListingMetrics("s3");
+
   protected S3Client s3;
 
   public S3StorageClient(Config s3CloudOptions) {
@@ -123,14 +125,15 @@ public class S3StorageClient extends BaseStorageClient {
   protected Stream<ListingEntry> listDirectory(String prefix, TraversalParams params) {
     ListObjectsV2Request request = listRequest(params, prefix).delimiter("/").build();
 
-    return s3.listObjectsV2Paginator(request).stream().flatMap(resp -> Stream.concat(
+    return LISTING_METRICS.directoryPages(s3.listObjectsV2Paginator(request).stream()).flatMap(resp -> Stream.concat(
         fileEntries(resp, params),
         resp.commonPrefixes().stream().map(cp -> ListingEntry.directory(cp.prefix()))));
   }
 
   @Override
   protected Stream<ListingEntry> listFlat(String prefix, TraversalParams params) {
-    return s3.listObjectsV2Paginator(listRequest(params, prefix).build()).stream().flatMap(resp -> fileEntries(resp, params));
+    return LISTING_METRICS.flatPages(s3.listObjectsV2Paginator(listRequest(params, prefix).build()).stream())
+        .flatMap(resp -> fileEntries(resp, params));
   }
 
   @Override
