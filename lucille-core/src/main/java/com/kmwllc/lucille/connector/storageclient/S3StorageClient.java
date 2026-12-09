@@ -44,8 +44,6 @@ public class S3StorageClient extends BaseStorageClient {
   // S3 returns at most 1000 keys per LIST request, whatever larger value is asked for.
   private static final int DEFAULT_MAX_RESULTS_PER_PAGE = 1000;
 
-  private static final ListingMetrics LISTING_METRICS = new ListingMetrics("s3");
-
   protected S3Client s3;
 
   public S3StorageClient(Config s3CloudOptions) {
@@ -88,24 +86,10 @@ public class S3StorageClient extends BaseStorageClient {
         builder = builder.credentialsProvider(StaticCredentialsProvider.create(awsCred));
       }
 
-      s3 = customizeClientBuilder(builder).build();
+      s3 = builder.build();
     } catch (Exception e) {
       throw new IOException("Error occurred building S3Client", e);
     }
-  }
-
-  /**
-   * Called with the builder once the configured region and credentials are set, just before the S3Client is built. Override
-   * it to set anything else the SDK supports, such as an endpoint override, retry policy or HTTP client. By default it
-   * returns the builder unchanged.
-   *
-   * <p><b>Unsupported:</b> this hook exposes AWS SDK types and may change in any release.
-   *
-   * @param builder The builder, with the region and credentials from the config already set.
-   * @return The builder to build the client from.
-   */
-  protected S3ClientBuilder customizeClientBuilder(S3ClientBuilder builder) {
-    return builder;
   }
 
   @Override
@@ -139,15 +123,14 @@ public class S3StorageClient extends BaseStorageClient {
   protected Stream<ListingEntry> listDirectory(String prefix, TraversalParams params) {
     ListObjectsV2Request request = listRequest(params, prefix).delimiter("/").build();
 
-    return LISTING_METRICS.pages(s3.listObjectsV2Paginator(request).stream()).flatMap(resp -> Stream.concat(
+    return s3.listObjectsV2Paginator(request).stream().flatMap(resp -> Stream.concat(
         fileEntries(resp, params),
         resp.commonPrefixes().stream().map(cp -> ListingEntry.directory(cp.prefix()))));
   }
 
   @Override
   protected Stream<ListingEntry> listFlat(String prefix, TraversalParams params) {
-    return LISTING_METRICS.pages(s3.listObjectsV2Paginator(listRequest(params, prefix).build()).stream())
-        .flatMap(resp -> fileEntries(resp, params));
+    return s3.listObjectsV2Paginator(listRequest(params, prefix).build()).stream().flatMap(resp -> fileEntries(resp, params));
   }
 
   @Override
@@ -163,22 +146,7 @@ public class S3StorageClient extends BaseStorageClient {
   }
 
   private Stream<ListingEntry> fileEntries(ListObjectsV2Response resp, TraversalParams params) {
-    return resp.contents().stream().map(obj -> ListingEntry.file(obj.key(), () -> createFileReference(obj, params)));
-  }
-
-  /**
-   * Builds the reference for an object found by a listing. Override it to return a subclass of {@link S3FileReference}
-   * that overrides <code>asDoc</code> or <code>decompressedFileAsDoc</code> to add or change document fields. Documents from
-   * file handlers and archive entries aren't built by the reference. Called from several threads when <code>threadsPerPath</code> is above 1.
-   *
-   * <p><b>Unsupported:</b> this hook exposes AWS SDK types and may change in any release.
-   *
-   * @param s3Obj The object, as returned by the listing.
-   * @param params Parameters for the traversal.
-   * @return The reference the traversal publishes the object through.
-   */
-  protected FileReference createFileReference(S3Object s3Obj, TraversalParams params) {
-    return new S3FileReference(s3Obj, params);
+    return resp.contents().stream().map(obj -> ListingEntry.file(obj.key(), () -> new S3FileReference(obj, params)));
   }
 
   private URI uriForDirectory(String prefix, TraversalParams params) {
@@ -236,14 +204,11 @@ public class S3StorageClient extends BaseStorageClient {
   }
 
 
-  /**
-   * The reference for an S3 object. See {@link #createFileReference(S3Object, TraversalParams)}.
-   */
-  protected class S3FileReference extends BaseFileReference {
+  private class S3FileReference extends BaseFileReference {
 
     private final S3Object s3Obj;
 
-    protected S3FileReference(S3Object s3Obj, TraversalParams params) {
+    public S3FileReference(S3Object s3Obj, TraversalParams params) {
       // These are inexpensive calls - information stored in the s3 object.
       // "null" for creation time - this isn't available in a S3Object
       super(getFullPathHelper(s3Obj, params), s3Obj.lastModified(), s3Obj.size(), null);

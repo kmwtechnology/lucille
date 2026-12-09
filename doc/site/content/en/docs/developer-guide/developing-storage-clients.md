@@ -130,19 +130,6 @@ The traversal reads `threadsPerPath` and `listingMode` from the connector's `tra
 
 To visit a single level without descending, call `traverseOneDirectory(prefix, publisher, params, stateMgr)`. It publishes the directory's files and returns its child directories.
 
-### Directory Hooks
-
-A hierarchical traversal calls two methods for each directory, both with a `DirectoryContext`. It holds the directory's URI (`getURI()`), its key as given to `listDirectory()` (`getPrefix()`), the `TraversalParams` (`getParams()`), and its depth below the start of the traversal (`getDepth()`, `0` for the start, which `isStart()` also reports). Neither hook is called for `listingMode: flat`, which sees no directories.
-
-| Method | Purpose |
-|---|---|
-| `onDirectory(DirectoryContext directory)` | Return `DirectoryVerdict.DESCEND` to list the directory, or `SKIP` to leave it and everything under it unvisited. Asked about each directory the traversal finds, after `pathsToSkip`, so it isn't asked about a skipped one. It's also asked about the start of the traversal when the path names a directory, meaning it's empty or ends in `/`. By default it calls the deprecated `onDirectory(URI, TraversalParams)`, which returns `DESCEND`. |
-| `afterDirectory(DirectoryContext directory)` | Called once the directory's own files have been published, before its child directories are asked about or listed. It covers the directory's own files only, not its subtree: with `threadsPerPath` above `1`, the subtree is listed on other threads. Called for every directory listed, including the start. Not called for a skipped directory, or for one whose listing was cut short by `maxDocuments` or a failure. Does nothing by default. |
-
-Both hooks are called from several threads when `threadsPerPath` is above `1`, and an exception from either fails the traversal.
-
-To check a URI against `pathsToSkip` with the rule the traversal uses, call `TraversalParams.isPathExcluded(uri)`. The match ignores a trailing `/` on either side, and covers only the directory itself, not what's under it.
-
 ### Document Limit
 
 The shared traversal honors `traversal.maxDocuments`: before starting each file, it checks `Publisher.numPublished()`, and once that reaches the limit it starts no new file and stops listing. Files already started are finished. A client that walks its storage another way, or implements `StorageClient` directly, rejects `maxDocuments` at startup, along with `threadsPerPath` above `1` and `listingMode`, so a setting is either honored or refused, never ignored.

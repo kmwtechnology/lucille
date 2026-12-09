@@ -22,8 +22,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.azure.core.http.rest.PagedIterable;
-import com.azure.core.http.rest.PagedResponse;
-import com.azure.core.http.rest.PagedResponseBase;
 import com.azure.core.util.polling.LongRunningOperationStatus;
 import com.azure.core.util.polling.PollResponse;
 import com.azure.core.util.polling.SyncPoller;
@@ -37,22 +35,17 @@ import com.azure.storage.blob.models.BlobItemProperties;
 import com.azure.storage.blob.models.ListBlobsOptions;
 import com.azure.storage.blob.specialized.BlobInputStream;
 import com.azure.storage.common.StorageSharedKeyCredential;
-import com.codahale.metrics.MetricRegistry;
-import com.codahale.metrics.SharedMetricRegistries;
-import com.codahale.metrics.Snapshot;
 import com.kmwllc.lucille.core.Document;
 import com.kmwllc.lucille.core.Publisher;
 import com.kmwllc.lucille.core.PublisherImpl;
 import com.kmwllc.lucille.core.filehandler.FileHandler;
 import com.kmwllc.lucille.core.filehandler.JsonFileHandler;
 import com.kmwllc.lucille.message.TestMessenger;
-import com.kmwllc.lucille.util.LogUtils;
 import com.typesafe.config.Config;
 import com.typesafe.config.ConfigFactory;
 import java.io.ByteArrayInputStream;
 import java.io.BufferedInputStream;
 import java.io.File;
-import java.io.IOException;
 import java.io.InputStream;
 import java.io.FileInputStream;
 import java.net.URI;
@@ -65,7 +58,6 @@ import java.util.Map;
 import java.util.TreeSet;
 import java.util.Set;
 import java.util.HashSet;
-import java.util.stream.Collectors;
 import java.util.HashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CyclicBarrier;
@@ -114,71 +106,6 @@ public class AzureStorageClientTest {
 
 
   @Test
-  public void testCustomizeClientBuilder() throws Exception {
-    BlobServiceClient customized = mock(BlobServiceClient.class);
-    BlobServiceClientBuilder replacement = mock(BlobServiceClientBuilder.class);
-    when(replacement.buildClient()).thenReturn(customized);
-    List<BlobServiceClientBuilder> received = new ArrayList<>();
-
-    AzureStorageClient azureStorageClient = new AzureStorageClient(ConfigFactory.parseMap(Map.of("connectionString", "connectionString"))) {
-      @Override
-      protected BlobServiceClientBuilder customizeClientBuilder(BlobServiceClientBuilder builder) {
-        // the config's settings are applied first
-        verify(builder).connectionString("connectionString");
-        received.add(builder);
-        return replacement;
-      }
-    };
-
-    try (MockedConstruction<BlobServiceClientBuilder> builder = Mockito.mockConstruction(BlobServiceClientBuilder.class)) {
-      azureStorageClient.start();
-      assertEquals(List.of(builder.constructed().get(0)), received);
-    }
-
-    assertEquals(customized, azureStorageClient.serviceClient);
-    azureStorageClient.stop();
-  }
-
-  @Test
-  public void testCreateFileReference() throws Exception {
-    TestMessenger messenger = new TestMessenger();
-    PublisherImpl publisher = new PublisherImpl(ConfigFactory.empty(), messenger, "run1", "pipeline1");
-
-    AzureStorageClient azureStorageClient = new AzureStorageClient(ConfigFactory.parseMap(Map.of("connectionString", "connectionString"))) {
-      @Override
-      protected FileReference createFileReference(BlobItem blobItem, TraversalParams params) {
-        return new AzureFileReference(blobItem, params) {
-          @Override
-          public Document asDoc(TraversalParams params) throws IOException {
-            Document doc = super.asDoc(params);
-            doc.setField("blob_name", blobItem.getName());
-            return doc;
-          }
-        };
-      }
-    };
-
-    BlobServiceClient mockServiceClient = mock(BlobServiceClient.class);
-    BlobContainerClient mockClient = mock(BlobContainerClient.class, RETURNS_DEEP_STUBS);
-    PagedIterable<BlobItem> pagedIterable = mock(PagedIterable.class);
-    when(pagedIterable.streamByPage()).thenReturn(onePage(getBlobItemStream()));
-    when(mockClient.listBlobsByHierarchy(any(), any(), any())).thenReturn(pagedIterable);
-    when(mockServiceClient.getBlobContainerClient(any())).thenReturn(mockClient);
-    azureStorageClient.setServiceClientForTesting(mockServiceClient);
-
-    TraversalParams params = new TraversalParams(ConfigFactory.parseMap(Map.of("fileOptions", Map.of(GET_FILE_CONTENT, false))),
-        URI.create("https://storagename.blob.core.windows.net/folder/"), "prefix-");
-    azureStorageClient.initializeForTesting();
-    azureStorageClient.traverse(publisher, params);
-
-    List<Document> documents = messenger.getDocsSentForProcessing();
-    assertEquals(4, documents.size());
-    for (Document doc : documents) {
-      assertEquals("https://storagename.blob.core.windows.net/folder/" + doc.getString("blob_name"), doc.getString(FILE_PATH));
-    }
-  }
-
-  @Test
   public void testPublishValidFiles() throws Exception {
     Config cloudOptions = ConfigFactory.parseMap(Map.of("connectionString", "connectionString"));
     TestMessenger messenger = new TestMessenger();
@@ -190,7 +117,7 @@ public class AzureStorageClientTest {
     BlobServiceClient mockServiceClient = mock(BlobServiceClient.class);
     BlobContainerClient mockClient = mock(BlobContainerClient.class, RETURNS_DEEP_STUBS);
     PagedIterable<BlobItem> pagedIterable = mock(PagedIterable.class);
-    when(pagedIterable.streamByPage()).thenReturn(onePage(getBlobItemStream()));
+    when(pagedIterable.stream()).thenReturn(getBlobItemStream());
     when(mockClient.listBlobsByHierarchy(any(), any(), any())).thenReturn(pagedIterable);
 
     when(mockServiceClient.getBlobContainerClient(any())).thenReturn(mockClient);
@@ -255,7 +182,7 @@ public class AzureStorageClientTest {
         .setLastModified(OffsetDateTime.ofInstant(Instant.ofEpochMilli(1), ZoneId.of("UTC")))
         .setContentLength(1L));
 
-    when(pagedIterable.streamByPage()).thenReturn(onePage(Stream.of(blobItem1)));
+    when(pagedIterable.stream()).thenReturn(Stream.of(blobItem1));
     when(mockClient.listBlobsByHierarchy(any(), any(), any())).thenReturn(pagedIterable);
 
     BlobServiceClient mockServiceClient = mock(BlobServiceClient.class);
@@ -292,10 +219,10 @@ public class AzureStorageClientTest {
 
     // Root level: blob1 (file), blob2 (virtual directory), blob3 (file, excluded), blob4 (file, excluded)
     PagedIterable<BlobItem> rootIterable = mock(PagedIterable.class);
-    when(rootIterable.streamByPage()).thenReturn(onePage(getBlobItemStreamWithDirectory()));
+    when(rootIterable.stream()).thenReturn(getBlobItemStreamWithDirectory());
     // blob2 is a virtual directory; with hierarchical traversal it triggers recursion — return empty
     PagedIterable<BlobItem> emptyIterable = mock(PagedIterable.class);
-    when(emptyIterable.streamByPage()).thenReturn(onePage(Stream.of()));
+    when(emptyIterable.stream()).thenReturn(Stream.of());
     when(mockClient.listBlobsByHierarchy(any(), any(), any()))
         .thenReturn(rootIterable)
         .thenReturn(emptyIterable);
@@ -336,7 +263,7 @@ public class AzureStorageClientTest {
 
     BlobContainerClient mockClient = mock(BlobContainerClient.class, RETURNS_DEEP_STUBS);
     PagedIterable<BlobItem> pagedIterable = mock(PagedIterable.class);
-    when(pagedIterable.streamByPage()).thenReturn(onePage(getJsonBlobItemStream()));
+    when(pagedIterable.stream()).thenReturn(getJsonBlobItemStream());
     when(mockClient.listBlobsByHierarchy(any(), any(), any())).thenReturn(pagedIterable);
 
     BlobServiceClient mockServiceClient = mock(BlobServiceClient.class);
@@ -384,7 +311,7 @@ public class AzureStorageClientTest {
 
     BlobContainerClient mockClient = mock(BlobContainerClient.class, RETURNS_DEEP_STUBS);
     PagedIterable<BlobItem> pagedIterable = mock(PagedIterable.class);
-    when(pagedIterable.streamByPage()).thenReturn(onePage(getCompressedAndArchivedBlobStream()));
+    when(pagedIterable.stream()).thenReturn(getCompressedAndArchivedBlobStream());
     when(mockClient.listBlobsByHierarchy(any(), any(), any())).thenReturn(pagedIterable);
 
     BlobServiceClient mockServiceClient = mock(BlobServiceClient.class);
@@ -502,7 +429,7 @@ public class AzureStorageClientTest {
     TraversalParams params = new TraversalParams(connectorConfig, URI.create("https://storagename.blob.core.windows.net/container/"), "");
 
     PagedIterable<BlobItem> pagedIterable = mock(PagedIterable.class);
-    when(pagedIterable.streamByPage()).thenReturn(onePage(getBlobItemStream()));
+    when(pagedIterable.stream()).thenReturn(getBlobItemStream());
 
     BlobContainerClient mockContainerClient = mock(BlobContainerClient.class, RETURNS_DEEP_STUBS);
     when(mockContainerClient.listBlobsByHierarchy(any(), any(), any())).thenReturn(pagedIterable);
@@ -556,7 +483,7 @@ public class AzureStorageClientTest {
     TraversalParams params = new TraversalParams(connectorConfig, URI.create("https://storagename.blob.core.windows.net/container/"), "");
 
     PagedIterable<BlobItem> pagedIterable = mock(PagedIterable.class);
-    when(pagedIterable.streamByPage()).thenReturn(onePage(getBlobItemStream()));
+    when(pagedIterable.stream()).thenReturn(getBlobItemStream());
 
     BlobContainerClient mockContainerClient = mock(BlobContainerClient.class, RETURNS_DEEP_STUBS);
     when(mockContainerClient.listBlobsByHierarchy(any(), any(), any())).thenReturn(pagedIterable);
@@ -637,7 +564,7 @@ public class AzureStorageClientTest {
 
     BlobContainerClient mockClient = mock(BlobContainerClient.class, RETURNS_DEEP_STUBS);
     PagedIterable<BlobItem> pagedIterable = mock(PagedIterable.class);
-    when(pagedIterable.streamByPage()).thenReturn(onePage(getBlobItemStreamWithCutoff()));
+    when(pagedIterable.stream()).thenReturn(getBlobItemStreamWithCutoff());
     when(mockClient.listBlobsByHierarchy(any(), any(), any())).thenReturn(pagedIterable);
 
     BlobServiceClient mockServiceClient = mock(BlobServiceClient.class);
@@ -754,7 +681,7 @@ public class AzureStorageClientTest {
       blobItem.setIsPrefix(false);
 
       PagedIterable<BlobItem> pagedIterable = mock(PagedIterable.class);
-      when(pagedIterable.streamByPage()).thenReturn(onePage(Stream.of(blobItem)));
+      when(pagedIterable.stream()).thenReturn(Stream.of(blobItem));
 
       BlobContainerClient mockContainerClient = mock(BlobContainerClient.class);
       when(mockContainerClient.listBlobsByHierarchy(any(), any(), any())).thenReturn(pagedIterable);
@@ -858,16 +785,6 @@ public class AzureStorageClientTest {
         .setContentLength(6L));
 
     return Stream.of(blobItem1, blobItem2, blobItem3, blobItem4, blobItem5, blobItem6);
-  }
-
-  // the client lists by page
-  private static Stream<PagedResponse<BlobItem>> onePage(Stream<BlobItem> items) {
-    return pagesOf(items.collect(Collectors.toList()));
-  }
-
-  @SafeVarargs
-  private static Stream<PagedResponse<BlobItem>> pagesOf(List<BlobItem>... pages) {
-    return Stream.of(pages).map(items -> new PagedResponseBase<Void, BlobItem>(null, 200, null, items, null, null));
   }
 
   private Stream<BlobItem> getBlobItemStream() {
@@ -1061,7 +978,7 @@ public class AzureStorageClientTest {
       }
       directories.forEach(directory -> items.add(fakeBlob(directory, true)));
       PagedIterable<BlobItem> iterable = mock(PagedIterable.class);
-      when(iterable.streamByPage()).thenReturn(onePage(items.stream()));
+      when(iterable.stream()).thenReturn(items.stream());
       return iterable;
     });
 
@@ -1069,7 +986,7 @@ public class AzureStorageClientTest {
       String prefix = ((ListBlobsOptions) inv.getArgument(0)).getPrefix();
       onList.accept("flat:" + prefix);
       PagedIterable<BlobItem> iterable = mock(PagedIterable.class);
-      when(iterable.streamByPage()).thenReturn(onePage(names.stream().filter(name -> name.startsWith(prefix)).map(name -> fakeBlob(name, false))));
+      when(iterable.stream()).thenReturn(names.stream().filter(name -> name.startsWith(prefix)).map(name -> fakeBlob(name, false)));
       return iterable;
     });
 
@@ -1118,41 +1035,6 @@ public class AzureStorageClientTest {
 
     assertEquals(publishedFromContainer(fakeContainer(NESTED_BLOBS, prefix -> { }), AZURE_ROOT, Map.of(), Map.of()), parallel);
     assertEquals(5, parallel.size());
-  }
-
-  @Test
-  @SuppressWarnings("unchecked")
-  public void testListingMetrics() throws Exception {
-    BlobContainerClient container = mock(BlobContainerClient.class);
-    // the root takes two pages and its directory one
-    when(container.listBlobsByHierarchy(any(), any(), any())).thenAnswer(inv -> {
-      String prefix = ((ListBlobsOptions) inv.getArgument(1)).getPrefix();
-      PagedIterable<BlobItem> iterable = mock(PagedIterable.class);
-      when(iterable.streamByPage()).thenReturn(prefix.isEmpty()
-          ? pagesOf(List.of(fakeBlob("a.txt", false)), List.of(fakeBlob("sub/", true)))
-          : pagesOf(List.of(fakeBlob("sub/b.txt", false))));
-      return iterable;
-    });
-    when(container.listBlobs(any(ListBlobsOptions.class), any())).thenAnswer(inv -> {
-      PagedIterable<BlobItem> iterable = mock(PagedIterable.class);
-      when(iterable.streamByPage()).thenReturn(pagesOf(List.of(fakeBlob("a.txt", false)), List.of(fakeBlob("sub/b.txt", false))));
-      return iterable;
-    });
-
-    SharedMetricRegistries.clear();
-    assertEquals(2, publishedFromContainer(container, AZURE_ROOT, Map.of(), Map.of()).size());
-    MetricRegistry metrics = SharedMetricRegistries.getOrCreate(LogUtils.METRICS_REG);
-    assertEquals(3, metrics.timer("storageClient.azure.listTime").getCount());
-    Snapshot pages = metrics.histogram("storageClient.azure.pagesPerDirectory").getSnapshot();
-    assertEquals(2, pages.size());
-    assertEquals(1, pages.getMin());
-    assertEquals(2, pages.getMax());
-
-    SharedMetricRegistries.clear();
-    assertEquals(2, publishedFromContainer(container, AZURE_ROOT, Map.of(), Map.of("listingMode", "flat")).size());
-    metrics = SharedMetricRegistries.getOrCreate(LogUtils.METRICS_REG);
-    assertEquals(2, metrics.timer("storageClient.azure.listTime").getCount());
-    assertEquals(1, metrics.histogram("storageClient.azure.pagesPerDirectory").getCount());
   }
 
   // a flat listing doesn't set BlobItem.isPrefix
@@ -1207,7 +1089,7 @@ public class AzureStorageClientTest {
 
     BlobContainerClient mockClient = mock(BlobContainerClient.class, RETURNS_DEEP_STUBS);
     PagedIterable<BlobItem> rootIterable = mock(PagedIterable.class);
-    when(rootIterable.streamByPage()).thenReturn(onePage(Stream.of(blob1, subdirBlob)));
+    when(rootIterable.stream()).thenReturn(Stream.of(blob1, subdirBlob));
     when(mockClient.listBlobsByHierarchy(any(), any(), any())).thenReturn(rootIterable);
 
     BlobServiceClient mockServiceClient = mock(BlobServiceClient.class);
@@ -1271,7 +1153,7 @@ public class AzureStorageClientTest {
         .setLastModified(OffsetDateTime.ofInstant(Instant.ofEpochMilli(1), ZoneId.of("UTC")))
         .setContentLength(1L));
 
-    when(pagedIterable.streamByPage()).thenReturn(onePage(Stream.of(broken, good)));
+    when(pagedIterable.stream()).thenReturn(Stream.of(broken, good));
     when(mockClient.listBlobsByHierarchy(any(), any(), any())).thenReturn(pagedIterable);
 
     BlobServiceClient mockServiceClient = mock(BlobServiceClient.class);
