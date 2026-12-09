@@ -1079,23 +1079,14 @@ public class FileConnectorTest {
 
   // with moveToAfterProcessing, an empty path is the normal state between runs, not a sign of a wrong path
   @Test
-  public void testEmptyDropFolderWithStateSucceeds() throws Exception {
+  public void testStateWithMoveToAfterProcessingFails() throws Exception {
     File inbox = tempFolder.newFolder("inbox");
     File done = tempFolder.newFolder("done");
-    Files.writeString(new File(inbox, "a.txt").toPath(), "a");
+    Config config = tombstoneConfig(inbox)
+        .withValue("fileOptions.moveToAfterProcessing", ConfigValueFactory.fromAnyRef(done.toURI().toString()));
 
-    try {
-      Config config = tombstoneConfig(inbox)
-          .withValue("fileOptions.moveToAfterProcessing", ConfigValueFactory.fromAnyRef(done.toURI().toString()));
-
-      assertEquals(1, runOnce(config, new TestMessenger()).size());
-      assertTrue(new File(done, "a.txt").exists());
-
-      // the inbox is now empty, and the run still succeeds
-      runOnce(config, new TestMessenger());
-    } finally {
-      FileUtils.deleteDirectory(STATE_DIR);
-    }
+    IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> new FileConnector(config));
+    assertTrue(e.getMessage(), e.getMessage().contains("can't be combined with state"));
   }
 
   @Test
