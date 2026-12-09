@@ -130,6 +130,19 @@ The traversal reads `threadsPerPath` and `listingMode` from the connector's `tra
 
 To visit a single level without descending, call `traverseOneDirectory(prefix, publisher, params, stateMgr)`. It publishes the directory's files and returns its child directories.
 
+### Directory Hooks
+
+A hierarchical traversal calls two methods for each directory, both with a `DirectoryContext`. It holds the directory's URI (`getURI()`), its key as given to `listDirectory()` (`getPrefix()`), the `TraversalParams` (`getParams()`), the traversal's `Publisher` (`getPublisher()`) and state tracker (`getStateTracker()`, `null` without state), and its depth below the start of the traversal (`getDepth()`, `0` for the start, which `isStart()` also reports). Neither hook is called for `listingMode: flat`, which sees no directories.
+
+| Method | Purpose |
+|---|---|
+| `onDirectory(DirectoryContext directory)` | Return `DirectoryVerdict.DESCEND` to list the directory, or `SKIP` to leave it and everything under it unvisited. Asked about each directory the traversal finds, after `pathsToSkip`, so it isn't asked about a skipped one. It's also asked about the start of the traversal when the path names a directory, meaning it's empty or ends in `/`. Returns `DESCEND` by default. |
+| `afterDirectory(DirectoryContext directory)` | Called once the directory's own files have been published, before its child directories are asked about or listed. It covers the directory's own files only, not its subtree: with `threadsPerPath` above `1`, the subtree is listed on other threads. Called for every directory listed, including the start. Not called for a skipped directory, or for one whose listing was cut short by `maxDocuments` or a failure. Does nothing by default. |
+
+Both hooks are called from several threads when `threadsPerPath` is above `1`, and an exception from either fails the traversal. A document a hook publishes counts toward `maxDocuments`, but with state enabled it isn't tracked, so it isn't tombstoned when it goes away, unless the hook also records it through the state tracker.
+
+To prune directories with the `filterOptions.excludes` patterns, call `TraversalParams.isPathExcluded(directory.getPrefix())` from `onDirectory`. It applies the same rule as for files: the whole path must match an `excludes` pattern, and `includes` aren't applied. The S3, Azure and Google clients match files on their key with its folder prefix, such as `folder/a.json`, so a directory's key, such as `folder/`, is matched the same way.
+
 ### Document Limit
 
 The shared traversal honors `traversal.maxDocuments`: before starting each file, it checks `Publisher.numPublished()`, and once that reaches the limit it starts no new file and stops listing. Files already started are finished. A client that walks its storage another way, or implements `StorageClient` directly, rejects `maxDocuments` at startup, along with `threadsPerPath` above `1` and `listingMode`, so a setting is either honored or refused, never ignored.

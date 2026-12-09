@@ -52,6 +52,7 @@ import com.typesafe.config.ConfigFactory;
 import java.io.ByteArrayInputStream;
 import java.io.BufferedInputStream;
 import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.FileInputStream;
 import java.net.URI;
@@ -112,6 +113,71 @@ public class AzureStorageClientTest {
     azureStorageClient.stop();
   }
 
+
+  @Test
+  public void testCustomizeClientBuilder() throws Exception {
+    BlobServiceClient customized = mock(BlobServiceClient.class);
+    BlobServiceClientBuilder replacement = mock(BlobServiceClientBuilder.class);
+    when(replacement.buildClient()).thenReturn(customized);
+    List<BlobServiceClientBuilder> received = new ArrayList<>();
+
+    AzureStorageClient azureStorageClient = new AzureStorageClient(ConfigFactory.parseMap(Map.of("connectionString", "connectionString"))) {
+      @Override
+      protected BlobServiceClientBuilder customizeClientBuilder(BlobServiceClientBuilder builder) {
+        // the config's settings are applied first
+        verify(builder).connectionString("connectionString");
+        received.add(builder);
+        return replacement;
+      }
+    };
+
+    try (MockedConstruction<BlobServiceClientBuilder> builder = Mockito.mockConstruction(BlobServiceClientBuilder.class)) {
+      azureStorageClient.start();
+      assertEquals(List.of(builder.constructed().get(0)), received);
+    }
+
+    assertEquals(customized, azureStorageClient.serviceClient);
+    azureStorageClient.stop();
+  }
+
+  @Test
+  public void testCreateFileReference() throws Exception {
+    TestMessenger messenger = new TestMessenger();
+    PublisherImpl publisher = new PublisherImpl(ConfigFactory.empty(), messenger, "run1", "pipeline1");
+
+    AzureStorageClient azureStorageClient = new AzureStorageClient(ConfigFactory.parseMap(Map.of("connectionString", "connectionString"))) {
+      @Override
+      protected FileReference createFileReference(BlobItem blobItem, TraversalParams params) {
+        return new AzureFileReference(blobItem, params) {
+          @Override
+          public Document asDoc(TraversalParams params) throws IOException {
+            Document doc = super.asDoc(params);
+            doc.setField("blob_name", getBlobItem().getName());
+            return doc;
+          }
+        };
+      }
+    };
+
+    BlobServiceClient mockServiceClient = mock(BlobServiceClient.class);
+    BlobContainerClient mockClient = mock(BlobContainerClient.class, RETURNS_DEEP_STUBS);
+    PagedIterable<BlobItem> pagedIterable = mock(PagedIterable.class);
+    when(pagedIterable.streamByPage()).thenReturn(onePage(getBlobItemStream()));
+    when(mockClient.listBlobsByHierarchy(any(), any(), any())).thenReturn(pagedIterable);
+    when(mockServiceClient.getBlobContainerClient(any())).thenReturn(mockClient);
+    azureStorageClient.setServiceClientForTesting(mockServiceClient);
+
+    TraversalParams params = new TraversalParams(ConfigFactory.parseMap(Map.of("fileOptions", Map.of(GET_FILE_CONTENT, false))),
+        URI.create("https://storagename.blob.core.windows.net/folder/"), "prefix-");
+    azureStorageClient.initializeForTesting();
+    azureStorageClient.traverse(publisher, params);
+
+    List<Document> documents = messenger.getDocsSentForProcessing();
+    assertEquals(4, documents.size());
+    for (Document doc : documents) {
+      assertEquals("https://storagename.blob.core.windows.net/folder/" + doc.getString("blob_name"), doc.getString(FILE_PATH));
+    }
+  }
 
   @Test
   public void testPublishValidFiles() throws Exception {

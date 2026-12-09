@@ -41,6 +41,7 @@ import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.time.Instant;
@@ -101,6 +102,28 @@ public class S3StorageClientTest {
   }
 
   @Test
+  public void testCustomizeClientBuilder() throws Exception {
+    URI endpoint = URI.create("http://localhost:9000");
+    Config cloudOptions = ConfigFactory.parseMap(Map.of(S3_REGION, "eu-west-1"));
+
+    S3StorageClient s3StorageClient = new S3StorageClient(cloudOptions) {
+      @Override
+      protected S3ClientBuilder customizeClientBuilder(S3ClientBuilder builder) {
+        return builder.endpointOverride(endpoint);
+      }
+    };
+
+    s3StorageClient.start();
+    try {
+      // the config's region is kept alongside the customization
+      assertEquals(Region.EU_WEST_1, s3StorageClient.s3.serviceClientConfiguration().region());
+      assertEquals(endpoint, s3StorageClient.s3.serviceClientConfiguration().endpointOverride().orElseThrow());
+    } finally {
+      s3StorageClient.stop();
+    }
+  }
+
+  @Test
   public void testListingMetrics() throws Exception {
     SharedMetricRegistries.clear();
     TestMessenger messenger = new TestMessenger();
@@ -154,6 +177,46 @@ public class S3StorageClientTest {
     return ListObjectsV2Response.builder()
         .contents(S3Object.builder().key(key).size(1L).lastModified(Instant.ofEpochMilli(1)).build())
         .build();
+  }
+
+  @Test
+  public void testCreateFileReference() throws Exception {
+    TestMessenger messenger = new TestMessenger();
+    PublisherImpl publisher = new PublisherImpl(ConfigFactory.empty(), messenger, "run1", "pipeline1");
+
+    S3StorageClient s3StorageClient = new S3StorageClient(ConfigFactory.parseMap(Map.of(S3_REGION, "us-east-1"))) {
+      @Override
+      protected FileReference createFileReference(S3Object s3Obj, TraversalParams params) {
+        return new S3FileReference(s3Obj, params) {
+          @Override
+          public Document asDoc(TraversalParams params) throws IOException {
+            Document doc = super.asDoc(params);
+            doc.setField("s3_key", getS3Object().key());
+            return doc;
+          }
+        };
+      }
+    };
+
+    S3Client mockClient = mock(S3Client.class, RETURNS_DEEP_STUBS);
+    s3StorageClient.setS3ClientForTesting(mockClient);
+    ListObjectsV2Iterable response = mock(ListObjectsV2Iterable.class);
+    ListObjectsV2Response page = mock(ListObjectsV2Response.class);
+    when(page.contents()).thenReturn(getMockedS3Objects());
+    when(page.commonPrefixes()).thenReturn(List.of());
+    when(response.stream()).thenReturn(Stream.of(page));
+    when(mockClient.listObjectsV2Paginator((ListObjectsV2Request) any())).thenReturn(response);
+
+    TraversalParams params = new TraversalParams(ConfigFactory.parseMap(Map.of("fileOptions", Map.of(GET_FILE_CONTENT, false))),
+        URI.create("s3://bucket/"), "prefix-");
+    s3StorageClient.initializeForTesting();
+    s3StorageClient.traverse(publisher, params);
+
+    List<Document> documents = messenger.getDocsSentForProcessing();
+    assertEquals(4, documents.size());
+    for (Document doc : documents) {
+      assertEquals("s3://bucket/" + doc.getString("s3_key"), doc.getString(FILE_PATH));
+    }
   }
 
   @Test

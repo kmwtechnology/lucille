@@ -88,10 +88,24 @@ public class S3StorageClient extends BaseStorageClient {
         builder = builder.credentialsProvider(StaticCredentialsProvider.create(awsCred));
       }
 
-      s3 = builder.build();
+      s3 = customizeClientBuilder(builder).build();
     } catch (Exception e) {
       throw new IOException("Error occurred building S3Client", e);
     }
+  }
+
+  /**
+   * Called with the builder once the configured region and credentials are set, just before the S3Client is built. Override
+   * it to set anything else the SDK supports, such as an endpoint override, retry policy or HTTP client. By default it
+   * returns the builder unchanged.
+   *
+   * <p><b>Unsupported:</b> this hook exposes AWS SDK types and may change in any release.
+   *
+   * @param builder The builder, with the region and credentials from the config already set.
+   * @return The builder to build the client from.
+   */
+  protected S3ClientBuilder customizeClientBuilder(S3ClientBuilder builder) {
+    return builder;
   }
 
   @Override
@@ -149,7 +163,25 @@ public class S3StorageClient extends BaseStorageClient {
   }
 
   private Stream<ListingEntry> fileEntries(ListObjectsV2Response resp, TraversalParams params) {
-    return resp.contents().stream().map(obj -> ListingEntry.file(obj.key(), () -> new S3FileReference(obj, params)));
+    return resp.contents().stream().map(obj -> ListingEntry.file(obj.key(), () -> createFileReference(obj, params)));
+  }
+
+  /**
+   * Builds the reference for an object found by a listing. Override it to return a subclass of {@link S3FileReference}
+   * that overrides <code>asDoc</code> or <code>decompressedFileAsDoc</code> to add or change document fields. Documents from
+   * file handlers and archive entries aren't built by the reference. Called from several threads when <code>threadsPerPath</code> is above 1.
+   *
+   * <p>Don't change the document id. The state key and the tombstone's id both come from <code>getFullPath()</code>, so a
+   * document with another id is never matched by the tombstone sent when its object is deleted. Other fields are safe to change.
+   *
+   * <p><b>Unsupported:</b> this hook exposes AWS SDK types and may change in any release.
+   *
+   * @param s3Obj The object, as returned by the listing.
+   * @param params Parameters for the traversal.
+   * @return The reference the traversal publishes the object through.
+   */
+  protected FileReference createFileReference(S3Object s3Obj, TraversalParams params) {
+    return new S3FileReference(s3Obj, params);
   }
 
   private URI uriForDirectory(String prefix, TraversalParams params) {
@@ -207,16 +239,26 @@ public class S3StorageClient extends BaseStorageClient {
   }
 
 
-  private class S3FileReference extends BaseFileReference {
+  /**
+   * The reference for an S3 object. See {@link #createFileReference(S3Object, TraversalParams)}.
+   */
+  protected class S3FileReference extends BaseFileReference {
 
     private final S3Object s3Obj;
 
-    public S3FileReference(S3Object s3Obj, TraversalParams params) {
+    protected S3FileReference(S3Object s3Obj, TraversalParams params) {
       // These are inexpensive calls - information stored in the s3 object.
       // "null" for creation time - this isn't available in a S3Object
       super(getFullPathHelper(s3Obj, params), s3Obj.lastModified(), s3Obj.size(), null);
 
       this.s3Obj = s3Obj;
+    }
+
+    /**
+     * @return The object as returned by the listing.
+     */
+    protected S3Object getS3Object() {
+      return s3Obj;
     }
 
     @Override
