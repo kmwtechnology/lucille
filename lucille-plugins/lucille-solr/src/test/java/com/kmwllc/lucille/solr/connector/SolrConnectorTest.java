@@ -312,10 +312,50 @@ public class SolrConnectorTest {
 
   @Test
   public void testIncludeChildrenAddsParentFilterAndChildTransformer() throws Exception {
-    SolrParams sent = paramsSent(ConfigFactory.empty().withValue("readChildrenAsNested", ConfigValueFactory.fromAnyRef(true)));
+    SolrParams sent = paramsSent(nested().withValue("solrParams.fl", ConfigValueFactory.fromAnyRef("*,score")));
     // the user's filters are kept, with the parents-only filter after them
     assertEquals(List.of("devId:[5 TO 20]", "date:today", "-_nest_path_:*"), List.of(sent.getParams("fq")));
-    assertEquals(List.of("date", "devId", "id", "name", "category", "[child limit=-1]"), List.of(sent.getParams("fl")));
+    assertEquals(List.of("*,score", "[child limit=-1]"), List.of(sent.getParams("fl")));
+  }
+
+  @Test
+  public void testIncludeChildrenRejectsFlWithoutStar() {
+    // execute.conf's fl lists fields; Solr would drop the child labels from it and return no children
+    Config config = ConfigFactory.parseResourcesAnySyntax("SolrConnectorTest/execute.conf")
+        .withValue("readChildrenAsNested", ConfigValueFactory.fromAnyRef(true));
+    Exception e = assertThrows(IllegalArgumentException.class, () -> new SolrConnector(config, mock(SolrClient.class)));
+    assertTrue(e.getMessage(), e.getMessage().contains("must contain \"*\""));
+  }
+
+  @Test
+  public void testIncludeChildrenRejectsChildFlWithoutId() {
+    for (String child : List.of("[child fl=sku,qty]", "[child fl='sku qty' limit=3]", "[child limit=3 fl=\"sku\"]")) {
+      Config config = nested()
+          .withValue("solrParams.fl", ConfigValueFactory.fromAnyRef(List.of("*", child)))
+          .withFallback(ConfigFactory.parseResourcesAnySyntax("SolrConnectorTest/execute.conf"));
+      Exception e = assertThrows(child, IllegalArgumentException.class, () -> new SolrConnector(config, mock(SolrClient.class)));
+      assertTrue(e.getMessage(), e.getMessage().contains("must contain \"id\" or \"*\""));
+    }
+  }
+
+  @Test
+  public void testIncludeChildrenAcceptsChildFlWithIdOrStar() throws Exception {
+    for (String child : List.of("[child fl=id,sku]", "[child fl='sku id']", "[child fl=*]", "[child limit=3]")) {
+      // with its own [child], fl need not contain * (the labels must then be named in it)
+      List<String> fl = List.of("id,name,items", child);
+      SolrParams sent = paramsSent(nested().withValue("solrParams.fl", ConfigValueFactory.fromAnyRef(fl)));
+      assertEquals(fl, List.of(sent.getParams("fl")));
+    }
+  }
+
+  @Test
+  public void testChildFlMustContainTheConfiguredIdField() {
+    Config config = nested()
+        .withValue("idField", ConfigValueFactory.fromAnyRef("key"))
+        .withValue("solrParams.fl", ConfigValueFactory.fromAnyRef(List.of("*", "[child fl=id,sku]")))
+        .withFallback(ConfigFactory.parseResourcesAnySyntax("SolrConnectorTest/execute.conf"));
+    Exception e = assertThrows(IllegalArgumentException.class, () -> new SolrConnector(config, mock(SolrClient.class)));
+    assertTrue(e.getMessage(), e.getMessage().contains("\"key\""));
   }
 
   @Test
@@ -332,8 +372,7 @@ public class SolrConnectorTest {
 
   @Test
   public void testIncludeChildrenKeepsUsersChildTransformer() throws Exception {
-    Config config = ConfigFactory.empty()
-        .withValue("readChildrenAsNested", ConfigValueFactory.fromAnyRef(true))
+    Config config = nested()
         .withValue("solrParams.fl", ConfigValueFactory.fromAnyRef(List.of("*", "[child childFilter=sku:A* limit=3]")))
         .withFallback(ConfigFactory.parseResourcesAnySyntax("SolrConnectorTest/execute.conf"));
     SolrParams sent = paramsSent(config);
@@ -378,7 +417,7 @@ public class SolrConnectorTest {
     // an anonymous child, as [child] returns it without _nest_path_
     order.addChildDocument(note);
 
-    Document doc = publishOne(ConfigFactory.empty().withValue("readChildrenAsNested", ConfigValueFactory.fromAnyRef(true)), order);
+    Document doc = publishOne(nested(), order);
 
     assertEquals("Acme", doc.getString("customer"));
     // the children are not left behind as field values, and Solr's nesting fields are not copied
@@ -410,8 +449,7 @@ public class SolrConnectorTest {
     parent.setField(Document.ID_FIELD, "p1");
     parent.setField("items", child);
 
-    Config config = ConfigFactory.empty()
-        .withValue("readChildrenAsNested", ConfigValueFactory.fromAnyRef(true))
+    Config config = nested()
         .withValue("docIdPrefix", ConfigValueFactory.fromAnyRef("solr_"))
         .withFallback(lowercase(true));
     Document doc = publishOne(config, parent);
@@ -444,29 +482,33 @@ public class SolrConnectorTest {
     parent.setField(Document.ID_FIELD, "p1");
     parent.setField("items", List.of(badChild, noIdChild, goodChild));
 
-    Document doc = publishOne(ConfigFactory.empty().withValue("readChildrenAsNested", ConfigValueFactory.fromAnyRef(true)), parent);
+    Document doc = publishOne(nested(), parent);
 
     assertEquals(List.of("c2"), doc.getChildren().stream().map(Document::getId).toList());
   }
 
   @Test
-  public void testChildrenReadWithoutIncludeChildren() throws Exception {
-    // a [child] the user put in solrParams: its children are read as children, not turned into strings
+  public void testChildrenNotReadWithoutIncludeChildren() throws Exception {
+    // a [child] the user put in solrParams, such as [child fl=sku]: its children keep their string form, as before
+    // readChildrenAsNested, even when they have no id
     SolrDocument child = new SolrDocument();
-    child.setField(Document.ID_FIELD, "c1");
-    child.setField("_root_", "p1");
+    child.setField("sku", "A100");
+
+    SolrDocument anonymous = new SolrDocument();
+    anonymous.setField(Document.ID_FIELD, "c2");
 
     SolrDocument parent = new SolrDocument();
     parent.setField(Document.ID_FIELD, "p1");
     parent.setField("_root_", "p1");
     parent.setField("items", List.of(child));
+    parent.addChildDocument(anonymous);
 
     Document doc = publishOne(ConfigFactory.empty(), parent);
 
-    assertFalse(doc.has("items"));
+    assertEquals(List.of(child.toString()), doc.getStringList("items"));
     // without the flag, Solr's nesting fields are copied as any other field
     assertEquals("p1", doc.getString("_root_"));
-    assertEquals(List.of("c1"), doc.getChildren().stream().map(Document::getId).toList());
+    assertFalse(doc.hasChildren());
   }
 
   @Test
@@ -475,7 +517,7 @@ public class SolrConnectorTest {
     solrDoc.setField(Document.ID_FIELD, "p1");
     solrDoc.setField("name", "n1");
 
-    Document doc = publishOne(ConfigFactory.empty().withValue("readChildrenAsNested", ConfigValueFactory.fromAnyRef(true)), solrDoc);
+    Document doc = publishOne(nested(), solrDoc);
     assertFalse(doc.hasChildren());
     assertEquals("n1", doc.getString("name"));
   }
@@ -521,6 +563,13 @@ public class SolrConnectorTest {
     solrDoc.setField(Document.SKIP_FIELD, "yes");
     solrDoc.setField("name", "n1");
     return solrDoc;
+  }
+
+  // readChildrenAsNested, with fl = * so the connector accepts it
+  private static Config nested() {
+    return ConfigFactory.empty()
+        .withValue("readChildrenAsNested", ConfigValueFactory.fromAnyRef(true))
+        .withValue("solrParams.fl", ConfigValueFactory.fromAnyRef(List.of("*")));
   }
 
   private static Config lowercase(boolean lowercaseFields) {

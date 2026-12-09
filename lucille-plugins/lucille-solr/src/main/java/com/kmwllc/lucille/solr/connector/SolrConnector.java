@@ -36,6 +36,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -66,12 +68,17 @@ import java.util.stream.Collectors;
  * published as top-level Documents. Solr's <code>_root_</code>, <code>_nest_path_</code> and
  * <code>_nest_parent_</code> fields are not copied onto Documents.
  * <ul>
+ *   <li>A set fl must contain <code>*</code>, or the connector will not start. Solr applies the top-level fl to
+ *   children too: from a narrower fl it drops the child labels (e.g. "items"), so no children come back. To use a
+ *   narrower fl, give your own <code>[child]</code> in fl; fl must then name the child labels and every child field
+ *   wanted, including idField.</li>
  *   <li>Child labels are not kept. Solr groups children under field names (e.g. "items", "notes"); Lucille holds all of
  *   a parent's children in one unnamed list, so the field name each child came from is lost.</li>
  *   <li>Children get the same treatment as parents: idField, docIdPrefix, lowercaseFields and reserved names apply. A
  *   child whose id is null or blank is skipped, with its own children; its parent is still published.</li>
  *   <li>If fl already contains <code>[child]</code>, it is left as given, so it may set its own childFilter, fl or
- *   limit; childLimit is then ignored. Schemas without <code>_nest_path_</code> need both parentFilter and a
+ *   limit; childLimit is then ignored. Its fl, if set, must contain idField or <code>*</code>, or the connector will
+ *   not start. Schemas without <code>_nest_path_</code> need both parentFilter and a
  *   <code>[child parentFilter=...]</code> in fl.</li>
  *   <li>On a schema with <code>_nest_path_</code>, Solr returns only labelled children. Anonymous children, such as
  *   the SolrIndexer writes, have no <code>_nest_path_</code>: they are not returned under their parent, and the default
@@ -81,8 +88,8 @@ import java.util.stream.Collectors;
  *   level deep; grandchildren are not sent. So a collection with <code>_nest_path_</code> that the SolrIndexer
  *   wrote children to cannot have those children read back.</li>
  * </ul>
- * <p>Child documents returned by a <code>[child]</code> in solrParams are read as children even when readChildrenAsNested is
- * false; the flag only sets up the query.
+ * <p>When readChildrenAsNested is false, child documents returned by a <code>[child]</code> in solrParams are not read
+ * as children: each is kept as its string form under its label, and anonymous children are dropped.
  */
 public class SolrConnector extends AbstractConnector {
 
@@ -107,6 +114,10 @@ public class SolrConnector extends AbstractConnector {
   // fields Solr uses to track nesting, not copied onto Documents when readChildrenAsNested is set
   private static final Set<String> NEST_FIELDS = Set.of("_root_", "_nest_path_", "_nest_parent_");
   private static final String DEFAULT_PARENT_FILTER = "-_nest_path_:*";
+  private static final Pattern CHILD_TRANSFORMER = Pattern.compile("\\[child([^\\]]*)\\]");
+  // fl inside [child ...]: quoted, or up to the next space
+  private static final Pattern CHILD_FL = Pattern.compile("\\bfl=(?:'([^']*)'|\"([^\"]*)\"|(\\S+))");
+  private static final Pattern FL_SEPARATOR = Pattern.compile("[,\\s]+");
 
   public static final Spec SPEC = SpecBuilder.connector()
       .requiredParent("solr", SolrUtils.SOLR_PARENT_SPEC)
@@ -151,6 +162,46 @@ public class SolrConnector extends AbstractConnector {
         this.solrParams.put(e.getKey(), Collections.singletonList((String) rawValues));
       } else if (e.getValue().valueType().equals(ConfigValueType.NUMBER)) {
         this.solrParams.put(e.getKey(), Collections.singletonList(String.valueOf(rawValues)));
+      }
+    }
+
+    if (readChildrenAsNested) {
+      checkFlForChildren(solrParams.get("fl"));
+    }
+  }
+
+  // Solr returns no children for a fl without * (it drops the labels they sit under), and children with no id for a
+  // [child fl=...] without the id field; both would publish parents with no children, so fail here instead
+  private void checkFlForChildren(List<String> fl) {
+    if (fl == null || fl.isEmpty()) {
+      return;
+    }
+    List<String> childTransformers = new ArrayList<>();
+    for (String entry : fl) {
+      Matcher m = CHILD_TRANSFORMER.matcher(entry);
+      while (m.find()) {
+        childTransformers.add(m.group(1));
+      }
+    }
+
+    if (childTransformers.isEmpty()) {
+      if (fl.stream().flatMap(FL_SEPARATOR::splitAsStream).noneMatch("*"::equals)) {
+        throw new IllegalArgumentException("With readChildrenAsNested, solrParams.fl must contain \"*\", or Solr returns "
+            + "no children. To use a narrower fl, give your own [child] in it and name the child labels and child fields. fl: "
+            + fl);
+      }
+      return;
+    }
+
+    for (String params : childTransformers) {
+      Matcher m = CHILD_FL.matcher(params);
+      if (!m.find()) {
+        continue;
+      }
+      String childFl = m.group(1) != null ? m.group(1) : m.group(2) != null ? m.group(2) : m.group(3);
+      if (FL_SEPARATOR.splitAsStream(childFl).noneMatch(f -> f.equals("*") || f.equals(idField))) {
+        throw new IllegalArgumentException("With readChildrenAsNested, the fl of [child" + params + "] must contain \""
+            + idField + "\" or \"*\", or every child is skipped for having no id.");
       }
     }
   }
@@ -279,7 +330,7 @@ public class SolrConnector extends AbstractConnector {
       // under. They become children; the label is not kept
       List<Object> values = new ArrayList<>();
       for (Object value : solrDoc.getFieldValues(fieldName)) {
-        if (value instanceof SolrDocument child) {
+        if (readChildrenAsNested && value instanceof SolrDocument child) {
           children.add(child);
         } else {
           values.add(value);
@@ -291,7 +342,7 @@ public class SolrConnector extends AbstractConnector {
     }
 
     // anonymous children (no _nest_path_ in the schema)
-    if (solrDoc.hasChildDocuments()) {
+    if (readChildrenAsNested && solrDoc.hasChildDocuments()) {
       children.addAll(solrDoc.getChildDocuments());
     }
 

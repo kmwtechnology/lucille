@@ -62,7 +62,7 @@ connectors: [
 | `postActions` | List\<String\> | No | Solr update requests to send after the query (see below). |
 | `useXml` | Boolean | No | If `true`, sends action requests as XML instead of JSON. Default: `false`. |
 | `lowercaseFields` | Boolean | No | If `true`, lowercases each field name before setting it on the Document (see [Document Fields](#document-fields)). Default: `false`. |
-| `readChildrenAsNested` | Boolean | No | If `true`, reads nested (block-join) child documents into Lucille children (see [Nested Documents](#nested-documents)). Default: `false`. |
+| `readChildrenAsNested` | Boolean | No | If `true`, reads nested (block-join) child documents into Lucille children (see [Nested Documents](#nested-documents)). A set `solrParams.fl` must then contain `*`, unless it has its own `[child]`. Default: `false`. |
 | `parentFilter` | String | No | With `readChildrenAsNested`, the filter query that selects parent documents. Default: `-_nest_path_:*`, which needs a schema with the `_nest_path_` field. |
 | `childLimit` | Integer | No | With `readChildrenAsNested`, the most children returned for each parent. Default: `-1` (no limit). Solr's own default is 10. |
 
@@ -98,6 +98,8 @@ With `readChildrenAsNested: true`, each parent's nested child documents are read
 - It adds `parentFilter` as a filter query, so only parents are returned at the top level. Without it, children also match the query and would be published as separate Documents.
 - It adds `[child limit={childLimit}]` to `fl` (after `*` when `fl` is not set), so Solr returns each parent's children with it.
 
+If you set `fl`, it must contain `*`, or the connector will not start (see `fl` below).
+
 ```hocon
 connectors: [
   {
@@ -123,8 +125,9 @@ Children are read like parents: `idField`, `docIdPrefix`, `lowercaseFields` and 
 Things to know:
 
 - **Child labels are not kept.** Solr groups children under field names (for example `items` and `notes`). A Lucille Document holds all its children in one unnamed list, so the name each child came from is lost.
-- **`fl` applies to children.** `[child]` returns the fields named in `fl`, so a narrow `fl` such as `id,title` narrows the children's fields too.
-- **Your own `[child]` is kept.** If `fl` already contains `[child ...]`, it is left as given, so it can set its own `childFilter`, `fl` or `limit`; `childLimit` is then ignored. Children returned by a `[child]` in `solrParams` are read as children even when `readChildrenAsNested` is `false`.
+- **`fl` must contain `*`.** Solr applies the top-level `fl` to children as well as parents. A narrower `fl`, such as `id,title`, drops the field names the children sit under, so no children come back. The connector therefore will not start with a set `fl` that lacks `*`, unless `fl` has your own `[child]` (next item).
+- **Your own `[child]` is kept.** If `fl` already contains `[child ...]`, it is left as given, so it can set its own `childFilter`, `fl` or `limit`; `childLimit` is then ignored. Its `fl`, if set, must contain `idField` or `*`, or the connector will not start, since every child would be skipped for having no ID. With your own `[child]`, the top-level `fl` may be narrower than `*`, but it must name the child field names and every child field you want, including `idField`. For example, `fl: ["id,customer,items,sku", "[child fl=id,sku]"]` returns parents with `id` and `customer`, and children under `items` with `id` and `sku`.
+- **Without `readChildrenAsNested`,** children are not read, even if `fl` has a `[child]`. A child that Solr returns under a field name is copied as its string form, like any other value Lucille cannot hold, and anonymous children are dropped.
 - **Schemas without `_nest_path_`** need a `parentFilter` that only parents match (for example `doc_type:order`), and a `[child parentFilter=doc_type:order]` in `fl`.
 - **Anonymous children on a nested schema cannot be read.** On a schema with `_nest_path_`, Solr returns only children indexed under a field name. Children indexed without one, as the Solr Indexer writes them, are not returned with their parent, and the default `parentFilter` lets them through as separate top-level Documents.
 - **Reading back what Lucille wrote.** The Solr Indexer sends a Document's children as anonymous child documents, one level deep. So Solr → Lucille → Solr works, but the children cannot then be read back from that second collection with this connector if its schema has `_nest_path_`, and grandchildren are not sent at all.
