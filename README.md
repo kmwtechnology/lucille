@@ -1,48 +1,49 @@
 # Lucille
 
-Lucille is a production-grade Search ETL solution.
+A production-grade Search ETL framework for getting data into search engines and vector databases.
 
-Search ETL is a category of ETL problem where data must be extracted from a source system, transformed, and loaded into a _search engine_.
+[![Java CI with Maven](https://github.com/kmwtechnology/lucille/actions/workflows/maven.yml/badge.svg?branch=main)](https://github.com/kmwtechnology/lucille/actions/workflows/maven.yml)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![Maven Central](https://img.shields.io/maven-central/v/com.kmwllc/lucille-core)](https://central.sonatype.com/artifact/com.kmwllc/lucille-core)
 
-A Search ETL solution must speak the language of search: it must represent data in the form of search-engine-ready Documents, it must know how to _enrich_ Documents to support common search use cases, and it must follow best practices for interacting with search engines including support for batching, routing, and versioning.
+**[📖 Documentation](https://kmwtechnology.github.io/lucille/docs/)**
 
-To be production-grade, a search ETL solution must be scalable, reliable, and easy to use. It should support parallel Document processing, it should be observable, it should be easy to configure, it should have extensive test coverage, and it should have been hardened through multiple challenging real-world deployments.
+## What It Is
 
-Lucille handles all of these things so you don't have to. Lucille helps you get your data into Lucene-based search engines like Apache Solr, Elasticsearch, or OpenSearch as well as vector-based search engines like Pinecone and Weaviate, and it helps you keep that search engine content up-to-date as your backend data changes. Lucille does this in a way that scales as your data volume grows, and in a way that's easy to evolve as your data transformation requirements become more complex. Lucille implements search best practices so you can stay focused on your data itself and what you want to do with it.
+Lucille is a production-grade, open-source Java framework for enterprise search ETL: it reads data from source systems, enriches it through a configurable pipeline, and delivers search-ready documents to Apache Solr, Elasticsearch, OpenSearch or any other destination you write an indexer for. A pipeline is one configuration file, which you can validate before anything runs, that combines a connector (files on local disk, S3, Azure or Google Cloud Storage, databases, Kafka and more), any of over 60 stages (text extraction, OCR, entity recognition, chunking, embeddings, scripting) and an indexer for your search engine. Every one of these is an extension point: connectors, stages, indexers and file handlers are Java classes built on a documented API, so your own components plug in alongside the built-in ones. The same pipeline runs in a single JVM on a laptop or across Kafka-connected workers as your data grows.
 
-## Installation
+Lucille takes care of the parts of search ingestion that are hard to get right. On the processing side, it runs expensive enrichment in parallel across large datasets, applies backpressure between components, and isolates and reports failures per document, whether they occur in a stage, in the indexer or in a worker. On the search engine side, it handles routing, versioning, deletes, parent-child documents and per-document results from bulk requests, and it maximizes indexing throughput with batches sized by document count or bytes, several bulk requests in flight at once while writes to the same document stay in order, and retries with backoff when the engine pushes back. In a batch run it tracks every document, including children created mid-pipeline, to a final state, so the run ends with an exact count of what succeeded, failed or was dropped.
 
-To use Lucille you will need a Java development environment with Java 21 or later and a recent version of Maven. Start by cloning the repository:
+Lucille is backed by about 2,000 automated tests and nightly smoke tests, and KMW Technology has developed it since 2021 and hardened it on client production deployments.
 
-`git clone https://github.com/kmwtechnology/lucille.git`
+See [Why Lucille](https://kmwtechnology.github.io/lucille/docs/getting-started/why-lucille/) for more.
 
-At the top level of the project, run:
+## Quick Start
 
-`mvn clean install`
+Prerequisites: Java 21+ (JDK) and Maven 3.6.3+.
 
-## Getting Started
+```bash
+git clone https://github.com/kmwtechnology/lucille.git
+cd lucille
+mvn clean install
+```
 
-Lucille includes a few examples in the `lucille-examples` module to help you get started.
+Then follow [Installation](https://kmwtechnology.github.io/lucille/docs/getting-started/installation/) and [Your First Pipeline](https://kmwtechnology.github.io/lucille/docs/getting-started/your-first-pipeline/).
 
-To see how to ingest the contents of a local CSV file into an instance of Apache Solr, refer to `lucille-examples/simple-csv-solr-example`.
+## Where to Go Next
 
-To run this example, start an instance of Apache Solr on port 8983 and create a collection called `quickstart`. For more information about how to use Solr, see the [Apache Solr Reference Guide](https://solr.apache.org/guide/solr/latest/getting-started/introduction.html)).
+- [Architecture](https://kmwtechnology.github.io/lucille/docs/architecture/): core concepts and how the pieces fit together.
+- [Ingest Designer Guide](https://kmwtechnology.github.io/lucille/docs/ingest-design/): configs, connectors, stages, indexers, and cookbooks.
+- [Component Developer Guide](https://kmwtechnology.github.io/lucille/docs/developer-guide/): building your own components.
+- [Operations Guide](https://kmwtechnology.github.io/lucille/docs/operations/): deployment, Docker Compose and Kubernetes, tuning, and troubleshooting.
+- [FAQ](https://kmwtechnology.github.io/lucille/docs/faq/) and [Releases](https://kmwtechnology.github.io/lucille/docs/releases/).
 
-Go to `lucille-examples/lucille-simple-csv-solr-example` in your working copy of Lucille and run:
+## Contributing
 
-`mvn clean install`
+See the [Contributor Guide](https://kmwtechnology.github.io/lucille/docs/contributing/).
 
-`./scripts/run_ingest.sh`
+## License and Maintainers
 
-This script executes Lucille with a configuration file named `simple-csv-solr-example.conf` that tells Lucille to read a CSV of top songs and send each row as a document to Solr.
+Lucille is licensed under the [Apache License 2.0](LICENSE).
 
-Run a commit with `openSearcher=true` on your `quickstart` collection to make the documents visible. Go to your Solr admin dashboard, execute a `*:*` query and you should see the songs from the source file now visible as Solr documents.
-
----
-
-## More Information
-
-The Lucille project is developed and maintained by KMW Technology ([kmwllc.com](https://kmwllc.com/)).
-For more information regarding Lucille, please [contact us](https://kmwllc.com/index.php/contact-us/).
-
-For documentation, setup information, and configuration reference, please visit the Lucille [documentation site](https://kmwtechnology.github.io/lucille/docs/).
+Lucille is developed and maintained by [KMW Technology](https://kmwllc.com/). For questions, please [contact us](https://kmwllc.com/index.php/contact-us/).

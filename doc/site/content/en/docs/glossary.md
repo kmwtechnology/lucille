@@ -144,7 +144,7 @@ Manages a pool of Worker threads within a single JVM. Includes a watcher thread 
 ## Reliability Concepts
 
 **Backpressure**
-A mechanism that prevents a fast Connector from overwhelming downstream components. In local mode: bounded queue capacity (`publisher.queueCapacity`). In distributed mode: `publisher.maxPendingDocs` blocks `publish()` when too many documents are in flight.
+A mechanism that prevents a fast Connector from overwhelming downstream components. In local mode: bounded queue capacity (`publisher.queueCapacity`). In Kafka modes with a Runner: `publisher.maxPendingDocs` blocks `publish()` when too many documents are in flight. In a WorkerIndexer: bounded queue capacity between each worker thread and its Indexer (`worker.indexerQueueCapacity`).
 
 **Poison Pill**
 A document that repeatedly causes a Worker process to crash (e.g., due to a bug in third-party code triggered by malformed input). Detected by a `RetryCounter` backed by ZooKeeper or Redis. After exceeding `worker.maxRetries`, the document is routed to the dead letter queue.
@@ -216,10 +216,10 @@ The average time (ms/doc) to process a single document through all pipeline stag
 The average time (ms/doc) for the search engine to accept a batch, normalized by batch size (total batch time / number of documents in batch).
 
 **WorkerWatcherExecutorService**
-A daemon thread started by the WorkerPool that logs periodic pipeline statistics, detects stuck workers, and emits heartbeats for Kubernetes liveness probes.
+A daemon thread started by the WorkerPool that logs periodic pipeline statistics, detects stuck workers, and emits heartbeats for Kubernetes liveness probes. A WorkerIndexer has no watcher, so it has no stuck-worker detection and no heartbeat.
 
 **Heartbeat**
-A periodic log message written to a dedicated logger (`com.kmwllc.lucille.core.Heartbeat`) that Kubernetes liveness probes can monitor. Enabled via `worker.enableHeartbeat`.
+A periodic log message written to a dedicated logger (`com.kmwllc.lucille.core.Heartbeat`) that Kubernetes liveness probes can monitor. Enabled via `worker.enableHeartbeat`. Not written by a WorkerIndexer, where the setting has no effect.
 
 ---
 

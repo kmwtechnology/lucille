@@ -125,7 +125,7 @@ If you're contributing to Lucille or developing new components that will be part
 To build and run Lucille from source, you need:
 
 * **Java 21+ JDK** (not just a JRE)
-* **Maven** (recent version)
+* **Maven 3.6.3+** (3.9.x recommended)
 
 ## Java Setup (JDK 21+ Required)
 
@@ -178,7 +178,9 @@ export PATH="$JAVA_HOME/bin:$PATH"
 mvn -v
 ```
 
-You should see a recent Maven version and your Java home. If `mvn` is not found, install Maven using **one** of the options below.
+You should see **Maven 3.6.3** or newer (3.9.x recommended) and your Java home. If `mvn` is not found, or reports an older version, install Maven using **one** of the options below.
+
+Lucille doesn't check the Maven version itself, but several plugins in its build require Maven 3.6.3 or newer. On older versions the build fails with a plugin error saying it `requires Maven version 3.6.3`.
 
 ### Install Options
 

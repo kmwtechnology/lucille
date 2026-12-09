@@ -319,7 +319,7 @@ Three distinct latency measurements appear in the periodic logs:
 
 ### What does "Waiting on {N} docs" mean?
 
-This is the Publisher's pending count — documents that have been published but haven't yet reached a terminal state (indexed, failed, or dropped). If this number stays constant while the connector is still running, it means `maxPendingDocs` backpressure is active and the connector is blocked waiting for downstream components to catch up.
+This is the Publisher's pending count — documents that have been published but haven't yet reached a terminal state (indexed, failed, or dropped). If this number stays constant while the connector is still running, it means backpressure is active (`maxPendingDocs`, or `queueCapacity` in local mode) and the connector is blocked waiting for downstream components to catch up.
 
 ### If the run is not complete yet, what are we waiting for?
 

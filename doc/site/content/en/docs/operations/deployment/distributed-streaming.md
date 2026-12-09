@@ -67,7 +67,7 @@ Note: pattern matching applies to `WorkerIndexer` only. A standalone `Worker` al
 Streaming mode uses the same pipeline and Kafka configuration as distributed batch mode, with two differences:
 
 - **No `connectors` block** — external producers push documents to the Kafka source topic.
-- **No Publisher** — there is no run boundary and no completion accounting.
+- **No Publisher** — there is no run boundary and no completion accounting. `publisher.maxPendingDocs` and `publisher.queueCapacity` have no effect. A `WorkerIndexer` bounds its in-memory queues with `worker.indexerQueueCapacity` instead; see [Backpressure and Queue Sizing]({{< relref "docs/operations/deployment/production-operations#backpressure-and-queue-sizing" >}}).
 
 Streaming deployments usually set `worker.maxRetries`, which enables the fail topic. When it is enabled, the fail topic (`{pipeline}_fail`, or `kafka.failTopic`) must exist before a `Worker` or `WorkerIndexer` starts, unless the broker auto-creates topics: each checks for it at startup and does not start without it. See [Kafka Topic Setup]({{< relref "docs/operations/deployment/distributed-batch#kafka-topic-setup" >}}).
 

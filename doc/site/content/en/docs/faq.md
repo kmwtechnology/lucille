@@ -201,7 +201,7 @@ Put initialization in `start()`, not in `processDocument()`. `start()` is called
 
 **Lucille is running out of memory.**
 
-Set `-Xmx` explicitly — Lucille will otherwise use all available JVM heap. In local mode, set `publisher.queueCapacity` to bound the number of in-flight documents. In distributed mode, set `publisher.maxPendingDocs`. See [Memory Sizing]({{< relref "docs/operations/deployment" >}}).
+Set `-Xmx` explicitly — Lucille will otherwise use all available JVM heap. In local mode, lower `publisher.queueCapacity` to bound the number of in-flight documents; `publisher.maxPendingDocs` is not needed there. For a `WorkerIndexer`, lower `worker.indexerQueueCapacity`. In Kafka modes with a Runner, set `publisher.maxPendingDocs` to keep the Connector from getting far ahead of the Workers. See [Backpressure and Queue Sizing]({{< relref "docs/operations/deployment/production-operations#backpressure-and-queue-sizing" >}}).
 
 **How do I report a bug or request a feature?**
 

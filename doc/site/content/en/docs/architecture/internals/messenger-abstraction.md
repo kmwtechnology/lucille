@@ -88,7 +88,7 @@ The data flow:
 
 All polls use a 50ms timeout (`POLL_TIMEOUT_MS`) to allow polling loops to check termination conditions.
 
-Queue capacity is configurable via `publisher.queueCapacity` (default: 10,000). The `put()` calls will block if the queue is full, providing natural backpressure.
+Queue capacity is configurable via `publisher.queueCapacity` (default: 10,000), which only `LocalMessenger` reads. The `put()` calls will block if the queue is full, providing natural backpressure.
 
 Key simplifications in local mode:
 - `commitPendingDocOffsets()` is a no-op (no offsets to commit)
@@ -179,7 +179,7 @@ On a consumer-group rebalance the tracker's rebalance listener first runs the In
 
 ## HybridWorkerMessenger: Kafka In, Memory Out
 
-The hybrid mode reads from Kafka but writes to an in-memory queue shared with a co-located Indexer. The worker's messenger commits the source offsets itself, from the Indexer's reports:
+The hybrid mode reads from Kafka but writes to an in-memory queue shared with a co-located Indexer. Each worker thread in a `WorkerIndexer` has its own Indexer and its own queue, sized by `worker.indexerQueueCapacity` (default: 10,000). The worker's messenger commits the source offsets itself, from the Indexer's reports:
 
 ```java
 public class HybridWorkerMessenger implements WorkerMessenger {

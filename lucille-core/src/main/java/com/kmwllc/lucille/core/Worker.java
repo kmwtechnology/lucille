@@ -50,7 +50,7 @@ class Worker implements Runnable {
 
   public static final Spec SPEC = SpecBuilder.withoutDefaults()
       .optionalString("pipeline")
-      .optionalNumber("threads", "maxProcessingSecs", "maxRetries")
+      .optionalNumber("threads", "maxProcessingSecs", "maxRetries", "indexerQueueCapacity")
       .optionalBoolean("exitOnTimeout", "enableHeartbeat", "sendFailedDocsToTopic")
       .optionalParent("retryCounter", SpecBuilder.withoutDefaults().optionalString("class").build()).build();
 
