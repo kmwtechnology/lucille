@@ -46,7 +46,9 @@ import org.slf4j.LoggerFactory;
  * children into multi-valued fields.
  *
  * <p>Column values are converted by {@link JDBCUtils}: SQL NULLs are skipped, and a column of an unsupported SQL
- * type fails the run (cast it in SQL or list it in <code>ignoreColumns</code>).
+ * type fails the run (cast it in SQL or list it in <code>ignoreColumns</code>), as does any error reading a column
+ * value. A PostgreSQL <code>timestamptz</code> becomes an Instant; TIMESTAMP WITH TIME ZONE on other databases is
+ * unsupported because an Instant would drop its offset.
  *
  * <p> Config Parameters:
  * <ul>
@@ -57,7 +59,8 @@ import org.slf4j.LoggerFactory;
  *   <li>sql (String): SQL statement to query the database</li>
  *   <li>idField (String): column whose value becomes the document id (and the join key when otherSqls is set)</li>
  *   <li>fetchSize (Integer, Optional): JDBC fetch size hint applied to every query. Drivers differ: MySQL needs
- *   Integer.MIN_VALUE to stream instead of buffering the whole result set; some drivers ignore the hint.</li>
+ *   Integer.MIN_VALUE to stream instead of buffering the whole result set; on PostgreSQL any positive value streams,
+ *   and the connector turns auto-commit off for the queries (preSql and postSql still commit on their own).</li>
  *   <li>preSql (String, Optional): statement run before sql, e.g. INSERT, DELETE, UPDATE or DDL. Failures are logged and do not stop the run.</li>
  *   <li>postSql (String, Optional): statement run after sql, with the same semantics as preSql.</li>
  *   <li>otherSqls (List&lt;String&gt;, Optional): additional SELECT statements whose rows are attached as children, as described above</li>
@@ -186,9 +189,15 @@ public class DatabaseConnector extends AbstractConnector {
     List<ResultSet> otherResults = null;
     Connection connection = null;
     Statement statement = null;
+    boolean restoreAutoCommit = false;
     try {
       connection = createConnectionWithRetries();
       runSql(connection, preSql);
+      // after preSql, so that it still commits on its own
+      if (needsTransactionToStream(connection)) {
+        connection.setAutoCommit(false);
+        restoreAutoCommit = true;
+      }
 
       log.info("Running primary sql");
       statement = connection.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY);
@@ -241,16 +250,8 @@ public class DatabaseConnector extends AbstractConnector {
                 String.format("Field name \"%s\" is reserved, please rename it or add it to the ignore list", fieldName));
           }
 
-          try {
-            // skips SQL NULLs; throws UnsupportedSqlTypeException for column types that cannot be represented
-            JDBCUtils.parseResultToDoc(doc, rs, fieldName, i);
-          } catch(JDBCUtils.UnsupportedSqlTypeException e) {
-            // an unsupported column type is a misconfiguration: fail the run rather than drop the field
-            throw e;
-          } catch(SQLException e) {
-            // other per-column read errors leave the field off the document
-            log.warn("Error encountered while processing resultSet", e);
-          }
+          // skips SQL NULLs; an unsupported type or a failed read fails the run rather than dropping the field
+          parseColumn(doc, rs, fieldName, i);
         }
         if (!otherResults.isEmpty()) {
           Object joinId = rs.getObject(idColumn);
@@ -315,7 +316,21 @@ public class DatabaseConnector extends AbstractConnector {
         }
       }
     }
+    if (restoreAutoCommit) {
+      // also commits the read transaction; postSql must not run inside it, or its changes are lost on close()
+      try {
+        connection.setAutoCommit(true);
+      } catch (SQLException e) {
+        throw new ConnectorException("Unable to restore auto-commit before postSql", e);
+      }
+    }
     runSql(connection, postSql);
+  }
+
+  // pgjdbc ignores the fetch size and reads the whole result set into memory unless auto-commit is off.
+  private boolean needsTransactionToStream(Connection connection) throws SQLException {
+    return fetchSize != null && fetchSize > 0
+        && "PostgreSQL".equals(connection.getMetaData().getDatabaseProductName());
   }
 
   /**
@@ -377,12 +392,21 @@ public class DatabaseConnector extends AbstractConnector {
       // columns2 is in column order (see getColumnNames), so index i corresponds to column i + 1
       for (int i = 0; i < columns2.length; i++) {
         // same type handling as the primary result set (nulls skipped, unsupported types fail the run)
-        JDBCUtils.parseResultToDoc(child, rs2, columns2[i].trim(), i + 1);
+        parseColumn(child, rs2, columns2[i].trim(), i + 1);
       }
       doc.addChild(child);
       if (!rs2.next()) {
         return nextChildIndex;
       }
+    }
+  }
+
+  private void parseColumn(Document doc, ResultSet rs, String fieldName, int columnIndex) throws ConnectorException {
+    try {
+      JDBCUtils.parseResultToDoc(doc, rs, fieldName, columnIndex);
+    } catch (SQLException e) {
+      throw new ConnectorException(String.format("Unable to read column %s for document %s: %s",
+          fieldName, doc.getId(), e.getMessage()), e);
     }
   }
 
@@ -397,6 +421,10 @@ public class DatabaseConnector extends AbstractConnector {
         connection = createConnectionWithRetries();
       } catch (ClassNotFoundException e) {
         throw new SQLException("Database driver could not be loaded: " + driver, e);
+      }
+      // read-only; the transaction ends when close() closes the connection
+      if (needsTransactionToStream(connection)) {
+        connection.setAutoCommit(false);
       }
       Statement state2 = connection.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY);
       if (fetchSize != null) {

@@ -9,7 +9,7 @@ description: Configuration reference for the Database Indexer, which writes docu
 
 Config block: `indexer.database { ... }`
 
-The Database Indexer runs a parameterized SQL statement for each document. The statement is yours, so database-specific behavior, such as an upsert or a cast to a JSON or vector type, is written in SQL. Any database with a JDBC driver works. The driver is not bundled: put its jar on the classpath, as for the [Database Connector]({{< relref "docs/ingest-design/connectors/database_connector" >}}).
+The Database Indexer runs a parameterized SQL statement for each document. The statement is yours, so database-specific behavior, such as an upsert or a cast to a JSON or vector type, is written in SQL. Any database with a JDBC driver works. The `lucille-all` Docker image includes the drivers marked in [Common JDBC Drivers]({{< relref "docs/ingest-design/connectors/database_connector#common-jdbc-drivers" >}}); for any other database, put its driver jar on the classpath.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|

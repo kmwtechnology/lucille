@@ -149,7 +149,7 @@ public class QueryDatabase extends Stage {
         while (result.next()) {
           // parse result into document
           // can throw SQL Exception if column cannot be found or resultSet is closed
-          // will not add to document if fieldValue is null or if field value is unsupported type
+          // a null value is skipped; an unsupported type or a failed read throws, failing the document
           JDBCUtils.parseResultToDoc(doc, result, fieldMapping);
         }
       }

@@ -3,7 +3,6 @@ package com.kmwllc.lucille.core;
 import com.kmwllc.lucille.indexer.IndexerFactory;
 import com.kmwllc.lucille.message.HybridIndexerMessenger;
 import com.kmwllc.lucille.message.HybridWorkerMessenger;
-import com.kmwllc.lucille.message.LocalMessenger;
 import com.kmwllc.lucille.util.ThreadNameUtils;
 import com.typesafe.config.Config;
 import org.slf4j.Logger;
@@ -29,6 +28,12 @@ import java.util.concurrent.TimeUnit;
 public class WorkerIndexer {
 
   private static final Logger log = LoggerFactory.getLogger(WorkerIndexer.class);
+
+  /**
+   * Default for {@code worker.indexerQueueCapacity}: the most documents each pair's in-memory queue holds between its
+   * Worker and its Indexer.
+   */
+  public static final int DEFAULT_INDEXER_QUEUE_CAPACITY = 10000;
 
   // how long stop() waits for the worker between clearing the queue
   private static final long WORKER_JOIN_INTERVAL_MS = 100;
@@ -67,11 +72,28 @@ public class WorkerIndexer {
   }
 
 
+  /**
+   * Reads {@code worker.indexerQueueCapacity}: the most documents the in-memory queue between a pair's Worker and its
+   * Indexer holds, defaulting to {@value #DEFAULT_INDEXER_QUEUE_CAPACITY}. A Worker that finds the queue full waits for
+   * its Indexer. Every pair has its own queue, so a WorkerIndexer process can hold up to {@code worker.threads} times
+   * this many documents. Documents in a queue come from Kafka records whose offsets are not yet committed, so a smaller
+   * queue also means fewer records are redelivered after a crash or a rebalance.
+   *
+   * @param config The config to read.
+   * @return The capacity of each pair's indexer queue.
+   * @throws IllegalArgumentException If the setting is less than 1.
+   */
+  static int getIndexerQueueCapacity(Config config) {
+    int capacity = ConfigUtils.getIntOrDefault(config, "worker.indexerQueueCapacity", DEFAULT_INDEXER_QUEUE_CAPACITY);
+    if (capacity < 1) {
+      throw new IllegalArgumentException("worker.indexerQueueCapacity must be at least 1, but is " + capacity + ".");
+    }
+    return capacity;
+  }
+
   public void start(Config config, String pipelineName, boolean bypassSearchEngine, Set<String> idSet) throws Exception {
 
-    // TODO: make queue capacity configurable
-    LinkedBlockingQueue<Document> pipelineDest =
-        new LinkedBlockingQueue<>(LocalMessenger.DEFAULT_QUEUE_CAPACITY);
+    LinkedBlockingQueue<Document> pipelineDest = new LinkedBlockingQueue<>(getIndexerQueueCapacity(config));
 
     start(config, pipelineName, pipelineDest, bypassSearchEngine, idSet);
   }

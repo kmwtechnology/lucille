@@ -17,6 +17,7 @@ lucille (root aggregator)
 ├── lucille-core            # the framework itself: Runner, Worker, Indexer, Pipeline, Document, Stages, Connectors
 ├── lucille-plugins/        # optional modules with heavy or specialized dependencies
 │                           #   (tika, pinecone, weaviate, jlama, parquet, ocr, video, entity-extraction, api)
+├── lucille-contrib/        # community-contributed modules that KMW does not commit to maintaining
 └── lucille-examples/       # runnable example projects demonstrating common ingestion patterns (not published to Maven Central)
 ```
 
@@ -126,6 +127,33 @@ A new plugin needs to be registered in these places:
 - **`lucille-bom/pom.xml`**: add a `<dependency>` entry so consumers who import the BOM can declare the plugin without a version.
 - **`lucille-all/pom.xml`**: add it if the plugin should ship in the batteries-included `lucille-all` image. Skip it for plugins that should stay opt-in.
 
+### lucille-contrib
+
+An aggregator POM for community contributions: modules written by people outside the core team that KMW has reviewed and merged, but has not committed to maintaining long term. A contrib module is built the same way as a plugin. It has `lucille-core` as a `provided` dependency, produces its own JAR, is published to Maven Central, and is built and tested with every Lucille build, using the tests its contributor provides.
+
+**Plugins vs. contrib:** The difference is who maintains the module, not how it is built.
+
+| | `lucille-plugins` | `lucille-contrib` |
+|---|---|---|
+| Maintained by | KMW, long term | Its contributor, through pull requests KMW reviews |
+| Tested by | KMW's tests | The contributor's tests |
+| In `lucille-bom` | Yes | No |
+| In `lucille-all` | Usually | No |
+| Documented in | The main [Ingest Designer Guide]({{< relref "docs/ingest-design" >}}) references and plugin lists | [Community Contributions]({{< relref "docs/ingest-design/community-contributions" >}}) only |
+| If it breaks | KMW fixes it | A failing test fails the build, so it gets fixed. Breakage the tests don't catch is left to the contributor. If the contributor stops fixing it, KMW may remove it |
+
+**Maintaining a contrib module:** KMW makes mechanical updates to contrib modules, such as adapting them to API changes, to keep them compiling and their tests passing as `lucille-core` changes. Larger fixes and new features are up to the contributor. Contributors don't get direct write access to their modules: every change is a pull request against the Lucille repository, reviewed and merged by the Lucille team. Because the build only runs the contributor's tests, a contribution needs tests that cover its behaviour. If a contrib module needs more than a mechanical fix and its contributor stops providing fixes, the Lucille team may remove it in a later release.
+
+Keeping contrib modules out of the BOM, `lucille-all` and the main references means they don't imply a maintenance commitment, and they stay separate from the rest of the docs and code.
+
+**Choosing where a contribution goes:** The Lucille team decides for each contribution, during review. A contribution goes in `lucille-plugins` only if KMW will maintain it long term. Otherwise it goes in `lucille-contrib`. A contrib module can move to `lucille-plugins` later if KMW takes over its maintenance.
+
+**Wiring up a new contrib module:**
+
+- **`lucille-contrib/pom.xml`**: add the module to `<modules>`, and use `lucille-contrib` as the module's parent. It defines the same `shaded-plugin-jar.phase` property and `shaded-plugin-jars` profile as `lucille-plugins`, so a plugin-style `pom.xml` works unchanged.
+- **Docs**: add a page under `docs/ingest-design/community-contributions/` and list it on that section's index page. Don't add it to the main connector, stage or indexer catalogues, the plugin lists, or `application-example.conf`.
+- Don't add it to `lucille-bom/pom.xml` or `lucille-all/pom.xml`.
+
 ### lucille-examples
 
 Runnable example projects that demonstrate common ingestion patterns. Each example:
@@ -170,7 +198,7 @@ From the root directory:
 mvn clean install
 ```
 
-This builds all modules in dependency order: lucille-parent → lucille-bom → lucille-core → lucille-plugins (each plugin) → lucille-examples (each example). Each module produces a JAR artifact installed to the local Maven repository.
+This builds all modules in dependency order: lucille-parent → lucille-bom → lucille-core → lucille-plugins (each plugin) → lucille-contrib (each contrib module) → lucille-examples (each example). Each module produces a JAR artifact installed to the local Maven repository.
 
 ### Building a single module
 
