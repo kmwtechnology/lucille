@@ -70,6 +70,7 @@ public class RunResult {
   private static String formatMessage(boolean status, boolean failingDocs, List<Connector> connectors,
       List<ConnectorResult> connectorResults) {
     boolean anyDocs = connectorResults.stream().anyMatch(cr -> cr.hasDocs());
+    boolean anyDropped = connectorResults.stream().anyMatch(cr -> cr.getNumDropped() > 0);
     StringBuffer sb = new StringBuffer();
     sb.append("\n\nRUN SUMMARY: ");
     if (status) {
@@ -86,6 +87,8 @@ public class RunResult {
     if (anyDocs) {
       if (failingDocs) {
         sb.append("Some docs failed.");
+      } else if (anyDropped) {
+        sb.append("All published docs succeeded or were dropped.");
       } else {
         sb.append("All published docs succeeded.");
       }

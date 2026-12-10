@@ -35,10 +35,12 @@
     bg-primary-50/50 whitespace-nowrap;
 }
 
+/* .th, right-aligned. Defined after .th so its text-right wins over .th's text-left. */
 .thNumeric {
-  @apply font-semibold text-primary-800 px-4 py-2.5 border-b border-primary-100
-    bg-primary-50/50 whitespace-nowrap text-right;
+  composes: th;
+  @apply text-right;
 }
+
 .row {
   @apply border-b border-primary-100 last:border-0 cursor-pointer hover:bg-primary-50 transition-colors;
 }

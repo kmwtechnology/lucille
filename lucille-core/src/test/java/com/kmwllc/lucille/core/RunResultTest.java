@@ -80,6 +80,47 @@ public class RunResultTest {
     assertEquals(5, result.getNumDropped());
   }
 
+  @Test
+  public void testConnectorResultMessageIncludesDroppedWhenDocsFailed() {
+    ConnectorResult result = new ConnectorResult(connector("c1"), publisher(8, 2, 5), true, null);
+    assertTrue(result.toString().contains("8 docs succeeded. 2 docs FAILED. 5 docs dropped."));
+  }
+
+  @Test
+  public void testConnectorResultMessageAndCountsReadCountersOnce() {
+    PublisherImpl publisher = mock(PublisherImpl.class);
+    when(publisher.numSucceeded()).thenReturn(1L, 100L);
+    when(publisher.numFailed()).thenReturn(0L, 100L);
+    when(publisher.numDropped()).thenReturn(2L, 100L);
+    ConnectorResult result = new ConnectorResult(connector("c1"), publisher, true, null);
+    assertEquals(1, result.getNumSucceeded());
+    assertEquals(0, result.getNumFailed());
+    assertEquals(2, result.getNumDropped());
+    assertTrue(result.toString().contains("1 docs succeeded. 0 docs failed. 2 docs dropped."));
+  }
+
+  @Test
+  public void testConnectorResultHasDocsWhenAllDropped() {
+    ConnectorResult result = new ConnectorResult(connector("c1"), publisher(0, 0, 3), true, null);
+    assertTrue(result.hasDocs());
+  }
+
+  @Test
+  public void testAllDocsDroppedSummary() {
+    ConnectorResult connectorResult = new ConnectorResult(connector("c1"), publisher(0, 0, 3), true, null);
+    RunResult result = new RunResult(true, List.of(connector("c1")), List.of(connectorResult), "run1");
+    assertFalse(result.getMessage().contains("No docs published."));
+    assertTrue(result.getMessage().contains("All published docs succeeded or were dropped."));
+  }
+
+  private static PublisherImpl publisher(long numSucceeded, long numFailed, long numDropped) {
+    PublisherImpl publisher = mock(PublisherImpl.class);
+    when(publisher.numSucceeded()).thenReturn(numSucceeded);
+    when(publisher.numFailed()).thenReturn(numFailed);
+    when(publisher.numDropped()).thenReturn(numDropped);
+    return publisher;
+  }
+
   private static Connector connector(String name) {
     Connector connector = mock(Connector.class);
     when(connector.getName()).thenReturn(name);

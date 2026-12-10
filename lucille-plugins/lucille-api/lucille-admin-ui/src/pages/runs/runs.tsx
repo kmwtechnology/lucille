@@ -22,7 +22,7 @@ type DocCount = "numSucceeded" | "numFailed" | "numDropped"
 
 // Total of one document count across the run's connectors, or a dash if the run has no result yet.
 function totalDocs(run: Run, count: DocCount): number | string {
-  if (!run.runResult) return "—"
+  if (!run.runResult || run.runResult.connectorResults.length === 0) return "—"
   return run.runResult.connectorResults.reduce((sum: number, cr: ConnectorResult) => sum + cr[count], 0)
 }
 
@@ -114,9 +114,9 @@ export default function Runs() {
                   <th className={styles.th}>Status</th>
                   <th className={styles.th}>Config</th>
                   <th className={styles.th}>Started</th>
-                  <th className={styles.thNumeric}>Succeeded</th>
-                  <th className={styles.thNumeric}>Failed</th>
-                  <th className={styles.thNumeric}>Dropped</th>
+                  <th className={styles.thNumeric}>Docs succeeded</th>
+                  <th className={styles.thNumeric}>Docs failed</th>
+                  <th className={styles.thNumeric}>Docs dropped</th>
                   <th className={styles.thNumeric}>Duration</th>
                 </tr>
               </thead>

@@ -37,6 +37,51 @@ describe("Runs page", () => {
     expect(cells.slice(4).map((c) => c.textContent)).toEqual(["8", "2", "5", "12.345s"])
   })
 
+  it("shows dashes instead of zeros when no connectors ran", async () => {
+    mockFetch({
+      "/v1/run": {
+        json: [
+          {
+            runId: "run-3",
+            configId: "cfg-1",
+            startTime: 1_700_000_000,
+            endTime: 1_700_000_001,
+            runResult: { status: false, connectorResults: [], message: "", runId: "run-3" },
+            runType: "LOCAL",
+            done: true,
+          },
+        ],
+      },
+    })
+    renderWithRouter(<Runs />)
+    const row = (await screen.findByText("run-3")).closest("tr") as HTMLElement
+    const cells = within(row).getAllByRole("cell")
+    expect(cells.slice(4, 7).map((c) => c.textContent)).toEqual(["—", "—", "—"])
+  })
+
+  // The document count headers name what they count, so "Docs failed" isn't confused with a Failed status.
+  it("labels the document count columns", async () => {
+    mockFetch({
+      "/v1/run": {
+        json: [
+          {
+            runId: "run-4",
+            configId: "cfg-1",
+            startTime: 1_700_000_000,
+            endTime: null,
+            runResult: null,
+            runType: null,
+            done: false,
+          },
+        ],
+      },
+    })
+    renderWithRouter(<Runs />)
+    for (const name of ["Docs succeeded", "Docs failed", "Docs dropped"]) {
+      expect(await screen.findByRole("columnheader", { name })).toBeInTheDocument()
+    }
+  })
+
   // A run still in progress has no counts yet and no final duration.
   it("shows placeholders for an in-progress run", async () => {
     mockFetch({

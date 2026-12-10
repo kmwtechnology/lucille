@@ -1,6 +1,5 @@
 package com.kmwllc.lucille.core;
 
-
 /**
  * Represents the outcome of an execution of a specific connector feeding to a specific pipeline.
  * Contains a status as well as a message to be included in a run summary.
@@ -26,7 +25,6 @@ public class ConnectorResult {
       boolean status, String errMsg, Double durationSecs) {
     this.name = connector.getName();
     this.status = status;
-    this.message = formatMessage(connector, publisher, status, errMsg, durationSecs);
     if (publisher != null) {
       this.numFailed = publisher.numFailed();
       this.numSucceeded = publisher.numSucceeded();
@@ -36,6 +34,7 @@ public class ConnectorResult {
       this.numSucceeded = 0;
       this.numDropped = 0;
     }
+    this.message = formatMessage(connector, publisher != null, status, errMsg, durationSecs);
   }
 
   public String getName() {
@@ -63,23 +62,23 @@ public class ConnectorResult {
   }
 
   public boolean hasDocs() {
-    return numFailed + numSucceeded > 0;
+    return numFailed + numSucceeded + numDropped > 0;
   }
 
   public String toString() {
     return message;
   }
 
-  private static String formatMessage(Connector connector, PublisherImpl publisher,
+  private String formatMessage(Connector connector, boolean hasPublisher,
       boolean status, String errMsg, Double durationSecs) {
     String msg = connector.getName() + ": ";
     msg += status ? "complete. " : "ERROR. ";
     if (status) {
-      if (publisher == null) {
+      if (!hasPublisher) {
         msg += "No pipeline configured.";
       } else {
-        msg += publisher.numSucceeded() + " docs succeeded. " + publisher.numFailed() + " docs " +
-            (publisher.numFailed() > 0 ? "FAILED." : "failed. " + publisher.numDropped() + " docs dropped.");
+        msg += numSucceeded + " docs succeeded. " + numFailed + " docs " + (numFailed > 0 ? "FAILED. " : "failed. ")
+            + numDropped + " docs dropped.";
       }
     } else {
       msg += errMsg;
