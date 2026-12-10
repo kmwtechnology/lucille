@@ -161,7 +161,15 @@ describe("errorMessageFrom", () => {
     expect(await errorMessageFrom(res)).toBe("400 Bad Request")
   })
 
-  // A plain-text (non-JSON) body is surfaced as-is. Covers the API's string 400s.
+  // The API's error shape is Dropwizard's {"code", "message"}; only `message` is shown.
+  it("reads the message from the API's {code, message} error shape", async () => {
+    const res = response(JSON.stringify({ code: 409, message: "configId abc is locked, in use by run xyz" }), {
+      status: 409,
+      statusText: "Conflict",
+    })
+    expect(await errorMessageFrom(res)).toBe("configId abc is locked, in use by run xyz")
+  })
+  // A plain-text (non-JSON) body is surfaced as-is, e.g. from a proxy in front of the API.
   it("returns the raw body when it is not JSON", async () => {
     const res = response("plain text failure", { status: 500 })
     expect(await errorMessageFrom(res)).toBe("plain text failure")

@@ -75,6 +75,6 @@ public class APIPreventConcurrentIntegrationTest {
 
     Response rejectedStatus = client.target(url + "v1/run").request()
         .header(HttpHeaders.AUTHORIZATION, authHeader).post(Entity.entity("{\"configId\": \"" + configId1 + "\"}", MediaType.APPLICATION_JSON));
-    assertEquals(400, rejectedStatus.getStatus());
+    assertEquals(409, rejectedStatus.getStatus());
   }
 }

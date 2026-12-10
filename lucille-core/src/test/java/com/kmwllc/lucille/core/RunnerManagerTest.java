@@ -114,8 +114,8 @@ public class RunnerManagerTest {
     assertTrue(runnerManager.isRunning(runId1));
 
     // regardless of the lock param, the run should be prevented.
-    assertThrows(RunnerManagerException.class, () -> runnerManager.runWithConfig(runId2, configId, false));
-    assertThrows(RunnerManagerException.class, () -> runnerManager.runWithConfig(runId2, configId, true));
+    assertThrows(ConfigConflictException.class, () -> runnerManager.runWithConfig(runId2, configId, false));
+    assertThrows(ConfigConflictException.class, () -> runnerManager.runWithConfig(runId2, configId, true));
 
     runnerManager.waitForRunCompletion(runId1);
     assertFalse(runnerManager.isRunning(runId1));
@@ -184,7 +184,7 @@ public class RunnerManagerTest {
     runnerManager.createConfigWithKey(config, configUUID);
 
     // collisions cause exceptions to be thrown
-    assertThrows(RunnerManagerException.class, () -> runnerManager.createConfigWithKey(config, configUUID));
+    assertThrows(ConfigConflictException.class, () -> runnerManager.createConfigWithKey(config, configUUID));
   }
 
   @Test
@@ -363,7 +363,7 @@ public class RunnerManagerTest {
       assertEquals(3, runnerManager.getConfigKeys().size());
 
       // we should be prevented from making a config bringing us beyond the limit
-      assertThrows(RunnerManagerException.class, () -> runnerManager.createConfig(ConfigFactory.load("RunnerManagerTest/noop.conf")).getConfigId());
+      assertThrows(ConfigConflictException.class, () -> runnerManager.createConfig(ConfigFactory.load("RunnerManagerTest/noop.conf")).getConfigId());
 
       assertEquals(3, runnerManager.getConfigKeys().size());
 
@@ -477,4 +477,20 @@ public class RunnerManagerTest {
     assertTrue(e.getMessage().contains("pipeline5"), e.getMessage());
   }
 
+
+  @Test
+  public void testUnknownConfigThrowsConfigNotFound() {
+    RunnerManager runnerManager = RunnerManager.getInstance();
+    assertThrows(ConfigNotFoundException.class,
+        () -> runnerManager.runWithConfig(Runner.generateRunId(), "no-such-config"));
+  }
+
+  @Test
+  public void testInvalidConfigIsNeitherNotFoundNorConflict() {
+    // callers map the subclasses to 404 and 409, so an invalid config must stay a plain RunnerManagerException (400)
+    RunnerManager runnerManager = RunnerManager.getInstance();
+    Config badConfig = ConfigFactory.load("RunnerManagerTest/invalid.conf");
+    RunnerManagerException e = assertThrows(RunnerManagerException.class, () -> runnerManager.createConfig(badConfig));
+    assertFalse(e instanceof ConfigNotFoundException || e instanceof ConfigConflictException);
+  }
 }
