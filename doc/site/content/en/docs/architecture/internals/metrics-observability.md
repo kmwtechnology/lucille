@@ -183,7 +183,7 @@ When a worker finds its indexer queue full, it also logs a warning, at most once
 
 ## Storage Client Metrics
 
-`S3StorageClient` and `AzureStorageClient` time the requests they make to list a path. The names have no prefix. A storage client isn't created for a run, connector, or pipeline, so every S3 or Azure client in the JVM adds to the same metrics, including those of several FileConnectors.
+`S3StorageClient` and `AzureStorageClient` time the requests they make to list a path. The names have no prefix: each FileConnector creates its own clients, but a client doesn't know the connector's name or the run id. Every S3 or Azure client in the JVM adds to the same metrics, including those of several FileConnectors. Unlike the metrics prefixed with a run id, these aren't removed at the end of a run, so they are cumulative across all runs and connectors in the JVM.
 
 | Metric Name | Type | Registered by | Meaning |
 |-------------|------|---------------|---------|

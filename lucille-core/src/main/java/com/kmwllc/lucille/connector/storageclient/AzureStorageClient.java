@@ -138,8 +138,9 @@ public class AzureStorageClient extends BaseStorageClient {
    * that overrides <code>asDoc</code> or <code>decompressedFileAsDoc</code> to add or change document fields. Documents from
    * file handlers and archive entries aren't built by the reference. Called from several threads when <code>threadsPerPath</code> is above 1.
    *
-   * <p>Don't change the document id. The state key and the tombstone's id both come from <code>getFullPath()</code>, so a
-   * document with another id is never matched by the tombstone sent when its blob is deleted. Other fields are safe to change.
+   * <p>With state and <code>filterOptions.sendTombstones</code>, a document whose id is changed is never matched by the
+   * tombstone sent when its blob is deleted, because the state key and the tombstone's id both come from
+   * <code>getFullPath()</code>. Other fields are safe to change.
    *
    * <p><b>Unsupported:</b> this hook exposes Azure SDK types and may change in any release.
    *
