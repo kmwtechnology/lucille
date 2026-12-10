@@ -1077,7 +1077,7 @@ public class FileConnectorTest {
     }
   }
 
-  // with moveToAfterProcessing, an empty path is the normal state between runs, not a sign of a wrong path
+  // moved files leave the path, so state would tombstone each one on the next run
   @Test
   public void testStateWithMoveToAfterProcessingFails() throws Exception {
     File inbox = tempFolder.newFolder("inbox");
