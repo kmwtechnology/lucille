@@ -35,7 +35,7 @@ The `elasticsearch` block also accepts `update` and `join` because it is shared 
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.elasticsearch.stage.ElasticsearchLookup"
+  class: "ElasticsearchLookup"
   elasticsearch {
     url: "http://localhost:9200"
     index: "products"

@@ -1,5 +1,6 @@
 package com.kmwllc.lucille.stage;
 
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.spec.SpecBuilder;
 import java.util.Iterator;
@@ -18,6 +19,7 @@ import com.typesafe.config.Config;
  *   <li>dest (String) : The name of the field which will be added to store the size. Will overwrite value if field already exists.</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class ComputeFieldSize extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

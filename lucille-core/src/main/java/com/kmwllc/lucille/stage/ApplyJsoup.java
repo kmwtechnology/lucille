@@ -1,6 +1,7 @@
 package com.kmwllc.lucille.stage;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.spec.SpecBuilder;
 import java.io.File;
@@ -55,6 +56,7 @@ import com.typesafe.config.Config;
  * destination field is not created.
  * @see <a href="https://jsoup.org/cookbook/extracting-data/selector-syntax"> CSS selectors </a> for information on supported selectors.
  */
+@AutoService(Stage.class)
 public class ApplyJsoup extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

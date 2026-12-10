@@ -34,7 +34,7 @@ Missing `selector` or `type`, or a missing `attribute` for `attribute` extractio
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.ApplyJsoup"
+  class: "ApplyJsoup"
   byteArrayField: "html_content"
   selectors: {
     title: { type: "text", selector: "h1" }

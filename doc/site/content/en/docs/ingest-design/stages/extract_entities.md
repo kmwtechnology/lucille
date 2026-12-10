@@ -33,7 +33,7 @@ Dictionaries are CSV files read as UTF-8. Each row is `term` or `term, payload`;
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.ExtractEntities"
+  class: "ExtractEntities"
   source: ["title", "body"]
   dest: ["countries"]
   dictionaries: ["classpath:dictionaries/countries.csv"]

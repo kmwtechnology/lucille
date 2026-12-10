@@ -14,5 +14,5 @@ Trims leading and trailing whitespace from every value of the given fields, usin
 | `fields` | List\<String\> | Yes | Fields to trim. Must contain at least one field, or the stage fails at startup. |
 
 ```hocon
-{ class: "com.kmwllc.lucille.stage.TrimWhitespace", fields: ["title", "author"] }
+{ class: "TrimWhitespace", fields: ["title", "author"] }
 ```

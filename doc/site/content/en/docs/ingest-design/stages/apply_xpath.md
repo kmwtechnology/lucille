@@ -25,7 +25,7 @@ Parses the XML in `source` and evaluates each XPath expression in `fieldMapping`
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.ApplyXPath"
+  class: "ApplyXPath"
   source: "xml"
   fieldMapping: {
     "/book/title": ["title"]

@@ -106,6 +106,8 @@ Every connector must follow the [Javadoc Standards]({{< relref "docs/developer-g
 ```java
 package com.kmwllc.lucille.connector;
 
+import com.google.auto.service.AutoService;
+import com.kmwllc.lucille.core.Connector;
 import com.kmwllc.lucille.core.ConnectorException;
 import com.kmwllc.lucille.core.Document;
 import com.kmwllc.lucille.core.Publisher;
@@ -122,6 +124,7 @@ import com.typesafe.config.Config;
 *   <li>batchSize (Integer, Optional) : Max items to read before publishing a batch. Defaults to 100.</li>
 * </ul>
 */
+@AutoService(Connector.class)
 public class ExampleConnector extends AbstractConnector {
 
   public static final Spec SPEC = SpecBuilder.connector()
@@ -158,6 +161,12 @@ public class ExampleConnector extends AbstractConnector {
   }
 }
 ```
+
+## Registering a Connector
+
+`@AutoService(Connector.class)` registers the connector, so a config can name it by its simple class name, such as `class: "FileConnector"`, instead of the fully qualified name. Every connector in `lucille-core` and the plugins must be registered; `ComponentRegistrationTest` in `lucille-all` fails the build for one that isn't. A connector in your own project can be registered the same way, or referenced by its fully qualified name, which always works.
+
+[Google AutoService](https://github.com/google/auto/tree/main/service) generates the `META-INF/services/com.kmwllc.lucille.core.Connector` file at compile time. It is already wired into the build through `lucille-parent`, so the annotation is all you write. A simple name must match the class name exactly, including case. If two registered connectors share a simple name, a config that uses that name fails with an error listing both, and has to use the fully qualified name instead.
 
 ## Unit Testing
 

@@ -1,6 +1,7 @@
 package com.kmwllc.lucille.entityextraction.stage;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.Document;
 import com.kmwllc.lucille.util.FileContentFetcher;
 import com.kmwllc.lucille.core.Stage;
@@ -34,6 +35,7 @@ import opennlp.tools.util.Span;
  *   <li>models (Map&lt;String, String&gt;): A map of "name types" to paths to OpenNLP model binaries. The keys for this map will become the field names containing the names extracted by that model. Can be a classpath file or a local file.</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class ApplyOpenNLPNameFinders extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

@@ -1,5 +1,6 @@
 package com.kmwllc.lucille.stage;
 
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.spec.SpecBuilder;
 import java.text.Normalizer;
@@ -23,6 +24,7 @@ import com.typesafe.config.Config;
  *   <li>dest (String, Optional) : Name of field where transformed string is put. If not provided the string is mutated in place.</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class RemoveDiacritics extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

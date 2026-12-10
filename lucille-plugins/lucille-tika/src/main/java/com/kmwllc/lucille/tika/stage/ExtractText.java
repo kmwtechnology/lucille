@@ -1,6 +1,7 @@
 package com.kmwllc.lucille.tika.stage;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.connector.FileConnector;
 import com.kmwllc.lucille.core.ConfigUtils;
 import com.kmwllc.lucille.core.Document;
@@ -120,6 +121,7 @@ import org.xml.sax.SAXException;
  *   }
  * }
  */
+@AutoService(Stage.class)
 public class ExtractText extends Stage {
 
   public static final Spec FORK_SPEC = SpecBuilder.withoutDefaults()

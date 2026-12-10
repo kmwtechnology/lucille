@@ -16,5 +16,5 @@ Sets one or more fields to fixed, static values.
 | `skipDocument` | Boolean | No | If `true`, marks the document as skipped after setting values, whether or not any field changed. The document bypasses downstream stages but still reaches the Indexer. Useful for combining field-setting and skipping in a single stage with one set of conditions. Default: `false`. |
 
 ```hocon
-{ class: "com.kmwllc.lucille.stage.SetStaticValues", staticValues: { source: "my-connector", version: 2 } }
+{ class: "SetStaticValues", staticValues: { source: "my-connector", version: 2 } }
 ```

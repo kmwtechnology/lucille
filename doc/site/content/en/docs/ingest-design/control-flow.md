@@ -18,7 +18,7 @@ Add a `conditions` block to the stage in your config. The base `Stage` class eva
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.EmbedTextOpenAI"
+  class: "EmbedTextOpenAI"
   source: "content"
   dest: "content_vector"
   apiKey: ${OPENAI_API_KEY}
@@ -44,7 +44,7 @@ See [Stages]({{< relref "docs/ingest-design/stages" >}}) for the full conditions
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.SkipDocument"
+  class: "SkipDocument"
   conditions: [
     { fields: ["is_tombstone"], values: ["true"] }
   ]
@@ -65,7 +65,7 @@ In both cases the document still flows to the indexer.
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.DropDocument"
+  class: "DropDocument"
   conditions: [
     { fields: ["status"], values: ["archived"] }
   ]
@@ -154,7 +154,7 @@ Attached children are stored inside the parent under the reserved `___children` 
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.EmitNestedChildren"
+  class: "EmitNestedChildren"
   dropParent: true
   fieldMapping: {
     "title": "parent_title"
@@ -194,12 +194,12 @@ List the connectors in order in the `connectors` array of a single Lucille confi
 connectors: [
   {
     name: "delete-stale"
-    class: "com.kmwllc.lucille.solr.connector.SolrConnector"
+    class: "SolrConnector"
     // ...
   },
   {
     name: "ingest-fresh"
-    class: "com.kmwllc.lucille.connector.FileConnector"
+    class: "FileConnector"
     pipeline: "my-pipeline"
     // ...
   }
@@ -234,7 +234,7 @@ There is no built-in mechanism for parallel connector execution within a single 
 ```hocon
 {
   name: "solr-reindex"
-  class: "com.kmwllc.lucille.solr.connector.SolrConnector"
+  class: "SolrConnector"
   pipeline: "my-pipeline"
   solr: { url: "http://localhost:8983/solr/mycore" }
   preActions: [
@@ -274,7 +274,7 @@ connectors: [
   },
   {
     name: "ingest-data"
-    class: "com.kmwllc.lucille.connector.FileConnector"
+    class: "FileConnector"
     pipeline: "enrichment-pipeline"
     paths: ["/data/source"]
   }

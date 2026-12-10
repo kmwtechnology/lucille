@@ -1,8 +1,10 @@
 package com.kmwllc.lucille.solr.connector;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.connector.AbstractConnector;
 import com.kmwllc.lucille.core.ConfigUtils;
+import com.kmwllc.lucille.core.Connector;
 import com.kmwllc.lucille.core.ConnectorException;
 import com.kmwllc.lucille.core.Document;
 import com.kmwllc.lucille.core.Publisher;
@@ -56,6 +58,7 @@ import java.util.stream.Collectors;
  * <p> <b>Limitations:</b> Child / nested (block-join) documents are not read. Each Solr result is published as a
  * single flat Document; a parent's children are not returned.
  */
+@AutoService(Connector.class)
 public class SolrConnector extends AbstractConnector {
 
   private static final Logger log = LoggerFactory.getLogger(MethodHandles.lookup().lookupClass());

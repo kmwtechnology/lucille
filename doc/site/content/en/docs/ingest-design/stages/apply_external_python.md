@@ -95,7 +95,7 @@ def process_document(doc):
 ```hocon
 {
   name: "ApplyExternalPython-Example"
-  class: "com.kmwllc.lucille.stage.ApplyExternalPython"
+  class: "ApplyExternalPython"
 
   scriptPath: "python/my_script.py"
 
@@ -155,7 +155,7 @@ numpy
 ```hocon
 {
   name: "ApplyExternalPython-Numpy"
-  class: "com.kmwllc.lucille.stage.ApplyExternalPython"
+  class: "ApplyExternalPython"
 
   scriptPath: "python/my_numpy_script.py"
   requirementsPath: "/path/to/requirements.txt"

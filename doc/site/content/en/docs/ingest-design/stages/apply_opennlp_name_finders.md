@@ -28,7 +28,7 @@ The tokenizer and name finder models are loaded at startup; the stage fails at s
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.entityextraction.stage.ApplyOpenNLPNameFinders"
+  class: "ApplyOpenNLPNameFinders"
   source: "body"
   tokenizerPath: "/models/en-token.bin"
   models: {

@@ -30,7 +30,7 @@ After a response, the stage also sets `<source>_<statusSuffix>` to the HTTP stat
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.FetchUri"
+  class: "FetchUri"
   source: "url"
   dest: "page_content"
   maxRetries: 3

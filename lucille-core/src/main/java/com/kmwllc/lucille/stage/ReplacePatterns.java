@@ -1,6 +1,7 @@
 package com.kmwllc.lucille.stage;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.ConfigUtils;
 import com.kmwllc.lucille.core.Document;
 import com.kmwllc.lucille.core.Stage;
@@ -40,6 +41,7 @@ import java.util.regex.Pattern;
  *   in the replacement are not special. Defaults to false.</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class ReplacePatterns extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

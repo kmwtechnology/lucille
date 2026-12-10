@@ -1,6 +1,7 @@
 package com.kmwllc.lucille.stage;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.ConfigUtils;
 import com.kmwllc.lucille.core.Document;
@@ -54,6 +55,7 @@ import org.slf4j.LoggerFactory;
  *   <li>socketTimeoutMs (Integer, Optional) : the socket timeout in milliseconds. Defaults to 60000ms, 1m.</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class FetchUri extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

@@ -1,5 +1,6 @@
 package com.kmwllc.lucille.stage;
 
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.connector.FileConnector;
 import com.kmwllc.lucille.util.FileContentFetcher;
 import com.kmwllc.lucille.core.spec.Spec;
@@ -32,6 +33,7 @@ import java.util.Iterator;
  * </ul>
  * The stream opened for each file is always closed after reading.
  */
+@AutoService(Stage.class)
 public class FetchFileContent extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

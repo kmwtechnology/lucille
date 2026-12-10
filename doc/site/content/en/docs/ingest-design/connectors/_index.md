@@ -14,7 +14,7 @@ To configure a Connector, provide its `class` and (recommended) a `name` in the 
 ```hocon
 {
   name: "my-connector"
-  class: "com.kmwllc.lucille.connector.FileConnector"
+  class: "FileConnector"
   pipeline: "my-pipeline"
   docIdPrefix: "files-"
   paths: ["/data/files"]
@@ -27,7 +27,7 @@ These parameters are available on all Connectors via `AbstractConnector`:
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `class` | String | Yes | Fully qualified class name of the Connector implementation. Not enforced by the Spec, but the Runner cannot load the connector without it. |
+| `class` | String | Yes | Class name of the Connector implementation: its simple name, such as `FileConnector`, or its fully qualified name. A simple name must match exactly, including case. Not enforced by the Spec, but the Runner cannot load the connector without it. |
 | `name` | String | No | Connector name for logging and run summaries. Two connectors with the same name fail at startup. Default: `connector_<N>`, where N is the connector's 1-based position in `connectors`. |
 | `pipeline` | String | No | Name of the pipeline to process this connector's documents. It must match the `name` of a pipeline in `pipelines`, or pre-run validation fails. If omitted, no Workers, Indexer or Publisher are started, and the connector runs with no Publisher, so a connector that publishes documents fails. Only use this for connectors that do their work outside of publishing (for example `SolrConnector` actions or `SleepConnector`). See [Setup-Only Connectors]({{< relref "docs/ingest-design/control-flow#setup-only-connectors-no-pipeline" >}}) for this pattern. |
 | `docIdPrefix` | String | No | String prepended to Document IDs to prevent collisions across connectors. Applied only by connectors that build IDs with it: the Database, Kafka (default deserializer), Solr, Sequence and File connectors, and the deprecated CSV, JSON and XML connectors. The RSS and Parquet connectors ignore it. Default: no prefix. |

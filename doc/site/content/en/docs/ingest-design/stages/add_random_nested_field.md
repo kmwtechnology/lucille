@@ -31,7 +31,7 @@ Writes a JSON array of objects to `dest`. Each object is built from `entries`, a
 ```hocon
 {
   name: "addPeople"
-  class: "com.kmwllc.lucille.stage.AddRandomNestedField"
+  class: "AddRandomNestedField"
   dest: "people"
   minNumObjects: 1
   maxNumObjects: 3
@@ -41,11 +41,11 @@ Writes a JSON array of objects to `dest`. Each object is built from `entries`, a
   }
   generators: {
     tagGen: {
-      class: "com.kmwllc.lucille.stage.AddRandomString"
+      class: "AddRandomString"
       rangeSize: 100
     }
     ageGen: {
-      class: "com.kmwllc.lucille.stage.AddRandomInt"
+      class: "AddRandomInt"
       rangeStart: 18
       rangeEnd: 90
     }

@@ -1,6 +1,7 @@
 package com.kmwllc.lucille.stage;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.ConfigUtils;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.Document;
@@ -30,6 +31,7 @@ import java.util.Map.Entry;
  *   it sees them as first-class documents flowing through the pipeline.</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class RenameFields extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

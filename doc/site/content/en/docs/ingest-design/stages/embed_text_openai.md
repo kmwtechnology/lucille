@@ -29,7 +29,7 @@ When `embedChildren` is `true`, the Document's children are replaced with the em
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.EmbedTextOpenAI"
+  class: "EmbedTextOpenAI"
   source: "content"
   dest: "content_vector"
   modelName: "text-embedding-3-small"

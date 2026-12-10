@@ -33,7 +33,7 @@ With `setOnly: true`, the stage writes a Boolean to `dest` instead of payloads: 
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.DictionaryLookup"
+  class: "DictionaryLookup"
   source: ["country_code"]
   dest: ["country_name"]
   dictionaryPath: "classpath:dictionaries/country_codes.csv"

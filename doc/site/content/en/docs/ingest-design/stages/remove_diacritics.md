@@ -17,5 +17,5 @@ Every value of `source` is processed, and the results replace any existing value
 | `dest` | String | No | Field for the result. Default: `source` (modified in place). |
 
 ```hocon
-{ class: "com.kmwllc.lucille.stage.RemoveDiacritics", source: "name", dest: "name_ascii" }
+{ class: "RemoveDiacritics", source: "name", dest: "name_ascii" }
 ```

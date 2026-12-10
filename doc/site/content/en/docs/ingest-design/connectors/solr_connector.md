@@ -30,7 +30,7 @@ Internally, the connector uses cursor-based pagination (`cursorMark`) to iterate
 connectors: [
   {
     name: "solr-source"
-    class: "com.kmwllc.lucille.solr.connector.SolrConnector"
+    class: "SolrConnector"
     pipeline: "my-pipeline"
 
     solr {
@@ -125,7 +125,7 @@ The request format is controlled by `useXml`:
 connectors: [
   {
     name: "solr-source"
-    class: "com.kmwllc.lucille.solr.connector.SolrConnector"
+    class: "SolrConnector"
     pipeline: "process-pipeline"
 
     solr {

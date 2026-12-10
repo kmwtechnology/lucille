@@ -1,6 +1,7 @@
 package com.kmwllc.lucille.stage;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.Document;
 import com.kmwllc.lucille.core.Stage;
@@ -37,6 +38,7 @@ import java.util.regex.Pattern;
  *   'overwrite', 'append' or 'skip'. Defaults to 'overwrite'.</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class NormalizeText extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

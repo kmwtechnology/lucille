@@ -17,7 +17,7 @@ The `DatabaseConnector` runs a `SELECT` statement against a JDBC-compatible rela
 connectors: [
   {
     name: "db-connector"
-    class: "com.kmwllc.lucille.connector.jdbc.DatabaseConnector"
+    class: "DatabaseConnector"
     pipeline: "my-pipeline"
 
     driver: "org.postgresql.Driver"
@@ -58,7 +58,7 @@ Use `preSql` and `postSql` to run setup and teardown logic that must happen befo
 ```hocon
 {
   name: "db-connector"
-  class: "com.kmwllc.lucille.connector.jdbc.DatabaseConnector"
+  class: "DatabaseConnector"
   pipeline: "my-pipeline"
 
   driver: "org.postgresql.Driver"
@@ -95,7 +95,7 @@ To flatten the children into multi-valued fields, add the [`CollapseChildren`]({
 ```hocon
 {
   name: "collapse-children"
-  class: "com.kmwllc.lucille.stage.CollapseChildren"
+  class: "CollapseChildren"
   fieldsToCopy: ["tag_name"]
   dropChildren: true
 }

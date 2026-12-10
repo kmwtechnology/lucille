@@ -16,5 +16,5 @@ Counts the number of values in each source field and writes the count to its des
 | `fieldMapping` | Map\<String, String\> | Yes | Maps each field to measure to the field that receives its count. |
 
 ```hocon
-{ class: "com.kmwllc.lucille.stage.CountFieldValues", fieldMapping: { tags: "tags_count" } }
+{ class: "CountFieldValues", fieldMapping: { tags: "tags_count" } }
 ```

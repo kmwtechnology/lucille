@@ -55,7 +55,7 @@ Register your FileHandler by adding an entry to the `fileHandlers` block on a Fi
 ```hocon
 connectors: [{
   name: "ingest-yaml"
-  class: "com.kmwllc.lucille.connector.FileConnector"
+  class: "FileConnector"
   pipeline: "my-pipeline"
   paths: ["/data/configs/"]
   fileHandlers: {
@@ -241,7 +241,7 @@ Any stage that uses `FileContentFetcher.create(config)` supports the `fetcherCla
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.ApplyFileHandlers"
+  class: "ApplyFileHandlers"
   filePathField: "file_path"
   fetcherClass: "com.mycompany.lucille.fetcher.CmsFetcher"
   cmsUrl: "https://cms.example.com/api"

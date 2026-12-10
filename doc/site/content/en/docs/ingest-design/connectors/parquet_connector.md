@@ -24,7 +24,7 @@ The `ParquetConnector` reads [Apache Parquet](https://parquet.apache.org/) files
 connectors: [
   {
     name: "parquet-source"
-    class: "com.kmwllc.lucille.parquet.connector.ParquetConnector"
+    class: "ParquetConnector"
     pipeline: "my-pipeline"
     path: "/data/embeddings.parquet"
     idField: "doc_id"
@@ -52,7 +52,7 @@ For S3, provide the filesystem URI and credentials:
 connectors: [
   {
     name: "parquet-s3"
-    class: "com.kmwllc.lucille.parquet.connector.ParquetConnector"
+    class: "ParquetConnector"
     pipeline: "my-pipeline"
     path: "/prefix/embeddings"
     idField: "doc_id"

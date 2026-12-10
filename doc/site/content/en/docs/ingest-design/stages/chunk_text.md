@@ -15,7 +15,7 @@ Documents where `source` is missing, null, or blank are skipped. If `source` is 
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.ChunkText"
+  class: "ChunkText"
   source: "body"
   dest: "text"
   chunkingMethod: "sentence"
@@ -49,7 +49,7 @@ Detects sentence boundaries using the bundled Apache OpenNLP English sentence mo
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.ChunkText"
+  class: "ChunkText"
   source: "body"
   chunkingMethod: "sentence"
   chunksToMerge: 4      # 4 sentences per chunk
@@ -62,7 +62,7 @@ Splits on two consecutive line breaks (`\n`, `\r`, or `\r\n`), with optional whi
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.ChunkText"
+  class: "ChunkText"
   source: "body"
   chunkingMethod: "paragraph"
   characterLimit: 1000    # Cap chunks at 1000 characters
@@ -74,7 +74,7 @@ Splits every `lengthToSplit` characters. The last chunk may be shorter. Simple a
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.ChunkText"
+  class: "ChunkText"
   source: "body"
   chunkingMethod: "fixed"
   lengthToSplit: 512
@@ -86,7 +86,7 @@ Splits on occurrences of a regex pattern. Useful when documents have a known str
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.ChunkText"
+  class: "ChunkText"
   source: "body"
   chunkingMethod: "custom"
   regex: "---+"    # Split on markdown horizontal rules
@@ -128,13 +128,13 @@ pipelines: [
     stages: [
       # 1. Extract text from PDF bytes
       {
-        class: "com.kmwllc.lucille.tika.stage.ExtractText"
+        class: "ExtractText"
         byteArrayField: "file_content"
         textField: "body"
       },
       # 2. Split into sentence-merged chunks
       {
-        class: "com.kmwllc.lucille.stage.ChunkText"
+        class: "ChunkText"
         source: "body"
         dest: "chunk_text"
         chunkingMethod: "sentence"
@@ -145,7 +145,7 @@ pipelines: [
       },
       # 3. Embed each chunk (only the attached children, which carry the chunk text)
       {
-        class: "com.kmwllc.lucille.stage.EmbedTextOpenAI"
+        class: "EmbedTextOpenAI"
         source: "chunk_text"
         dest: "chunk_vector"
         embedDocument: false
@@ -154,7 +154,7 @@ pipelines: [
       },
       # 4. Emit the chunks as independent Documents so each is indexed as its own record
       {
-        class: "com.kmwllc.lucille.stage.EmitNestedChildren"
+        class: "EmitNestedChildren"
         dropParent: true
       }
     ]

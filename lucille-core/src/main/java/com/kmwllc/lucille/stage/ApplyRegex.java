@@ -1,6 +1,7 @@
 package com.kmwllc.lucille.stage;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.ConfigUtils;
 import com.kmwllc.lucille.core.Document;
 import com.kmwllc.lucille.core.Stage;
@@ -36,6 +37,7 @@ import java.util.regex.Pattern;
  *   <li>literal (Boolean, Optional) : Toggles treating the regex expression as a literal String. Defaults to false.</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class ApplyRegex extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()
