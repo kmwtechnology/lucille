@@ -82,7 +82,8 @@ class RecordingReader extends Reader {
   }
 
   private void checkRecordSize() throws IOException {
-    if (maxRecordBytes > 0 && bytes.getByteCount() - byteCountAtRecordStart > maxRecordBytes) {
+    // only a record that is in progress has a size. Content before, between and after records is not counted.
+    if (recordStart >= 0 && maxRecordBytes > 0 && bytes.getByteCount() - byteCountAtRecordStart > maxRecordBytes) {
       throw new BufferLimitExceededException(maxRecordBytes);
     }
   }

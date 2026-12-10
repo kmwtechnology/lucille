@@ -414,14 +414,61 @@ public class XmlFileHandlerTest {
   }
 
   @Test
-  public void testMaxRecordBytesWhenRootPathNeverMatches() throws Exception {
-    Config config = recordConfig("/Records/missing", 64 * 1024);
+  public void testMaxRecordBytesIgnoresContentBetweenRecords() throws Exception {
+    // the record is under the limit. The sibling element after it is over the limit on its own, and is not part of a record
+    String xml = "<Company><staff><id>1</id><data>" + "a".repeat(900) + "</data></staff>"
+        + "<notes>" + "b".repeat(3000) + "</notes>"
+        + "<staff><id>2</id></staff></Company>";
+    Config config = recordConfig("/Company/staff", 1000);
+    TestMessenger messenger = new TestMessenger();
+    Publisher publisher = new PublisherImpl(config, messenger, "run1", "pipeline1");
+
+    FileHandler.create("xml", config).processFileAndPublish(publisher,
+        new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)), "test.xml");
+
+    assertEquals(2, messenger.getDocsSentForProcessing().size());
+  }
+
+  @Test
+  public void testMaxRecordBytesIgnoresContentBeforeAndAfterRecords() throws Exception {
+    String xml = "<Company><notes>" + "c".repeat(3000) + "</notes>"
+        + "<staff><id>1</id></staff>"
+        + "<trailer>" + "d".repeat(3000) + "</trailer></Company>";
+    Config config = recordConfig("/Company/staff", 1000);
+    TestMessenger messenger = new TestMessenger();
+    Publisher publisher = new PublisherImpl(config, messenger, "run1", "pipeline1");
+
+    FileHandler.create("xml", config).processFileAndPublish(publisher,
+        new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)), "test.xml");
+
+    assertEquals(1, messenger.getDocsSentForProcessing().size());
+  }
+
+  @Test
+  public void testMaxRecordBytesStillAppliesToRecordAfterSiblingContent() throws Exception {
+    // the record is many times the reader's buffer, so the bytes read after its start are over the limit
+    String xml = "<Company><notes>" + "c".repeat(3000) + "</notes>"
+        + "<staff><id>1</id><data>" + "a".repeat(40000) + "</data></staff></Company>";
+    Config config = recordConfig("/Company/staff", 10000);
     TestMessenger messenger = new TestMessenger();
     Publisher publisher = new PublisherImpl(config, messenger, "run1", "pipeline1");
     FileHandler xmlHandler = FileHandler.create("xml", config);
 
-    // without a record start, nothing is ever cleared from the buffer
-    assertThrows(FileHandlerException.class, () -> xmlHandler.processFileAndPublish(publisher, xmlWithLargeRecord(), "test.xml"));
+    FileHandlerException e = assertThrows(FileHandlerException.class, () -> xmlHandler.processFileAndPublish(publisher,
+        new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)), "test.xml"));
+    assertTrue(e.getMessage().contains("maxRecordBytes"));
+    assertEquals(0, messenger.getDocsSentForProcessing().size());
+  }
+
+  @Test
+  public void testMaxRecordBytesIgnoresFileWithNoMatchingRecords() throws Exception {
+    // there are no records, so nothing is over maxRecordBytes. The content outside records is not counted.
+    Config config = recordConfig("/Records/missing", 64 * 1024);
+    TestMessenger messenger = new TestMessenger();
+    Publisher publisher = new PublisherImpl(config, messenger, "run1", "pipeline1");
+
+    FileHandler.create("xml", config).processFileAndPublish(publisher, xmlWithLargeRecord(), "test.xml");
+
     assertEquals(0, messenger.getDocsSentForProcessing().size());
   }
 
