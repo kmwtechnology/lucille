@@ -161,7 +161,7 @@ We provide an example of this for you at conf/https_api.yml.
 
 #### Local development (self-signed cert)
 
-For local development you can generate a self-signed keystore. Run this from the `lucille-plugins/lucille-api/` directory so the file lands at `conf/keystore.jks` (matching the `keyStorePath` in `api.yml`):
+For local development you can generate a self-signed keystore. Run this from the `lucille-plugins/lucille-api/` directory so the file lands at `conf/keystore.jks` (matching the `keyStorePath` in `https_api.yml`):
 
 ```bash
 keytool -genkeypair -alias dw-server -keyalg RSA -keysize 2048 \
@@ -186,6 +186,35 @@ The `-ext san=...` is necessary, or else Jetty's SNI host check rejects requests
 export LUCILLE_API_PASSWORD=<password>
 curl -k -u user:${LUCILLE_API_PASSWORD} https://localhost:8443/v1/config -H "Content-Type: application/json" -d @${LUCILLE_CONF}
 ```
+
+#### What changes when you run HTTPS
+
+The rest of the documentation assumes plain HTTP on port 8080. Start the API with `conf/https_api.yml` instead to run HTTPS:
+
+```bash
+java -jar target/lucille-api-plugin.jar server conf/https_api.yml
+```
+
+**Ports and URLs**
+- The API, Swagger and the admin UI are all served on `https://localhost:8443`, for example `https://localhost:8443/admin`.
+- Port 8080 is not served. Replace `http://localhost:8080` with `https://localhost:8443` in the examples.
+- The certificate is self-signed, so browsers show a warning and `curl` needs `-k`.
+
+**Admin UI dev server**
+- Point the dev server's proxy at the HTTPS API. The self-signed certificate fails verification, so also set `API_PROXY_INSECURE=true` for local development:
+  ```bash
+  API_PROXY_INSECURE=true VITE_API_TARGET=https://localhost:8443 npm run dev
+  ```
+- Without `API_PROXY_INSECURE`, the proxy verifies the certificate. If it is rejected, the dev server returns a 502 that names the problem.
+- Only the connection from the dev server to the API is HTTPS. The dev server itself is plain HTTP, for example `http://localhost:5173/admin`.
+
+**Dropwizard admin port**
+- This is a separate port (default `8081`) for metrics and health checks, not the admin UI.
+- `https_api.yml` leaves it as plain HTTP, so it is not encrypted.
+- A second API on the same machine fails to start because both bind `8081`. Set a different port under `adminConnectors` to avoid this.
+
+**Docker**
+- The image exposes only 8080. Mount a keystore and an HTTPS config, set `DROPWIZARD_CONF` to it, and publish the port with `-p 8443:8443`.
 
 #### Production HTTPS
 For a real deployment you want a CA-issued cert, the strict defaults turned back on, and secrets out of the YAML file.
