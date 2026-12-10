@@ -42,7 +42,9 @@ A `WorkerIndexer` reads one source topic by name unless `kafka.sourceTopicPatter
 - `kafka.sourceTopic` is always the name of one topic. It may contain only letters, digits, `.`, `_` and `-`, and a `.` in it is a literal dot: `orders.v1` is only the topic `orders.v1`, not `ordersXv1`. Any other character is rejected at startup.
 - `kafka.sourceTopicPattern` is always a Java regex, and the `WorkerIndexer` subscribes to every topic it matches.
 
-Setting both is an error. At startup the `WorkerIndexer` logs which form it used ("by name" or "by pattern").
+When both are set, the `WorkerIndexer` subscribes by the pattern, and the pattern must match the topic that `kafka.sourceTopic` names; if it does not, the `WorkerIndexer` does not start. This is for a config shared with a Runner, which publishes to `kafka.sourceTopic` (or to `{pipeline-name}_source` when it is not set) and checks at startup that `kafka.sourceTopicPattern`, if set, matches the topic it publishes to.
+
+At startup the `WorkerIndexer` logs which form it used ("by name" or "by pattern").
 
 A single `WorkerIndexer` process can consume from multiple Kafka topics simultaneously by setting `sourceTopicPattern` to a pattern that matches all of them:
 
@@ -63,13 +65,6 @@ A consumer subscribed by name asks the broker for that topic, and a broker runni
 {{% /alert %}}
 
 Note: `kafka.sourceTopicPattern` applies to `WorkerIndexer` only. A standalone `Worker` always reads the single topic named by `kafka.sourceTopic`, and does not start when `kafka.sourceTopicPattern` is set.
-
-#### Upgrading a config that has a regex in `kafka.sourceTopic`
-
-Before Lucille 1.0, a `WorkerIndexer` treated `kafka.sourceTopic` as a regex. Move the regex to `kafka.sourceTopicPattern`:
-
-- A value with a character that can't be in a topic name, such as `orders_.*_source`, now stops the `WorkerIndexer` at startup with a message naming `kafka.sourceTopicPattern`.
-- A regex made only of letters, digits, `.`, `_` and `-`, such as `orders.v1`, can't be told apart from a topic name. It is not rejected: it is now read as the name of one topic. If you relied on `.` matching any character, move the value to `kafka.sourceTopicPattern`.
 
 ### Configuration for Streaming Mode
 

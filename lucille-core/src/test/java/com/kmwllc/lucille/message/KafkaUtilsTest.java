@@ -588,11 +588,51 @@ public class KafkaUtilsTest {
   }
 
   @Test
-  public void testSourceTopicAndSourceTopicPatternCannotBothBeSet() {
-    Config config = ConfigFactory.parseMap(Map.of("kafka.sourceTopic", "orders_source", "kafka.sourceTopicPattern", "orders_.*"));
-    IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> KafkaUtils.getSourceTopicPattern(config));
-    assertTrue(e.getMessage(), e.getMessage().contains("kafka.sourceTopic "));
-    assertTrue(e.getMessage(), e.getMessage().contains("kafka.sourceTopicPattern"));
+  public void testSourceTopicPatternMustMatchSourceTopicWhenBothAreSet() {
+    // a config shared by a Runner, which publishes to the topic, and WorkerIndexers, which read by the pattern
+    Config matching = ConfigFactory.parseMap(Map.of("kafka.sourceTopic", "orders_us_source", "kafka.sourceTopicPattern", "orders_.*_source"));
+    assertEquals("orders_.*_source", KafkaUtils.getSourceTopicPattern(matching).pattern());
+
+    Config notMatching = ConfigFactory.parseMap(Map.of("kafka.sourceTopic", "invoices_source", "kafka.sourceTopicPattern", "orders_.*_source"));
+    IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> KafkaUtils.getSourceTopicPattern(notMatching));
+    assertTrue(e.getMessage(), e.getMessage().contains("kafka.sourceTopicPattern \"orders_.*_source\""));
+    assertTrue(e.getMessage(), e.getMessage().contains("kafka.sourceTopic \"invoices_source\""));
+
+    // a match of part of the name is not a match, as for a consumer's pattern subscription
+    Config partial = ConfigFactory.parseMap(Map.of("kafka.sourceTopic", "orders_us_source", "kafka.sourceTopicPattern", "orders"));
+    assertThrows(IllegalArgumentException.class, () -> KafkaUtils.getSourceTopicPattern(partial));
+
+    // the topic is still validated when a pattern is set
+    Config regexAsTopic = ConfigFactory.parseMap(Map.of("kafka.sourceTopic", "orders_.*", "kafka.sourceTopicPattern", "orders_.*"));
+    assertThrows(IllegalArgumentException.class, () -> KafkaUtils.getSourceTopicPattern(regexAsTopic));
+  }
+
+  @Test
+  public void testPublishedTopicMatchedBySourceTopicPatternIsAccepted() {
+    // no pattern: nothing to check
+    KafkaUtils.requireSourceTopicPatternMatchesPublishedTopic("pipeline1", ConfigFactory.empty());
+    KafkaUtils.requireSourceTopicPatternMatchesPublishedTopic("pipeline1",
+        ConfigFactory.parseMap(Map.of("kafka.sourceTopic", "orders_us_source")));
+
+    // the default topic name, and a configured one, each covered by the pattern along with other topics
+    KafkaUtils.requireSourceTopicPatternMatchesPublishedTopic("pipeline1",
+        ConfigFactory.parseMap(Map.of("kafka.sourceTopicPattern", "pipeline\\d+_source")));
+    KafkaUtils.requireSourceTopicPatternMatchesPublishedTopic("pipeline1",
+        ConfigFactory.parseMap(Map.of("kafka.sourceTopic", "orders_us_source", "kafka.sourceTopicPattern", "orders_.*_source")));
+  }
+
+  @Test
+  public void testPublishedTopicNotMatchedBySourceTopicPatternIsRejected() {
+    // the Runner would publish to pipeline1_source, which a WorkerIndexer with this pattern never reads
+    Config config = ConfigFactory.parseString(BASE_KAFKA + "kafka.sourceTopicPattern: \"orders_.*_source\"");
+    IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> KafkaUtils.requireSourceTopicPatternMatchesPublishedTopic("pipeline1", config));
+    assertTrue(e.getMessage(), e.getMessage().contains("\"orders_.*_source\""));
+    assertTrue(e.getMessage(), e.getMessage().contains("\"pipeline1_source\""));
+
+    // the publisher makes the check as it is initialized, before it creates the event topic or any client
+    assertSame(IllegalArgumentException.class, assertThrows(RuntimeException.class,
+        () -> new KafkaPublisherMessenger(config).initialize("run1", "pipeline1")).getClass());
   }
 
   @Test

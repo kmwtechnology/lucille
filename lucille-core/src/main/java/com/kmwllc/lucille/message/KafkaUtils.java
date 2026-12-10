@@ -465,27 +465,64 @@ public class KafkaUtils {
    *
    * @param config The Lucille config.
    * @return The compiled pattern, or null.
+   *
+   * <p><code>kafka.sourceTopic</code> may be set as well, as in a config shared by a Runner, which publishes to that
+   * topic, and WorkerIndexers, which read by the pattern. The pattern must then match the topic.
+   *
    * @throws IllegalArgumentException if the pattern is empty or not a valid regular expression, or if
-   * <code>kafka.sourceTopic</code> is set as well.
+   * <code>kafka.sourceTopic</code> is set as well and is invalid or is not matched by the pattern.
    */
   public static Pattern getSourceTopicPattern(Config config) {
     if (!config.hasPath("kafka.sourceTopicPattern")) {
       return null;
     }
-    if (config.hasPath("kafka.sourceTopic")) {
-      throw new IllegalArgumentException("Both kafka.sourceTopic and kafka.sourceTopicPattern are set. Set "
-          + "kafka.sourceTopic to read one topic by name, or kafka.sourceTopicPattern to read every topic matching a "
-          + "regular expression, not both.");
-    }
-    String pattern = config.getString("kafka.sourceTopicPattern");
-    if (pattern.isEmpty()) {
+    String patternString = config.getString("kafka.sourceTopicPattern");
+    if (patternString.isEmpty()) {
       throw new IllegalArgumentException("Invalid kafka.sourceTopicPattern: it is empty.");
     }
+    Pattern pattern;
     try {
-      return Pattern.compile(pattern);
+      pattern = Pattern.compile(patternString);
     } catch (PatternSyntaxException e) {
-      throw new IllegalArgumentException("Invalid kafka.sourceTopicPattern \"" + pattern
+      throw new IllegalArgumentException("Invalid kafka.sourceTopicPattern \"" + patternString
           + "\": it is not a valid regular expression (" + e.getDescription() + ").", e);
+    }
+    if (config.hasPath("kafka.sourceTopic")) {
+      // the pipeline name is only used for the default name
+      String topic = getSourceTopicName(null, config);
+      if (!pattern.matcher(topic).matches()) {
+        throw new IllegalArgumentException("kafka.sourceTopicPattern \"" + patternString + "\" does not match "
+            + "kafka.sourceTopic \"" + topic + "\". When both are set, a WorkerIndexer reads the topics the pattern "
+            + "matches, and those must include the topic kafka.sourceTopic names, which is the one a Runner publishes "
+            + "to. Change the pattern to match the topic, or remove one of the two settings.");
+      }
+    }
+    return pattern;
+  }
+
+  /**
+   * Checks, for a Runner's publisher, that the topic it publishes to is one a WorkerIndexer running with the same
+   * config would read. The publisher writes only to the topic returned by {@link #getSourceTopicName} and has no use
+   * for <code>kafka.sourceTopicPattern</code>, but a Runner and its WorkerIndexers commonly share one config. If that
+   * config's pattern does not match the published topic, the WorkerIndexers never read the published documents, and
+   * the run waits for them until it times out with nothing naming the cause.
+   *
+   * @param pipelineName The name of the pipeline, which the default topic name is built from.
+   * @param config The Lucille config.
+   * @throws IllegalArgumentException if <code>kafka.sourceTopicPattern</code> is set and does not match the topic, or
+   * either setting is invalid.
+   */
+  static void requireSourceTopicPatternMatchesPublishedTopic(String pipelineName, Config config) {
+    Pattern pattern = getSourceTopicPattern(config);
+    if (pattern == null) {
+      return;
+    }
+    String topic = getSourceTopicName(pipelineName, config);
+    if (!pattern.matcher(topic).matches()) {
+      throw new IllegalArgumentException("kafka.sourceTopicPattern \"" + pattern.pattern() + "\" does not match the "
+          + "source topic \"" + topic + "\" that this Runner publishes to, so a WorkerIndexer running with this config "
+          + "would never read the published documents. Change the pattern to match the topic, set kafka.sourceTopic "
+          + "to a topic the pattern matches, or remove kafka.sourceTopicPattern.");
     }
   }
 
@@ -507,8 +544,9 @@ public class KafkaUtils {
   }
 
   /**
-   * Subscribes a WorkerIndexer's consumer to its source: by pattern when <code>kafka.sourceTopicPattern</code> is set,
-   * and otherwise by name to the one topic returned by {@link #getSourceTopicName}. The two are separate settings, so
+   * Subscribes a WorkerIndexer's consumer to its source: by pattern when <code>kafka.sourceTopicPattern</code> is set
+   * (whether or not <code>kafka.sourceTopic</code> is, see {@link #getSourceTopicPattern}), and otherwise by name to
+   * the one topic returned by {@link #getSourceTopicName}. The two are separate settings, so
    * nothing is inferred from the characters of a value, and a <code>.</code> in <code>kafka.sourceTopic</code> is
    * always a literal dot.
    *
@@ -520,7 +558,8 @@ public class KafkaUtils {
    * @param pipelineName The name of the pipeline, which the default topic name is built from.
    * @param config The Lucille config.
    * @param listener The rebalance listener, registered either way.
-   * @throws IllegalArgumentException if either setting is invalid, or both are set.
+   * @throws IllegalArgumentException if either setting is invalid, or both are set and the pattern does not match the
+   * topic.
    */
   static void subscribeToSource(Consumer<?, ?> consumer, String pipelineName, Config config,
       ConsumerRebalanceListener listener) {

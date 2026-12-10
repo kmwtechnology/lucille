@@ -42,6 +42,10 @@ public class KafkaPublisherMessenger implements PublisherMessenger {
     this.runId = runId;
     this.pipelineName = pipelineName;
 
+    // before anything is created: a pattern that misses the published topic would leave the run waiting on
+    // WorkerIndexers that never read it
+    KafkaUtils.requireSourceTopicPatternMatchesPublishedTopic(pipelineName, config);
+
     // create event topic explicitly with one partition
     try {
       KafkaUtils.createEventTopic(config, pipelineName, runId);

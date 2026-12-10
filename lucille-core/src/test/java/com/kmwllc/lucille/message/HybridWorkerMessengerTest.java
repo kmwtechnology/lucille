@@ -572,8 +572,16 @@ public class HybridWorkerMessengerTest {
   }
 
   @Test
-  public void testSourceTopicAndSourceTopicPatternTogetherAreRejected() {
+  public void testSourceTopicPatternWinsWhenItMatchesSourceTopic() {
+    // a config shared with a Runner that publishes to orders_source
+    SubscriptionRecorder recorder = subscribeWith(Map.of("sourceTopic", "orders_source", "sourceTopicPattern", "orders_.*"));
+    assertEquals("orders_.*", recorder.pattern.pattern());
+    assertTrue(recorder.subscription().isEmpty());
+  }
+
+  @Test
+  public void testSourceTopicPatternThatDoesNotMatchSourceTopicIsRejected() {
     assertThrows(IllegalArgumentException.class,
-        () -> subscribeWith(Map.of("sourceTopic", "orders_source", "sourceTopicPattern", "orders_.*")));
+        () -> subscribeWith(Map.of("sourceTopic", "invoices_source", "sourceTopicPattern", "orders_.*")));
   }
 }
