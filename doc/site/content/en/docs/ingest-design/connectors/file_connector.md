@@ -42,6 +42,8 @@ The URI scheme of each path selects the storage backend:
 
 A local filesystem client is always available. A path whose provider block (`s3`, `gcp`, `azure`) is missing fails the run when the connector reaches it. An `https` path whose host isn't in `azure.allowedHosts` fails at startup. With `traversal.maxConcurrentPaths: 1` (the default), paths are traversed in order, and a path that fails stops the run before the remaining paths are traversed.
 
+With state enabled, `paths` must not be empty, or the connector fails at startup. `paths: [${?VAR}]` gives an empty list when the variable is unset.
+
 On S3, GCS, and Azure, a path is a raw key prefix, so `s3://bucket/data` also traverses keys under `data2/`. End the path with `/` to limit it to one folder. For S3 paths, percent-encode special characters (e.g., `s3://bucket/folder%20with%20spaces`). When no `pathsToSkip` filter is set, S3 paths are listed in one flat listing rather than directory by directory, so files are published in S3 key order (see `listingMode` in [Traversal](#traversal)).
 
 ```hocon
@@ -206,6 +208,9 @@ Concurrency has these requirements, all checked at startup:
 
 - **Across paths:** with `maxConcurrentPaths: 1`, a failed path stops the run before the remaining paths are traversed. With any other value, every path runs to completion even after another fails, and then the run fails with all of the failures. Stopping the others would leave files they hadn't reached unmarked in state, and those would be tombstoned.
 - **Within a path** (`threadsPerPath`): the first failure, such as a failed listing, stops the path's other threads once they finish their current file, and the path fails.
+
+- **Symbolic links:** a local path that is a symbolic link to a directory fails. Use the path the link points to.
+- **No files found:** with state enabled, a path whose traversal finds no files fails the run. No tombstones are sent and no state rows are deleted.
 
 A file that fails to process is skipped (and moved to `moveToErrorFolder`, if set) either way; that doesn't fail the traversal.
 
@@ -399,7 +404,7 @@ File options control how the connector handles the files it finds. They go under
 | `maxSizeBytes` | Long | No | Maximum size, in bytes, of file content read into `file_content`. Must be positive and at most 2147483638 (`Integer.MAX_VALUE - 9`), or the connector fails at startup. A larger file is not published and is handled as a processing error (moved to `moveToErrorFolder`, if set); its known size is checked first, so it is not downloaded. An oversized entry in an archive is skipped, and the rest of the archive is still processed. Does not apply to files processed by a File Handler; see each handler's own `maxRecordBytes`. No limit by default. |
 | `handleArchivedFiles` | Boolean | No | Unpack `.zip` and `.tar` files (in any case) and process their entries. Downloads the archive on cloud storage. Default: `false`. |
 | `handleCompressedFiles` | Boolean | No | Decompress `.gz` files (in any case) before processing. Combined with `handleArchivedFiles`, this also handles `.tar.gz` (but not `.tgz`). Default: `false`. |
-| `moveToAfterProcessing` | String | No | Path or URI of a folder to move each file to after it is processed successfully. Only allowed with a single entry in `paths`, and must not be inside that path (checked at startup). |
+| `moveToAfterProcessing` | String | No | Path or URI of a folder to move each file to after it is processed successfully. Only allowed with a single entry in `paths`, and must not be inside that path (checked at startup). Can't be used with state. |
 | `moveToErrorFolder` | String | No | Path or URI of a folder to move a file to if an error occurs while processing it. Only allowed with a single entry in `paths`, and must not be inside that path (checked at startup). |
 
 Setting `moveToAfterProcessing` or `moveToErrorFolder` with more than one path fails at startup, as does a folder inside the path being traversed, where moved files would be found again. For a cloud path that is a raw prefix, "inside" includes any folder whose key starts with it: `s3://bucket/incoming` rejects `s3://bucket/incoming-done/`. It also includes any folder that would put moved files back under the path: `s3://bucket/incoming/` rejects `s3://bucket/incoming`, where a file would land at `incoming/incoming/a.csv`, and `s3://bucket`, where a file would land on its own key. The folder must be on the same storage provider as the path. Archive and compressed files are moved as a whole. A moved file keeps the name its provider identifies it by:
@@ -469,6 +474,8 @@ local file system paths may also be provided without a scheme - either absolute 
 
 The `FileConnector` can persist state to a JDBC-compatible database to track which files have been published and when. State enables `incremental` publish mode, `lastPublishedCutoff`, and tombstone detection. State is used whenever a `state` block is present, unless `enabled` is `false`.
 
+State can't be combined with `fileOptions.moveToAfterProcessing`, and the connector fails at startup if both are set. Moved files are no longer found under the path, so state would treat each one as deleted.
+
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `enabled` | Boolean | No | Set to `false` to disable state without removing the block. Default: `true`. |
@@ -512,7 +519,7 @@ A few constraints to be aware of when using state:
 
 ## Tombstone Generation
 
-When `filterOptions.sendTombstones: true` is set (requires incremental mode and state), the connector detects files that existed in previous runs but were not encountered in this one. For each such file it publishes a tombstone Document: its ID is built from the file path the same way as a regular file Document, and it has `file_expired: true` and is marked skipped (`___skipped: true`), so it bypasses all pipeline stages. Downstream, configure the Indexer to issue a delete when it encounters the marker field:
+When `filterOptions.sendTombstones: true` is set (requires incremental mode and state), the connector detects files that existed in previous runs but were not encountered in this one. For each such file it publishes a tombstone Document: its ID is built from the file path the same way as a regular file Document, and it has `file_expired: true` and is marked skipped (`___skipped: true`), so it bypasses all pipeline stages. A traversal that finds no files fails the run instead of treating every previously published file as deleted. Downstream, configure the Indexer to issue a delete when it encounters the marker field:
 
 ```hocon
 indexer {

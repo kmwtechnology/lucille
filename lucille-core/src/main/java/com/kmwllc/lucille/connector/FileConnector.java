@@ -91,7 +91,7 @@ import com.typesafe.config.Config;
  *   not apply to files processed by a file handler; see the handler's own limits. No limit by default.</li>
  *   <li>fileOptions.handleArchivedFiles (Boolean, Optional) : Process archive files. Defaults to false.</li>
  *   <li>fileOptions.handleCompressedFiles (Boolean, Optional) : Process compressed files. Defaults to false.</li>
- *   <li>fileOptions.moveToAfterProcessing (String, Optional) : URI to move files after successful processing (single input path only).</li>
+ *   <li>fileOptions.moveToAfterProcessing (String, Optional) : URI to move files after successful processing (single input path only). Can't be combined with state.</li>
  *   <li>fileOptions.moveToErrorFolder (String, Optional) : URI to move files if processing fails (single input path only).</li>
  *   <li>state.enabled (Boolean, Optional) : Set state database to be enabled or disabled (null). Defaults to true.</li>
  *   <li>state.driver (String, Optional) : JDBC driver class. Defaults to "org.h2.Driver".</li>
@@ -310,6 +310,15 @@ public class FileConnector extends AbstractConnector {
     if (startupParams.getMaxDocuments() != null && stateManager != null) {
       throw new IllegalArgumentException(TRAVERSAL + "." + MAX_DOCUMENTS + " can't be combined with state: files the traversal "
           + "doesn't reach would be treated as deleted.");
+    }
+
+    if (stateManager != null && config.hasPath("fileOptions." + MOVE_TO_AFTER_PROCESSING)) {
+      throw new IllegalArgumentException("fileOptions." + MOVE_TO_AFTER_PROCESSING + " can't be combined with state: moved "
+          + "files are no longer found under the path, so state would treat each one as deleted.");
+    }
+
+    if (storageURIs.isEmpty() && stateManager != null) {
+      throw new IllegalArgumentException("paths can't be empty when state is enabled: every file in state would be treated as deleted.");
     }
 
     if (concurrent) {
@@ -604,11 +613,19 @@ public class FileConnector extends AbstractConnector {
     }
 
     TraversalParams params = buildTraversalParams(pathToTraverse);
+    CountingFileStateTracker tracker = stateManager == null ? null : new CountingFileStateTracker(stateManager);
 
     try {
-      storageClient.traverse(publisher, params, stateManager);
+      storageClient.traverse(publisher, params, tracker);
     } catch (Exception e) {
       throw new ConnectorException("Error occurred while traversing " + pathToTraverse + ".", e);
+    }
+
+    // the run fails before tombstones are sent, and execute() keeps the rows
+    if (tracker != null && tracker.getEncounteredCount() == 0) {
+      throw new ConnectorException("Traversing " + pathToTraverse + " found no files. With state enabled, every file "
+          + "previously published from it would be treated as deleted, so the run fails instead. Check the path, or "
+          + "disable state if it really is empty.");
     }
   }
 

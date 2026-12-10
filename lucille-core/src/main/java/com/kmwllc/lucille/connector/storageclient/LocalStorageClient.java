@@ -52,6 +52,12 @@ public class LocalStorageClient extends BaseStorageClient {
       throw new AccessDeniedException(root.toString(), null, "The path to traverse is not readable.");
     }
 
+    // walkFileTree doesn't follow links, so it would visit a link to a directory as a single file and never see what's
+    // under it. A link to a file is read through the link, as before.
+    if (Files.isSymbolicLink(root) && Files.isDirectory(root)) {
+      throw new IOException("The path to traverse, " + root + ", is a symbolic link to a directory, which isn't followed. Use the path it points to.");
+    }
+
     Files.walkFileTree(root, new LocalFileVisitor(publisher, params, stateMgr));
   }
 
