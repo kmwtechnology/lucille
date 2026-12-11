@@ -284,31 +284,6 @@
               </executions>
             </plugin>
 
-            <!-- Copies lucille-logging's default config to target/conf/lucille-log4j2.xml, which the Dockerfile ships as the
-                 editable conf/log4j2.xml (the Docker build context is this module, so it cannot reach lucille-logging). -->
-            <plugin>
-              <groupId>org.apache.maven.plugins</groupId>
-              <artifactId>maven-resources-plugin</artifactId>
-              <executions>
-                <execution>
-                  <id>copy-log4j2-config</id>
-                  <phase>prepare-package</phase>
-                  <goals><goal>copy-resources</goal></goals>
-                  <configuration>
-                    <outputDirectory>${project.build.directory}/conf</outputDirectory>
-                    <resources>
-                      <resource>
-                        <directory>${project.basedir}/../../lucille-logging/src/main/resources</directory>
-                        <includes>
-                          <include>lucille-log4j2.xml</include>
-                        </includes>
-                      </resource>
-                    </resources>
-                  </configuration>
-                </execution>
-              </executions>
-            </plugin>
-
             <!-- Dropwizard's test support (ResourceExtension, DropwizardAppExtension) bootstraps Logback directly, so the
                  tests select Logback as the SLF4J provider. The API itself selects log4j2 (see APIApplication). -->
             <plugin>

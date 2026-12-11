@@ -1,10 +1,10 @@
 # Lucille API Example
 
-Runs the `lucille-api` Docker image (the same Dockerfile published as `kmwtechnology/lucille-api`) and verifies it end to end over HTTP.
+Runs the `lucille-slim` Docker image (the same Dockerfile stage published as `kmwtechnology/lucille-slim`), started as the API, and verifies it end to end over HTTP.
 
 ## How to run the example
 
-1. Run `mvn clean install -DskipTests -Pshaded-plugin-jars -Padmin-ui` at the top level directory of lucille. `-Pshaded-plugin-jars` ensures the `lucille-api-plugin.jar` is built, and `-Padmin-ui` builds `lucille-admin-ui.jar`, which the image also ships (needs network access for Node).
+1. Run `mvn clean install -DskipTests -Padmin-ui` at the top level directory of lucille. This builds `lucille-slim/target/lib`, which the image copies; `-Padmin-ui` adds `lucille-admin-ui.jar` to it (needs network access for Node).
 2. Run `mvn verify -Pnightly` in the `lucille-api-example` directory. (`scripts/run-nightly.sh` can also be run directly, but needs `mvn package` to have been run in this directory first.)
 
 ### What it checks

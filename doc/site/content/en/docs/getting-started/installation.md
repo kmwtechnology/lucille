@@ -112,7 +112,7 @@ java -Dlog4j2.configurationFile=classpath:lucille-log4j2.xml -Dconfig.file=my-co
 
 `lucille-all/target/lib` holds every module. For a config that uses only lucille-core components, `-cp 'lucille-core/target/lucille.jar:lucille-core/target/lib/*:lucille-logging/target/lucille-logging.jar:lucille-logging/target/lib/*'` is enough. Always include `lucille-logging` and the `-Dlog4j2.configurationFile` flag, or you get no log output.
 
-Alternatively, skip the build and run a published Docker image: `kmwtechnology/lucille-all` (every plugin) or `kmwtechnology/lucille` (core and logging only). Images are tagged `<release>.<revision>`, for example `1.0.0-alpha.0`; there is no `latest` tag. See [Running Lucille]({{< relref "docs/getting-started/running-lucille" >}}).
+Alternatively, skip the build and run a published Docker image: `kmwtechnology/lucille-all` (every plugin), `kmwtechnology/lucille-slim` (the Admin API and UI plus the Solr, OpenSearch and Elasticsearch plugins) or `kmwtechnology/lucille` (core and logging only). Images are tagged `<release>.<revision>`, for example `1.0.0-alpha.0`; there is no `latest` tag. See [Running Lucille]({{< relref "docs/getting-started/running-lucille" >}}).
 
 ### Developing New Lucille Components (Stages, Connectors, Indexers)
 

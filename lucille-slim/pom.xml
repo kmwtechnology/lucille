@@ -1,0 +1,151 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>com.kmwllc</groupId>
+    <artifactId>lucille-parent</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+    <relativePath>../lucille-parent/pom.xml</relativePath>
+  </parent>
+
+  <artifactId>lucille-slim</artifactId>
+  <packaging>jar</packaging>
+  <name>Lucille: Slim</name>
+  <description>
+    Aggregator module that bundles lucille-core with the Admin API (and, with the admin-ui profile, the Admin UI) and
+    the Solr, OpenSearch and Elasticsearch plugins. It produces no sources of its own as its purpose is to assemble a
+    single runtime classpath (target/lib) for the "lucille-slim" Docker image. See lucille-all for the same idea with
+    every plugin.
+
+    Each plugin jar is kept separate (not shaded together), so that per-jar
+    META-INF/services/com.kmwllc.lucille.core.Indexer files are all present and read from the classpath at runtime.
+  </description>
+
+  <properties>
+    <maven.deploy.skip>true</maven.deploy.skip>
+    <!-- Same as lucille-api (see dependencyManagement below) -->
+    <jetty.version>12.1.13</jetty.version>
+  </properties>
+
+  <!-- The version pins below are the ones lucille-all uses for this mix of modules; keep them in sync with
+       lucille-all/pom.xml and lucille-plugins/lucille-api/pom.xml. Imported BOMs and managed versions don't carry over
+       through a dependency, so without them this classpath would resolve the versions Dropwizard and the plugins pull
+       in on their own. -->
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>io.opentelemetry</groupId>
+        <artifactId>opentelemetry-bom</artifactId>
+        <version>${opentelemetry.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <!-- Dropwizard pulls Jetty 12.1.9 (CVEs) and Solr's client stack pulls 12.0.x; the whole set must share one version. -->
+      <dependency>
+        <groupId>org.eclipse.jetty</groupId>
+        <artifactId>jetty-bom</artifactId>
+        <version>${jetty.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>org.eclipse.jetty.ee10</groupId>
+        <artifactId>jetty-ee10-bom</artifactId>
+        <version>${jetty.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>org.hibernate.validator</groupId>
+        <artifactId>hibernate-validator</artifactId>
+        <version>8.0.6.Final</version>
+      </dependency>
+      <!-- jakarta.annotation-api 1.3.5 (from opensearch-java) still uses the javax.annotation package, so Dropwizard
+           fails with ClassNotFoundException: jakarta.annotation.Priority. -->
+      <dependency>
+        <groupId>jakarta.annotation</groupId>
+        <artifactId>jakarta.annotation-api</artifactId>
+        <version>2.1.1</version>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.kmwllc</groupId>
+      <artifactId>lucille-core</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+
+    <dependency>
+      <groupId>com.kmwllc</groupId>
+      <artifactId>lucille-logging</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+
+    <dependency>
+      <groupId>com.kmwllc</groupId>
+      <artifactId>lucille-solr</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>com.kmwllc</groupId>
+      <artifactId>lucille-opensearch</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>com.kmwllc</groupId>
+      <artifactId>lucille-elasticsearch</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+
+    <!-- The Admin API. Configs submitted to it run in the API's JVM, so they can use the components above. -->
+    <dependency>
+      <groupId>com.kmwllc</groupId>
+      <artifactId>lucille-api</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+  </dependencies>
+
+  <profiles>
+    <!-- Same id as the lucille-plugins profile that builds lucille-admin-ui, so one -Padmin-ui flag builds the UI jar
+         and adds it to target/lib. A plain build (no Node) still works and serves the API without /admin. -->
+    <profile>
+      <id>admin-ui</id>
+      <dependencies>
+        <dependency>
+          <groupId>com.kmwllc</groupId>
+          <artifactId>lucille-admin-ui</artifactId>
+          <version>${project.version}</version>
+        </dependency>
+      </dependencies>
+    </profile>
+  </profiles>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-dependency-plugin</artifactId>
+        <version>3.1.1</version>
+        <executions>
+          <execution>
+            <id>copy-dependencies</id>
+            <phase>package</phase>
+            <goals>
+              <goal>copy-dependencies</goal>
+            </goals>
+            <configuration>
+              <outputDirectory>${project.build.directory}/lib</outputDirectory>
+              <includeScope>runtime</includeScope>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

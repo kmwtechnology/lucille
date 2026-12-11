@@ -176,7 +176,7 @@ http://<api-host>:8080/admin
 The servlet falls back to `index.html` for client-side routes (for example
 `/admin/configs/<id>`), so refreshing or deep-linking into the app works. When the UI jar is not on
 the classpath, the API does not register the servlet and `/admin` is not served. The released
-`lucille-api` Docker image includes both jars, and so does the `lucille-all` image (run it with
+`lucille-slim` Docker image includes both jars, and so does the `lucille-all` image (run it with
 `LUCILLE_ROLE=api`), which also has every plugin.
 
 ## Project layout
