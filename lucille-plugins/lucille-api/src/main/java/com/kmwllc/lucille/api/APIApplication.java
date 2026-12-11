@@ -12,6 +12,7 @@ import com.kmwllc.lucille.api.auth.BasicAuthenticator;
 import com.kmwllc.lucille.api.auth.JwtAuthenticator;
 import com.kmwllc.lucille.api.auth.JwtService;
 import com.kmwllc.lucille.api.auth.RequireAuthDynamicFeature;
+import com.kmwllc.lucille.api.auth.SuppressBasicChallengeFilter;
 import com.kmwllc.lucille.api.config.AuthConfiguration.AuthType;
 import com.kmwllc.lucille.api.config.LucilleAPIConfiguration;
 import com.kmwllc.lucille.core.RunnerManager;
@@ -163,6 +164,7 @@ public class APIApplication extends Application<LucilleAPIConfiguration> {
       }
 
       env.jersey().register(new RequireAuthDynamicFeature(buildAuthFilter(config, jwtService), AUTH_EXEMPT_PACKAGES));
+      env.jersey().register(new SuppressBasicChallengeFilter());
       env.jersey().register(new AuthValueFactoryProvider.Binder<>(PrincipalImpl.class));
       log.info("Authentication has been enabled (Basic and Bearer accepted).");
       if (usesPlainHttp(config)) {

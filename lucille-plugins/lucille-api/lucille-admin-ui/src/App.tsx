@@ -1,6 +1,7 @@
 import { Routes, Route } from "react-router-dom"
 import { ErrorFallback } from "./components/error-fallback/error-fallback"
 import { HealthProvider } from "./hooks/health-provider"
+import { SessionExpiredDialog } from "./components/session-expired-dialog/session-expired-dialog"
 import RequireAuth from "./components/require-auth/require-auth"
 import Layout from "./components/layout/layout"
 import Login from "./pages/login/login"
@@ -34,6 +35,7 @@ function App() {
           </Route>
         </Route>
       </Routes>
+      <SessionExpiredDialog />
       </HealthProvider>
     </ErrorFallback>
   )

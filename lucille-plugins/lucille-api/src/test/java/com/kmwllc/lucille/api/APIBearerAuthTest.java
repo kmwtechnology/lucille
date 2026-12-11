@@ -3,6 +3,8 @@ package com.kmwllc.lucille.api;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import com.kmwllc.lucille.api.config.LucilleAPIConfiguration;
 import com.kmwllc.lucille.api.objects.LoginRequest;
@@ -81,6 +83,35 @@ public class APIBearerAuthTest {
         .header(HttpHeaders.AUTHORIZATION, "Bearer not-a-real-token")
         .get().getStatus();
     assertEquals(401, status);
+  }
+
+  @Test
+  public void testBareRequestReceivesBasicChallenge() {
+    Response response = client.target(url + "/v1/config").request().get();
+    assertEquals(401, response.getStatus());
+    String challenge = response.getHeaderString(HttpHeaders.WWW_AUTHENTICATE);
+    assertNotNull("A bare request should get a WWW-Authenticate challenge.", challenge);
+    assertTrue(challenge.startsWith("Basic"));
+  }
+
+  @Test
+  public void testAdminUiRequestWithStaleTokenGetsNoChallenge() {
+    Response response = client.target(url + "/v1/config").request()
+        .header(HttpHeaders.AUTHORIZATION, "Bearer not-a-real-token")
+        .header("X-Requested-With", "XMLHttpRequest")
+        .get();
+    assertEquals(401, response.getStatus());
+    assertNull("The browser login popup is triggered by this header.",
+        response.getHeaderString(HttpHeaders.WWW_AUTHENTICATE));
+  }
+
+  @Test
+  public void testAdminUiRequestWithNoTokenGetsNoChallenge() {
+    Response response = client.target(url + "/v1/config").request()
+        .header("X-Requested-With", "XMLHttpRequest")
+        .get();
+    assertEquals(401, response.getStatus());
+    assertNull(response.getHeaderString(HttpHeaders.WWW_AUTHENTICATE));
   }
 
   @Test
