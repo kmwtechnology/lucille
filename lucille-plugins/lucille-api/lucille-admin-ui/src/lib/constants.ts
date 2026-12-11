@@ -1,5 +1,14 @@
 import { BookOpen, Home, Play, Settings } from "lucide-react"
 
+/**
+ * Characters of an error message shown before it is collapsed behind a "Show full message" toggle.
+ * Set high so validation errors normally display in full; override with VITE_ERROR_MESSAGE_MAX_LENGTH.
+ */
+export const ERROR_MESSAGE_MAX_LENGTH = (() => {
+  const configured = Number(import.meta.env.VITE_ERROR_MESSAGE_MAX_LENGTH)
+  return Number.isFinite(configured) && configured > 0 ? configured : 1000
+})()
+
 /** Base URL prefix for all API requests. Empty by default (same-origin). */
 export const API_BASE = import.meta.env.VITE_API_BASE ?? ""
 

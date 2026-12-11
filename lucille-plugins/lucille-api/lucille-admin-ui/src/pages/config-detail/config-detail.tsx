@@ -16,6 +16,7 @@ import { BackLink } from "@/components/back-link/back-link"
 import { CopyButton } from "@/components/copy-button/copy-button"
 import { ConfigChips, shortClassName } from "@/components/config-summary/config-summary"
 import { LoadingText } from "@/components/loading-text/loading-text"
+import { ErrorMessage } from "@/components/error-message/error-message"
 import { ErrorState } from "@/components/error-state/error-state"
 import styles from "./config-detail.module.css"
 
@@ -38,7 +39,7 @@ function StartRunButton({ configId }: { configId: string }) {
         {submitting ? "Starting..." : "Start Run"}
       </Button>
       {state.status === "error" && (
-        <span className={styles.startError}>{state.error}</span>
+        <span className={styles.startError}><ErrorMessage message={state.error} /></span>
       )}
     </>
   )

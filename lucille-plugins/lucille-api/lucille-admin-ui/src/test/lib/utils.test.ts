@@ -181,12 +181,10 @@ describe("errorMessageFrom", () => {
     expect(await errorMessageFrom(res)).toBe("plain text failure")
   })
 
-  // Over-long messages are capped and ellipsized so the UI can't be flooded.
-  it("truncates very long messages", async () => {
-    const long = "x".repeat(400)
-    const res = response(JSON.stringify({ message: long }), { status: 500 })
-    const result = await errorMessageFrom(res)
-    expect(result).toHaveLength(300)
-    expect(result.endsWith("…")).toBe(true)
+  // Long messages are returned whole; the UI decides how to collapse them.
+  it("does not truncate long messages", async () => {
+    const long = "x".repeat(10_000)
+    const res = response(JSON.stringify({ message: long }), { status: 400 })
+    expect(await errorMessageFrom(res)).toBe(long)
   })
 })
