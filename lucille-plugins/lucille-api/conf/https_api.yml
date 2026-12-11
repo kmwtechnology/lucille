@@ -11,6 +11,12 @@ server:
       keyStoreType: JKS
       validateCerts: false
       validatePeers: false
+  # The admin servlet (metrics, thread dumps, health checks, tasks such as gc) has no authentication.
+  # Keep it on localhost. Set bindHost to another address only if the port is otherwise protected.
+  adminConnectors:
+    - type: http
+      port: 8081
+      bindHost: 127.0.0.1
   requestLog:
     type: external
 logging:

@@ -128,6 +128,14 @@ Over plain HTTP the password and tokens travel unencrypted, and the API logs a w
 
 To turn authentication off for local experimentation, set `enabled: false` under `auth` in a copy of `conf/api.yml`. `GET /v1/auth-info` reports which mode the API is in.
 
+### Admin port
+
+Dropwizard also serves an admin servlet on port 8081. It exposes metrics, thread dumps, health checks and tasks such as `gc`, and it has no authentication. 
+The settings above do not cover it. The API binds it to `127.0.0.1` when `server.adminConnectors` has no `bindHost`, and the shipped `conf/api.yml` and `conf/https_api.yml` set `bindHost: 127.0.0.1` explicitly. 
+To reach it from another host, set `bindHost` (for example `0.0.0.0`) on the admin connector on a network you trust. 
+This requires `server.type: default`. With `type: simple` the admin servlet shares the application port and cannot be bound separately. 
+Nothing in the API or the Admin UI uses this port, and `GET /v1/systemstats/metrics` serves metrics on the authenticated port.
+
 ---
 
 ## Endpoints
