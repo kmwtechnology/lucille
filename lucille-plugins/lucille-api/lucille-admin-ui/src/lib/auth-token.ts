@@ -54,8 +54,15 @@ export function notifyUnauthorized(): void {
   unauthorizedHandler?.()
 }
 
-/** Builds the Authorization header when a token is present, else an empty object. */
+/**
+ * Headers for requests to protected endpoints. Always includes X-Requested-With, which tells the API
+ * to omit the `WWW-Authenticate: Basic` challenge from a 401 so the browser never shows its native
+ * login dialog; the UI handles 401s with its own login page. Adds the Authorization header when a
+ * token is present.
+ */
 export function authHeader(): Record<string, string> {
   const token = getToken()
-  return token ? { Authorization: `Bearer ${token}` } : {}
+  return token
+    ? { "X-Requested-With": "XMLHttpRequest", Authorization: `Bearer ${token}` }
+    : { "X-Requested-With": "XMLHttpRequest" }
 }

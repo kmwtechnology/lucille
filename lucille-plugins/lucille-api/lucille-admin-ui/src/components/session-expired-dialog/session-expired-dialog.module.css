@@ -1,0 +1,21 @@
+@reference "../../index.css";
+
+.overlay {
+  @apply fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4;
+}
+
+.dialog {
+  @apply w-full max-w-md rounded-lg bg-white p-6 shadow-xl;
+}
+
+.title {
+  @apply text-lg font-semibold text-gray-900;
+}
+
+.message {
+  @apply mt-2 text-sm text-gray-600;
+}
+
+.actions {
+  @apply mt-6 flex justify-end;
+}
