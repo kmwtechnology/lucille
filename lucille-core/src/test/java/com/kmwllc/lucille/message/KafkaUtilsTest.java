@@ -1,9 +1,22 @@
 package com.kmwllc.lucille.message;
 
 import com.kmwllc.lucille.core.Document;
+import com.kmwllc.lucille.core.KafkaDocument;
 import com.kmwllc.lucille.util.StoringAppender;
 import com.typesafe.config.Config;
+import com.kmwllc.lucille.core.ConfigValidator;
 import com.typesafe.config.ConfigFactory;
+import org.apache.kafka.common.PartitionInfo;
+import org.apache.kafka.common.KafkaException;
+import org.apache.kafka.clients.consumer.MockConsumer;
+import org.apache.kafka.clients.consumer.OffsetResetStrategy;
+import org.apache.kafka.clients.producer.MockProducer;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
@@ -31,6 +44,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -505,6 +519,297 @@ public class KafkaUtilsTest {
         ConfigFactory.parseString("indexer.sendFailedDocsToTopic: true")));
     assertFalse(KafkaUtils.indexerFailTopicEnabled(
         ConfigFactory.parseString("indexer.sendFailedDocsToTopic: false")));
+  }
+
+  @Test
+  public void testFailTopicName() {
+    assertEquals("pipeline1_fail", KafkaUtils.getFailTopicName(ConfigFactory.empty(), "pipeline1"));
+    assertEquals("tenant-a.dead_letter",
+        KafkaUtils.getFailTopicName(ConfigFactory.parseString("kafka.failTopic: \"tenant-a.dead_letter\""), "pipeline1"));
+  }
+
+  @Test
+  public void testInvalidFailTopicNameIsRejected() {
+    // a fail topic is written to, never subscribed to, so it can't be a pattern
+    for (String name : List.of("orders_.*_fail", "fail topic", "fail/topic", "")) {
+      Config config = ConfigFactory.parseMap(Map.of("kafka.failTopic", name));
+      IllegalArgumentException e =
+          assertThrows(IllegalArgumentException.class, () -> KafkaUtils.getFailTopicName(config, "pipeline1"));
+      assertTrue(e.getMessage(), e.getMessage().contains("kafka.failTopic"));
+    }
+
+    Config tooLong = ConfigFactory.parseMap(Map.of("kafka.failTopic", "a".repeat(250)));
+    assertThrows(IllegalArgumentException.class, () -> KafkaUtils.getFailTopicName(tooLong, "pipeline1"));
+    assertEquals("a".repeat(249),
+        KafkaUtils.getFailTopicName(ConfigFactory.parseMap(Map.of("kafka.failTopic", "a".repeat(249))), "pipeline1"));
+  }
+
+  @Test
+  public void testFailTopicIsAKnownKafkaProperty() throws Exception {
+    Config config = ConfigFactory.parseString("connectors: [], pipelines: [], indexer { type: \"Nop\" }\n"
+        + BASE_KAFKA + "kafka.failTopic: \"dead_letter\"");
+    assertTrue(ConfigValidator.validate(config).toString(), ConfigValidator.validate(config).isEmpty());
+  }
+
+  @Test
+  public void testSourceTopicIsAlwaysALiteralName() {
+    assertEquals("pipeline1_source", KafkaUtils.getSourceTopicName("pipeline1", ConfigFactory.empty()));
+    // a dot is a literal dot, not a regex wildcard
+    for (String name : List.of("orders_source", "orders.v1", "a.b-c_d")) {
+      assertEquals(name, KafkaUtils.getSourceTopicName("pipeline1", ConfigFactory.parseMap(Map.of("kafka.sourceTopic", name))));
+    }
+
+    // what used to be subscribed as a regex is rejected, with a message naming the setting to move it to
+    for (String name : List.of("orders_.*_source", "src[12]", "source topic", "")) {
+      Config config = ConfigFactory.parseMap(Map.of("kafka.sourceTopic", name));
+      IllegalArgumentException e =
+          assertThrows(name, IllegalArgumentException.class, () -> KafkaUtils.getSourceTopicName("pipeline1", config));
+      assertTrue(e.getMessage(), e.getMessage().contains("kafka.sourceTopic \"" + name + "\""));
+      assertTrue(e.getMessage(), e.getMessage().contains("kafka.sourceTopicPattern"));
+    }
+  }
+
+  @Test
+  public void testSourceTopicPattern() {
+    assertNull(KafkaUtils.getSourceTopicPattern(ConfigFactory.empty()));
+    assertNull(KafkaUtils.getSourceTopicPattern(ConfigFactory.parseString("kafka.sourceTopic: \"orders_source\"")));
+    assertEquals("orders_.*_source", KafkaUtils.getSourceTopicPattern(
+        ConfigFactory.parseMap(Map.of("kafka.sourceTopicPattern", "orders_.*_source"))).pattern());
+    // a pattern made only of topic name characters is still a pattern: the setting decides, not the characters
+    assertTrue(KafkaUtils.getSourceTopicPattern(ConfigFactory.parseMap(Map.of("kafka.sourceTopicPattern", "orders.v1")))
+        .matcher("ordersXv1").matches());
+
+    for (String invalid : List.of("orders_[", "")) {
+      Config config = ConfigFactory.parseMap(Map.of("kafka.sourceTopicPattern", invalid));
+      IllegalArgumentException e =
+          assertThrows(invalid, IllegalArgumentException.class, () -> KafkaUtils.getSourceTopicPattern(config));
+      assertTrue(e.getMessage(), e.getMessage().contains("kafka.sourceTopicPattern"));
+    }
+  }
+
+  @Test
+  public void testSourceTopicPatternMustMatchSourceTopicWhenBothAreSet() {
+    // a config shared by a Runner, which publishes to the topic, and WorkerIndexers, which read by the pattern
+    Config matching = ConfigFactory.parseMap(Map.of("kafka.sourceTopic", "orders_us_source", "kafka.sourceTopicPattern", "orders_.*_source"));
+    assertEquals("orders_.*_source", KafkaUtils.getSourceTopicPattern(matching).pattern());
+
+    Config notMatching = ConfigFactory.parseMap(Map.of("kafka.sourceTopic", "invoices_source", "kafka.sourceTopicPattern", "orders_.*_source"));
+    IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> KafkaUtils.getSourceTopicPattern(notMatching));
+    assertTrue(e.getMessage(), e.getMessage().contains("kafka.sourceTopicPattern \"orders_.*_source\""));
+    assertTrue(e.getMessage(), e.getMessage().contains("kafka.sourceTopic \"invoices_source\""));
+
+    // a match of part of the name is not a match, as for a consumer's pattern subscription
+    Config partial = ConfigFactory.parseMap(Map.of("kafka.sourceTopic", "orders_us_source", "kafka.sourceTopicPattern", "orders"));
+    assertThrows(IllegalArgumentException.class, () -> KafkaUtils.getSourceTopicPattern(partial));
+
+    // the topic is still validated when a pattern is set
+    Config regexAsTopic = ConfigFactory.parseMap(Map.of("kafka.sourceTopic", "orders_.*", "kafka.sourceTopicPattern", "orders_.*"));
+    assertThrows(IllegalArgumentException.class, () -> KafkaUtils.getSourceTopicPattern(regexAsTopic));
+  }
+
+  @Test
+  public void testPublishedTopicMatchedBySourceTopicPatternIsAccepted() {
+    // no pattern: nothing to check
+    KafkaUtils.requireSourceTopicPatternMatchesPublishedTopic("pipeline1", ConfigFactory.empty());
+    KafkaUtils.requireSourceTopicPatternMatchesPublishedTopic("pipeline1",
+        ConfigFactory.parseMap(Map.of("kafka.sourceTopic", "orders_us_source")));
+
+    // the default topic name, and a configured one, each covered by the pattern along with other topics
+    KafkaUtils.requireSourceTopicPatternMatchesPublishedTopic("pipeline1",
+        ConfigFactory.parseMap(Map.of("kafka.sourceTopicPattern", "pipeline\\d+_source")));
+    KafkaUtils.requireSourceTopicPatternMatchesPublishedTopic("pipeline1",
+        ConfigFactory.parseMap(Map.of("kafka.sourceTopic", "orders_us_source", "kafka.sourceTopicPattern", "orders_.*_source")));
+  }
+
+  @Test
+  public void testPublishedTopicNotMatchedBySourceTopicPatternIsRejected() {
+    // the Runner would publish to pipeline1_source, which a WorkerIndexer with this pattern never reads
+    Config config = ConfigFactory.parseString(BASE_KAFKA + "kafka.sourceTopicPattern: \"orders_.*_source\"");
+    IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> KafkaUtils.requireSourceTopicPatternMatchesPublishedTopic("pipeline1", config));
+    assertTrue(e.getMessage(), e.getMessage().contains("\"orders_.*_source\""));
+    assertTrue(e.getMessage(), e.getMessage().contains("\"pipeline1_source\""));
+
+    // the publisher makes the check as it is initialized, before it creates the event topic or any client
+    assertSame(IllegalArgumentException.class, assertThrows(RuntimeException.class,
+        () -> new KafkaPublisherMessenger(config).initialize("run1", "pipeline1")).getClass());
+  }
+
+  @Test
+  public void testSourceTopicPatternIsAKnownKafkaProperty() throws Exception {
+    Config config = ConfigFactory.parseString("connectors: [], pipelines: [], indexer { type: \"Nop\" }\n"
+        + BASE_KAFKA + "kafka.sourceTopicPattern: \"orders_.*_source\"");
+    assertTrue(ConfigValidator.validate(config).toString(), ConfigValidator.validate(config).isEmpty());
+  }
+
+  @Test
+  public void testADistributedWorkerRejectsASourceTopicPattern() {
+    // only a WorkerIndexer subscribes by pattern; a Worker that ignored the setting would read the default topic
+    Config config = ConfigFactory.parseString(BASE_KAFKA + "kafka.events: false\nkafka.sourceTopicPattern: \"orders_.*\"");
+    MockConsumer<String, KafkaDocument> consumer = new MockConsumer<>(OffsetResetStrategy.EARLIEST);
+
+    IllegalArgumentException e =
+        assertThrows(IllegalArgumentException.class, () -> new KafkaWorkerMessenger(config, "pipeline1", consumer));
+    assertTrue(e.getMessage(), e.getMessage().contains("kafka.sourceTopicPattern"));
+    assertTrue(e.getMessage(), e.getMessage().contains("WorkerIndexer"));
+    assertTrue(consumer.closed());
+  }
+
+  @Test
+  public void testAFailTopicCheckThatIsWaitingDoesNotBlockAnother() throws Exception {
+    Config config = ConfigFactory.parseString(BASE_KAFKA);
+    CountDownLatch waiting = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    // as a producer waiting max.block.ms for the metadata of a topic that is missing
+    MockProducer<String, Document> slowProducer = new MockProducer<>() {
+      @Override
+      public List<PartitionInfo> partitionsFor(String topic) {
+        waiting.countDown();
+        try {
+          release.await();
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+        return List.of(new PartitionInfo(topic, 0, null, null, null));
+      }
+    };
+    ExecutorService executor = Executors.newFixedThreadPool(2);
+    try {
+      Future<?> slow = executor.submit(
+          () -> KafkaUtils.requireFailTopic(slowProducer, "notBlocking_slow_fail", config, "worker.maxRetries"));
+      assertTrue(waiting.await(5, TimeUnit.SECONDS));
+
+      Future<?> other = executor.submit(
+          () -> KafkaUtils.requireFailTopic(new CountingProducer(), "notBlocking_other_fail", config, "worker.maxRetries"));
+      // fails with a TimeoutException if the first check holds a lock while it waits
+      other.get(5, TimeUnit.SECONDS);
+      assertFalse(slow.isDone());
+
+      release.countDown();
+      slow.get(5, TimeUnit.SECONDS);
+    } finally {
+      release.countDown();
+      executor.shutdownNow();
+    }
+  }
+
+  // A producer whose fail topic lookup is counted, and fails while failure is set.
+  private static final class CountingProducer extends MockProducer<String, Document> {
+    private int lookups = 0;
+    private KafkaException failure;
+
+    @Override
+    public synchronized List<PartitionInfo> partitionsFor(String topic) {
+      lookups++;
+      if (failure != null) {
+        throw failure;
+      }
+      return List.of(new PartitionInfo(topic, 0, null, null, null));
+    }
+  }
+
+  @Test
+  public void testFailTopicIsCheckedOncePerJvm() {
+    Config config = ConfigFactory.parseString(BASE_KAFKA);
+    CountingProducer producer = new CountingProducer();
+    // as two worker threads' messengers would
+    KafkaUtils.requireFailTopic(producer, "checkedOnce_fail", config, "worker.maxRetries");
+    KafkaUtils.requireFailTopic(producer, "checkedOnce_fail", config, "worker.maxRetries");
+    assertEquals(1, producer.lookups);
+
+    // another topic, and the same name on another cluster, are checked themselves
+    KafkaUtils.requireFailTopic(producer, "checkedOnce_other_fail", config, "worker.maxRetries");
+    Config otherCluster = ConfigFactory.parseString("kafka.bootstrapServers: \"elsewhere:9092\"");
+    KafkaUtils.requireFailTopic(producer, "checkedOnce_fail", otherCluster, "worker.maxRetries");
+    assertEquals(3, producer.lookups);
+  }
+
+  @Test
+  public void testMissingFailTopicFailsWithAMessageNamingIt() {
+    Config config = ConfigFactory.parseString(BASE_KAFKA);
+    CountingProducer producer = new CountingProducer();
+    producer.failure = new org.apache.kafka.common.errors.TimeoutException("Topic missing_fail not present in metadata after 60000 ms.");
+
+    IllegalStateException e = assertThrows(IllegalStateException.class,
+        () -> KafkaUtils.requireFailTopic(producer, "missing_fail", config, "worker.maxRetries"));
+    assertTrue(e.getMessage(), e.getMessage().contains("\"missing_fail\""));
+    assertTrue(e.getMessage(), e.getMessage().contains("worker.maxRetries"));
+    assertTrue(e.getMessage(), e.getMessage().contains("kafka.failTopic"));
+    assertSame(producer.failure, e.getCause());
+
+    // a failed check is not remembered: once the topic exists, the next messenger finds it
+    producer.failure = null;
+    KafkaUtils.requireFailTopic(producer, "missing_fail", config, "worker.maxRetries");
+    assertEquals(2, producer.lookups);
+  }
+
+  @Test
+  public void testFailTopicCheckDoesNotClaimTheTopicIsMissing() {
+    // the lookup also fails when the broker can't be reached or the client is not authorized, so the message says
+    // what failed rather than that the topic was not found
+    Config config = ConfigFactory.parseString(BASE_KAFKA);
+    CountingProducer producer = new CountingProducer();
+    producer.failure = new org.apache.kafka.common.errors.TopicAuthorizationException("Not authorized to access topics: [denied_fail]");
+
+    IllegalStateException e = assertThrows(IllegalStateException.class,
+        () -> KafkaUtils.requireFailTopic(producer, "denied_fail", config, "indexer.sendFailedDocsToTopic"));
+    assertTrue(e.getMessage(), e.getMessage().startsWith("Could not confirm that the fail topic \"denied_fail\" exists"));
+    assertTrue(e.getMessage(), e.getMessage().contains("TopicAuthorizationException: Not authorized to access topics"));
+    assertFalse(e.getMessage(), e.getMessage().contains("could not be found"));
+    assertSame(producer.failure, e.getCause());
+  }
+
+  @Test
+  public void testCloseAfterFailedConstruction() {
+    RuntimeException failure = new IllegalArgumentException("bad setting");
+    boolean[] closed = {false};
+    assertSame(failure, KafkaUtils.closeAfterFailedConstruction(failure, () -> closed[0] = true));
+    assertTrue(closed[0]);
+    assertEquals(0, failure.getSuppressed().length);
+
+    // a failure to close does not replace what the constructor failed with
+    Exception closeFailure = new IllegalStateException("close failed");
+    assertSame(failure, KafkaUtils.closeAfterFailedConstruction(failure, () -> {
+      throw closeFailure;
+    }));
+    assertSame(closeFailure, failure.getSuppressed()[0]);
+  }
+
+  @Test
+  public void testAMessengerThatFailsToBeConstructedClosesItsConsumer() {
+    // two settings a messenger only reads after it has its consumer: neither is a missing fail topic, and both used to
+    // leave the consumer open
+    for (String invalid : List.of("kafka.failTopic: \"fail topic\"", "kafka.onDeserializationError: \"bogus\"")) {
+      Config config = ConfigFactory.parseString(BASE_KAFKA + "kafka.events: false\n" + invalid);
+
+      MockConsumer<String, KafkaDocument> workerConsumer = new MockConsumer<>(OffsetResetStrategy.EARLIEST);
+      assertThrows(invalid, IllegalArgumentException.class, () -> new KafkaWorkerMessenger(config, "pipeline1", workerConsumer));
+      assertTrue(invalid, workerConsumer.closed());
+
+      MockConsumer<String, KafkaDocument> hybridConsumer = new MockConsumer<>(OffsetResetStrategy.EARLIEST);
+      assertThrows(invalid, IllegalArgumentException.class,
+          () -> new HybridWorkerMessenger(config, "pipeline1", new LinkedBlockingQueue<>(), hybridConsumer));
+      assertTrue(invalid, hybridConsumer.closed());
+
+      MockConsumer<String, KafkaDocument> indexerConsumer = new MockConsumer<>(OffsetResetStrategy.EARLIEST);
+      assertThrows(invalid, IllegalArgumentException.class, () -> new KafkaIndexerMessenger(config, "pipeline1", indexerConsumer));
+      assertTrue(invalid, indexerConsumer.closed());
+
+    }
+
+    // this one has no consumer; it must still throw what the setting failed with
+    Config invalidFailTopic = ConfigFactory.parseString(BASE_KAFKA + "kafka.events: false\nkafka.failTopic: \"fail topic\"");
+    assertThrows(IllegalArgumentException.class,
+        () -> new HybridIndexerMessenger(invalidFailTopic, new LinkedBlockingQueue<>(), null, null, "pipeline1"));
+  }
+
+  @Test
+  public void testWorkerFailTopicSettings() {
+    assertEquals("worker.maxRetries", KafkaUtils.workerFailTopicSettings(ConfigFactory.parseString("worker.maxRetries: 2")));
+    assertEquals("worker.sendFailedDocsToTopic",
+        KafkaUtils.workerFailTopicSettings(ConfigFactory.parseString("worker.sendFailedDocsToTopic: true")));
+    assertEquals("worker.maxRetries and worker.sendFailedDocsToTopic", KafkaUtils.workerFailTopicSettings(
+        ConfigFactory.parseString("worker { sendFailedDocsToTopic: true, maxRetries: 2 }")));
   }
 
   @Test

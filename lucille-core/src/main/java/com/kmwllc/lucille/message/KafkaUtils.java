@@ -12,17 +12,23 @@ import com.typesafe.config.Config;
 import com.typesafe.config.ConfigUtil;
 import com.typesafe.config.ConfigValue;
 import com.typesafe.config.ConfigValueType;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Optional;
+import java.util.Set;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 import org.apache.kafka.clients.CommonClientConfigs;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.AdminClientConfig;
 import org.apache.kafka.clients.admin.CreateTopicsOptions;
 import org.apache.kafka.clients.admin.CreateTopicsResult;
 import org.apache.kafka.clients.admin.NewTopic;
+import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.consumer.ConsumerRebalanceListener;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
@@ -30,6 +36,7 @@ import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.KafkaException;
 import org.apache.kafka.common.KafkaFuture;
 import org.apache.kafka.common.config.TopicConfig;
 import org.apache.kafka.common.errors.RecordTooLargeException;
@@ -43,6 +50,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Properties;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -64,8 +72,9 @@ public class KafkaUtils {
       .requiredNumber("maxPollIntervalMs", "maxRequestSize")
       .optionalBoolean("events")
       .optionalString("documentSerializer", "documentDeserializer", "consumerPropertiesPath",
-          "producerPropertiesPath", "adminPropertiesPath", "securityProtocol", "sourceTopic", "eventTopic",
-          "onDeserializationError")
+          "producerPropertiesPath", "adminPropertiesPath", "securityProtocol", "sourceTopic", "sourceTopicPattern",
+          "eventTopic",
+          "failTopic", "onDeserializationError")
       .optionalNumber("metadataMaxAgeMs", "pollIntervalMs", "maxConsecutiveDeserializationErrors",
           "eventTopicReplicationFactor", "eventTopicMinInsyncReplicas")
       .optionalParent("consumer", new TypeReference<Map<String, Object>>(){})
@@ -73,6 +82,14 @@ public class KafkaUtils {
       .optionalParent("admin", new TypeReference<Map<String, Object>>(){})
       // controls optional enrichment of lifecycle events with source-document fields; see EventFieldConfig
       .optionalParent("event", EventFieldConfig.SPEC).build();
+
+  // A name made only of the characters Kafka allows in a topic name. Any other name can't be a topic.
+  static final Pattern LITERAL_TOPIC_NAME = Pattern.compile("[a-zA-Z0-9._-]+");
+
+  // The fail topics already found to exist, each with the cluster it is on, so that a topic is checked once per JVM
+  // rather than once per worker thread. A concurrent set rather than a lock around the check: the check can wait on
+  // the broker for max.block.ms, and must not hold up a messenger that is checking another topic.
+  private static final Set<String> CONFIRMED_FAIL_TOPICS = ConcurrentHashMap.newKeySet();
 
   /** Default for <code>kafka.pollIntervalMs</code>: how long a consumer poll blocks waiting for records. */
   public static final int DEFAULT_POLL_INTERVAL_MS = 2000;
@@ -414,6 +431,12 @@ public class KafkaUtils {
     String topicName;
     if (config.hasPath("kafka.sourceTopic")) {
       topicName = config.getString("kafka.sourceTopic");
+      if (!LITERAL_TOPIC_NAME.matcher(topicName).matches()) {
+        throw new IllegalArgumentException("Invalid kafka.sourceTopic \"" + topicName
+            + "\": a topic name may contain only letters, digits, '.', '_' and '-'. kafka.sourceTopic is always the "
+            + "name of one topic. To have a WorkerIndexer read every topic matching a regular expression, set "
+            + "kafka.sourceTopicPattern instead.");
+      }
     } else {
       // sanitize pipelineName because it may be used as part of the Kafka topic name passed through as a Pattern
       if (pipelineName == null) {
@@ -435,12 +458,149 @@ public class KafkaUtils {
     return topicName;
   }
 
+  /**
+   * Returns the regular expression in <code>kafka.sourceTopicPattern</code>, which a WorkerIndexer matches against the
+   * cluster's topics to find the ones it reads, or null when the setting is absent and the WorkerIndexer reads the one
+   * topic named by {@link #getSourceTopicName}.
+   *
+   * @param config The Lucille config.
+   * @return The compiled pattern, or null.
+   *
+   * <p><code>kafka.sourceTopic</code> may be set as well, as in a config shared by a Runner, which publishes to that
+   * topic, and WorkerIndexers, which read by the pattern. The pattern must then match the topic.
+   *
+   * @throws IllegalArgumentException if the pattern is empty or not a valid regular expression, or if
+   * <code>kafka.sourceTopic</code> is set as well and is invalid or is not matched by the pattern.
+   */
+  public static Pattern getSourceTopicPattern(Config config) {
+    if (!config.hasPath("kafka.sourceTopicPattern")) {
+      return null;
+    }
+    String patternString = config.getString("kafka.sourceTopicPattern");
+    if (patternString.isEmpty()) {
+      throw new IllegalArgumentException("Invalid kafka.sourceTopicPattern: it is empty.");
+    }
+    Pattern pattern;
+    try {
+      pattern = Pattern.compile(patternString);
+    } catch (PatternSyntaxException e) {
+      throw new IllegalArgumentException("Invalid kafka.sourceTopicPattern \"" + patternString
+          + "\": it is not a valid regular expression (" + e.getDescription() + ").", e);
+    }
+    if (config.hasPath("kafka.sourceTopic")) {
+      // the pipeline name is only used for the default name
+      String topic = getSourceTopicName(null, config);
+      if (!pattern.matcher(topic).matches()) {
+        throw new IllegalArgumentException("kafka.sourceTopicPattern \"" + patternString + "\" does not match "
+            + "kafka.sourceTopic \"" + topic + "\". When both are set, a WorkerIndexer reads the topics the pattern "
+            + "matches, and those must include the topic kafka.sourceTopic names, which is the one a Runner publishes "
+            + "to. Change the pattern to match the topic, or remove one of the two settings.");
+      }
+    }
+    return pattern;
+  }
+
+  /**
+   * Checks, for a Runner's publisher, that the topic it publishes to is one a WorkerIndexer running with the same
+   * config would read. The publisher writes only to the topic returned by {@link #getSourceTopicName} and has no use
+   * for <code>kafka.sourceTopicPattern</code>, but a Runner and its WorkerIndexers commonly share one config. If that
+   * config's pattern does not match the published topic, the WorkerIndexers never read the published documents, and
+   * the run waits for them until it times out with nothing naming the cause.
+   *
+   * @param pipelineName The name of the pipeline, which the default topic name is built from.
+   * @param config The Lucille config.
+   * @throws IllegalArgumentException if <code>kafka.sourceTopicPattern</code> is set and does not match the topic, or
+   * either setting is invalid.
+   */
+  static void requireSourceTopicPatternMatchesPublishedTopic(String pipelineName, Config config) {
+    Pattern pattern = getSourceTopicPattern(config);
+    if (pattern == null) {
+      return;
+    }
+    String topic = getSourceTopicName(pipelineName, config);
+    if (!pattern.matcher(topic).matches()) {
+      throw new IllegalArgumentException("kafka.sourceTopicPattern \"" + pattern.pattern() + "\" does not match the "
+          + "source topic \"" + topic + "\" that this Runner publishes to, so a WorkerIndexer running with this config "
+          + "would never read the published documents. Change the pattern to match the topic, set kafka.sourceTopic "
+          + "to a topic the pattern matches, or remove kafka.sourceTopicPattern.");
+    }
+  }
+
+  /**
+   * Fails for a config that sets <code>kafka.sourceTopicPattern</code>, for a component that reads or writes one source
+   * topic by name and so can't honor a pattern. Without this the pattern would be ignored and the component would
+   * silently use the default topic name.
+   *
+   * @param config The Lucille config.
+   * @param component What can't use the pattern, for the message, such as "A distributed Worker".
+   * @throws IllegalArgumentException if <code>kafka.sourceTopicPattern</code> is set.
+   */
+  static void requireNoSourceTopicPattern(Config config, String component) {
+    if (config.hasPath("kafka.sourceTopicPattern")) {
+      throw new IllegalArgumentException("kafka.sourceTopicPattern is set, but only a WorkerIndexer can read topics by "
+          + "pattern. " + component + " uses one source topic: remove kafka.sourceTopicPattern and name the topic with "
+          + "kafka.sourceTopic.");
+    }
+  }
+
+  /**
+   * Subscribes a WorkerIndexer's consumer to its source: by pattern when <code>kafka.sourceTopicPattern</code> is set
+   * (whether or not <code>kafka.sourceTopic</code> is, see {@link #getSourceTopicPattern}), and otherwise by name to
+   * the one topic returned by {@link #getSourceTopicName}. The two are separate settings, so
+   * nothing is inferred from the characters of a value, and a <code>.</code> in <code>kafka.sourceTopic</code> is
+   * always a literal dot.
+   *
+   * <p>A consumer subscribed by pattern requests metadata for every topic in the cluster and keeps refreshing it,
+   * which is a heavy load on the brokers of a cluster with many topics, so a name is the better choice when one topic
+   * is enough.
+   *
+   * @param consumer The consumer to subscribe.
+   * @param pipelineName The name of the pipeline, which the default topic name is built from.
+   * @param config The Lucille config.
+   * @param listener The rebalance listener, registered either way.
+   * @throws IllegalArgumentException if either setting is invalid, or both are set and the pattern does not match the
+   * topic.
+   */
+  static void subscribeToSource(Consumer<?, ?> consumer, String pipelineName, Config config,
+      ConsumerRebalanceListener listener) {
+    Pattern pattern = getSourceTopicPattern(config);
+    if (pattern != null) {
+      log.info("Subscribing to source topics by pattern {}.", pattern.pattern());
+      consumer.subscribe(pattern, listener);
+    } else {
+      String topic = getSourceTopicName(pipelineName, config);
+      log.info("Subscribing to source topic {} by name.", topic);
+      consumer.subscribe(List.of(topic), listener);
+    }
+  }
+
   public static String getDestTopicName(String pipelineName) {
     return pipelineName + "_dest";
   }
 
-  public static String getFailTopicName(String pipelineName) {
-    return pipelineName + "_fail";
+  /**
+   * Returns the name of the fail topic, which Workers and Indexers running the given pipeline send failed documents to:
+   * <code>kafka.failTopic</code> when it is set, and otherwise <code>{pipelineName}_fail</code>.
+   *
+   * @param config The Lucille config.
+   * @param pipelineName The name of the pipeline.
+   * @return The fail topic name.
+   * @throws IllegalArgumentException if <code>kafka.failTopic</code> is not a literal topic name: letters, digits,
+   * <code>.</code>, <code>_</code> and <code>-</code> only, and at most 249 characters.
+   */
+  public static String getFailTopicName(Config config, String pipelineName) {
+    if (!config.hasPath("kafka.failTopic")) {
+      return pipelineName + "_fail";
+    }
+    String topicName = config.getString("kafka.failTopic");
+    if (!LITERAL_TOPIC_NAME.matcher(topicName).matches()) {
+      throw new IllegalArgumentException("Invalid kafka.failTopic \"" + topicName
+          + "\": a topic name may contain only letters, digits, '.', '_' and '-'.");
+    }
+    if (topicName.length() > 249) {
+      throw new IllegalArgumentException("Invalid kafka.failTopic because it is too long (max 249 characters): " + topicName);
+    }
+    return topicName;
   }
 
   /**
@@ -460,16 +620,109 @@ public class KafkaUtils {
   }
 
   /**
-   * Sends the document to the pipeline's fail topic, blocking until the broker acknowledges it so that the write is
-   * durable before the caller goes on to commit the document's offset.
+   * The settings in the given config that let a Worker send documents to the fail topic (see
+   * {@link #workerFailTopicEnabled}), for a message: "worker.maxRetries", "worker.sendFailedDocsToTopic", or both.
    */
-  static void sendToFailTopic(Producer<String, Document> producer, String pipelineName, Document document)
+  static String workerFailTopicSettings(Config config) {
+    List<String> settings = new ArrayList<>();
+    if (config.hasPath("worker.maxRetries")) {
+      settings.add("worker.maxRetries");
+    }
+    if (ConfigUtils.getBooleanOrDefault(config, "worker.sendFailedDocsToTopic", false)) {
+      settings.add("worker.sendFailedDocsToTopic");
+    }
+    return String.join(" and ", settings);
+  }
+
+  /** The setting that lets an Indexer send documents to the fail topic (see {@link #indexerFailTopicEnabled}). */
+  static String indexerFailTopicSettings() {
+    return "indexer.sendFailedDocsToTopic";
+  }
+
+  /**
+   * Checks that the fail topic exists, so that a missing topic stops a Worker or Indexer when it starts rather than
+   * when its first document fails, when that document would be written nowhere. Called by a messenger that may send to
+   * the fail topic, as it is constructed.
+   *
+   * <p>The check asks the given producer for the topic's partitions, so it uses the connection, credentials and
+   * permissions of the sends that follow, and needs no admin client. On a broker that creates topics automatically it
+   * does what the first send would have done: the topic is created. On any other broker a missing topic fails the check
+   * once the producer has waited <code>max.block.ms</code> (60 seconds unless configured) for its metadata.
+   *
+   * <p>A topic found to exist is not checked again in this JVM, so the worker threads of a pool rarely check it more
+   * than once between them. No lock is held during the check, which can wait on the broker: messengers that start at
+   * the same moment may each check the same topic, and a check that is waiting on one topic does not delay a messenger
+   * checking another.
+   *
+   * @param producer The producer that will send to the fail topic.
+   * @param failTopic The fail topic's name, from {@link #getFailTopicName}.
+   * @param config The Lucille config.
+   * @param enabledBy The settings that enabled the fail topic, for the message.
+   * @throws IllegalStateException if the topic can't be confirmed to exist: it is missing, the broker can't be reached,
+   * or this client is not allowed to use it. It names the topic, the underlying error, the settings that enabled the
+   * topic and what to do.
+   */
+  static void requireFailTopic(Producer<?, ?> producer, String failTopic, Config config, String enabledBy) {
+    // the same topic name on another cluster is another topic
+    String cluster = ConfigUtils.getStringOrDefault(config, "kafka.producerPropertiesPath",
+        ConfigUtils.getStringOrDefault(config, "kafka.bootstrapServers", ""));
+    String key = cluster + "/" + failTopic;
+    if (CONFIRMED_FAIL_TOPICS.contains(key)) {
+      return;
+    }
+    try {
+      producer.partitionsFor(failTopic);
+    } catch (RuntimeException e) {
+      // not catch (KafkaException): the verifier resolves catch types when it links this class, and a local run reads
+      // SPEC from it without kafka-clients on the classpath (see KafkaIndependenceTest)
+      if (!(e instanceof KafkaException)) {
+        throw e;
+      }
+      // the lookup fails the same way for a topic that is missing (a timeout waiting for its metadata) as for a broker
+      // that can't be reached, and differently when the client is not authorized, so the message does not pick one
+      throw new IllegalStateException("Could not confirm that the fail topic \"" + failTopic + "\" exists ("
+          + e.getClass().getSimpleName() + ": " + e.getMessage() + "). It is enabled by " + enabledBy
+          + ", and without it a document that fails would be written nowhere. The topic may be missing, the broker may "
+          + "be unreachable, or this client may not be permitted to use the topic. If it is missing, create it or set "
+          + "kafka.failTopic to the name of an existing topic. Lucille does not create the fail topic; a broker with "
+          + "auto.create.topics.enable=true does.", e);
+    }
+    CONFIRMED_FAIL_TOPICS.add(key);
+    log.info("Fail topic {} exists.", failTopic);
+  }
+
+  /**
+   * Closes a messenger whose constructor failed, and returns the failure for the constructor to throw. The caller of
+   * a constructor that throws gets no messenger to close, so the Kafka clients built before the failure would
+   * otherwise stay open. A failure to close is added to the given failure as a suppressed exception.
+   *
+   * <p>The messenger's <code>close()</code> runs on a partly built messenger, so it must allow for fields that were
+   * never assigned.
+   *
+   * @param failure What the constructor failed with.
+   * @param close The messenger's <code>close()</code>.
+   * @return The given failure.
+   */
+  static RuntimeException closeAfterFailedConstruction(RuntimeException failure, AutoCloseable close) {
+    try {
+      close.close();
+    } catch (Exception closeException) {
+      failure.addSuppressed(closeException);
+    }
+    return failure;
+  }
+
+  /**
+   * Sends the document to the given fail topic (see {@link #getFailTopicName}), blocking until the broker acknowledges
+   * it so that the write is durable before the caller goes on to commit the document's offset.
+   */
+  static void sendToFailTopic(Producer<String, Document> producer, String failTopic, Document document)
       throws MessengerException {
     if (producer == null) {
       throw new IllegalStateException("Sending document " + document.getId() + " to the fail topic, which is not enabled");
     }
     ProducerRecord<String, Document> producerRecord =
-        new ProducerRecord<>(getFailTopicName(pipelineName), document.getId(), document);
+        new ProducerRecord<>(failTopic, document.getId(), document);
     try {
       producer.send(producerRecord).get();
     } catch (ExecutionException e) {

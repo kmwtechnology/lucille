@@ -26,6 +26,7 @@ public class KafkaWorkerMessenger implements WorkerMessenger {
   private static final Logger log = LoggerFactory.getLogger(KafkaWorkerMessenger.class);
   private final Consumer<String, KafkaDocument> sourceConsumer;
   private final KafkaProducer<String, Document> kafkaDocumentProducer;
+  private final String failTopic;
   private final KafkaProducer<String, String> kafkaEventProducer;
   private final Config config;
   private final Duration pollInterval;
@@ -51,17 +52,32 @@ public class KafkaWorkerMessenger implements WorkerMessenger {
 
   // takes the source consumer, so tests can supply one
   KafkaWorkerMessenger(Config config, String pipelineName, Consumer<String, KafkaDocument> sourceConsumer) {
-    this.config = config;
-    this.pollInterval = KafkaUtils.getPollInterval(config);
-    this.pipelineName = pipelineName;
-    this.eventFieldConfig = EventFieldConfig.fromConfig(config);
-    this.kafkaDocumentProducer = KafkaUtils.createDocumentProducer(config);
-    this.kafkaEventProducer = KafkaUtils.createEventProducer(config);
-    this.sourceConsumer = sourceConsumer;
-    this.sourceConsumer.subscribe(Collections.singletonList(KafkaUtils.getSourceTopicName(pipelineName, config)));
-    this.deserializationErrorHandler =
-        new DeserializationErrorHandler(config, sourceConsumer);
-    this.consumerMetrics = KafkaConsumerMetrics.forWorker(pipelineName);
+    // Everything is built inside one guard: a failure part way through (an invalid topic name or setting, a missing
+    // fail topic) leaves the caller no messenger to close, so the clients built so far are closed here.
+    try {
+      // the consumer first, so that it is closed whatever fails after this
+      this.sourceConsumer = sourceConsumer;
+      this.config = config;
+      this.pollInterval = KafkaUtils.getPollInterval(config);
+      this.pipelineName = pipelineName;
+      this.eventFieldConfig = EventFieldConfig.fromConfig(config);
+      this.failTopic = KafkaUtils.getFailTopicName(config, pipelineName);
+      this.kafkaDocumentProducer = KafkaUtils.createDocumentProducer(config);
+      this.kafkaEventProducer = KafkaUtils.createEventProducer(config);
+      // a distributed Worker reads one topic by name; a pattern is for a WorkerIndexer, and is not silently ignored
+      KafkaUtils.requireNoSourceTopicPattern(config, "A distributed Worker");
+      this.sourceConsumer.subscribe(Collections.singletonList(KafkaUtils.getSourceTopicName(pipelineName, config)));
+      this.deserializationErrorHandler =
+          new DeserializationErrorHandler(config, sourceConsumer);
+      this.consumerMetrics = KafkaConsumerMetrics.forWorker(pipelineName);
+
+      // this messenger always has a document producer, but only sends to the fail topic when it is enabled
+      if (KafkaUtils.workerFailTopicEnabled(config)) {
+        KafkaUtils.requireFailTopic(kafkaDocumentProducer, failTopic, config, KafkaUtils.workerFailTopicSettings(config));
+      }
+    } catch (RuntimeException e) {
+      throw KafkaUtils.closeAfterFailedConstruction(e, this::close);
+    }
   }
 
   /**
@@ -127,7 +143,7 @@ public class KafkaWorkerMessenger implements WorkerMessenger {
   }
 
   public void sendFailed(Document document) throws MessengerException {
-    KafkaUtils.sendToFailTopic(kafkaDocumentProducer, pipelineName, document);
+    KafkaUtils.sendToFailTopic(kafkaDocumentProducer, failTopic, document);
   }
 
   @Override

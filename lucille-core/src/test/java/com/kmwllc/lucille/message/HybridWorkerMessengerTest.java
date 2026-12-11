@@ -18,6 +18,7 @@ import com.kmwllc.lucille.core.KafkaDocument;
 import com.kmwllc.lucille.util.LogUtils;
 import com.typesafe.config.Config;
 import com.typesafe.config.ConfigFactory;
+import com.typesafe.config.ConfigValueFactory;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -25,7 +26,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
 import org.apache.kafka.clients.consumer.CommitFailedException;
+import org.apache.kafka.clients.consumer.ConsumerRebalanceListener;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.MockConsumer;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
@@ -501,5 +504,84 @@ public class HybridWorkerMessengerTest {
     assertNull(committed(P0));
     assertEquals(1, metrics.meter(PIPELINE + KafkaConsumerMetrics.WORKER_COMMIT_FAILURES_SUFFIX).getCount());
     assertEquals(1, metrics.timer(PIPELINE + KafkaConsumerMetrics.WORKER_COMMIT_TIME_SUFFIX).getCount());
+  }
+
+  // The consumer a messenger subscribed: by name, in subscription(), or by pattern.
+  private static final class SubscriptionRecorder extends MockConsumer<String, KafkaDocument> {
+    private Pattern pattern;
+
+    private SubscriptionRecorder() {
+      super(OffsetResetStrategy.EARLIEST);
+    }
+
+    @Override
+    public synchronized void subscribe(Pattern pattern, ConsumerRebalanceListener listener) {
+      this.pattern = pattern;
+      super.subscribe(pattern, listener);
+    }
+  }
+
+  // builds a messenger for the default config with the given kafka settings added, such as "sourceTopic"
+  private SubscriptionRecorder subscribeWith(Map<String, String> kafkaSettings) {
+    SubscriptionRecorder recorder = new SubscriptionRecorder();
+    Config config = config(300000);
+    for (Map.Entry<String, String> setting : kafkaSettings.entrySet()) {
+      config = config.withValue("kafka." + setting.getKey(), ConfigValueFactory.fromAnyRef(setting.getValue()));
+    }
+    Config finalConfig = config;
+    try {
+      new HybridWorkerMessenger(finalConfig, PIPELINE, new LinkedBlockingQueue<>(), recorder);
+    } catch (RuntimeException e) {
+      assertTrue("a messenger that fails to be constructed must close its consumer", recorder.closed());
+      throw e;
+    }
+    return recorder;
+  }
+
+  @Test
+  public void testSourceTopicIsSubscribedByName() {
+    // the default name, built from the pipeline name
+    assertEquals(Set.of(TOPIC), consumer.subscription());
+
+    // "orders.v1" would match other topics as a regex; as kafka.sourceTopic it is one topic's name
+    for (String name : List.of("pipeline1_source", "a.b-c_d", "orders.v1")) {
+      SubscriptionRecorder recorder = subscribeWith(Map.of("sourceTopic", name));
+      assertEquals(Set.of(name), recorder.subscription());
+      assertNull("kafka.sourceTopic must not be subscribed as a pattern", recorder.pattern);
+    }
+  }
+
+  @Test
+  public void testSourceTopicPatternIsSubscribedByPattern() {
+    // the last has only topic name characters, and is a pattern all the same
+    for (String pattern : List.of("orders_.*_source", "src[12]", "orders.v1")) {
+      SubscriptionRecorder recorder = subscribeWith(Map.of("sourceTopicPattern", pattern));
+      assertEquals(pattern, recorder.pattern.pattern());
+      assertTrue("a pattern subscription names no topic until one matches", recorder.subscription().isEmpty());
+    }
+  }
+
+  @Test
+  public void testARegexInSourceTopicIsRejected() {
+    // before kafka.sourceTopicPattern existed, a WorkerIndexer subscribed these as patterns
+    for (String name : List.of("orders_.*_source", "src[12]")) {
+      IllegalArgumentException e =
+          assertThrows(name, IllegalArgumentException.class, () -> subscribeWith(Map.of("sourceTopic", name)));
+      assertTrue(e.getMessage(), e.getMessage().contains("kafka.sourceTopicPattern"));
+    }
+  }
+
+  @Test
+  public void testSourceTopicPatternWinsWhenItMatchesSourceTopic() {
+    // a config shared with a Runner that publishes to orders_source
+    SubscriptionRecorder recorder = subscribeWith(Map.of("sourceTopic", "orders_source", "sourceTopicPattern", "orders_.*"));
+    assertEquals("orders_.*", recorder.pattern.pattern());
+    assertTrue(recorder.subscription().isEmpty());
+  }
+
+  @Test
+  public void testSourceTopicPatternThatDoesNotMatchSourceTopicIsRejected() {
+    assertThrows(IllegalArgumentException.class,
+        () -> subscribeWith(Map.of("sourceTopic", "invoices_source", "sourceTopicPattern", "orders_.*")));
   }
 }

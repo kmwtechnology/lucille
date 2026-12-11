@@ -30,6 +30,7 @@ public class KafkaIndexerMessenger implements IndexerMessenger {
   private final KafkaProducer<String, String> kafkaEventProducer;
   // only created when the fail topic is enabled, so an indexer that doesn't use it needs no document producer config
   private final KafkaProducer<String, Document> failTopicProducer;
+  private final String failTopic;
   private final String pipelineName;
   private final Config config;
   private final EventFieldConfig eventFieldConfig;
@@ -63,20 +64,32 @@ public class KafkaIndexerMessenger implements IndexerMessenger {
   // For tests: also allows the max poll interval to be set independently of the consumer's config.
   KafkaIndexerMessenger(Config config, String pipelineName, Consumer<String, KafkaDocument> destConsumer,
       Duration maxPollInterval) {
-    this.pipelineName = pipelineName;
-    this.maxPollIntervalNanos = maxPollInterval.toNanos();
-    this.destConsumer = destConsumer;
-    this.consumerMetrics = KafkaConsumerMetrics.forIndexer(pipelineName);
-    this.offsetCommitTracker = new OffsetCommitTracker(destConsumer, consumerMetrics);
-    this.destConsumer.subscribe(Collections.singletonList(KafkaUtils.getDestTopicName(pipelineName)),
-        offsetCommitTracker.rebalanceListener());
-    this.kafkaEventProducer = KafkaUtils.createEventProducer(config);
-    this.failTopicProducer = KafkaUtils.indexerFailTopicEnabled(config) ? KafkaUtils.createDocumentProducer(config) : null;
-    this.config = config;
-    this.eventFieldConfig = EventFieldConfig.fromConfig(config);
-    this.deserializationErrorHandler =
-        new DeserializationErrorHandler(config, destConsumer);
-    this.pollInterval = KafkaUtils.getPollInterval(config);
+    // Everything is built inside one guard: a failure part way through (an invalid topic name or setting, a missing
+    // fail topic) leaves the caller no messenger to close, so the clients built so far are closed here.
+    try {
+      // the consumer first, so that it is closed whatever fails after this
+      this.destConsumer = destConsumer;
+      this.pipelineName = pipelineName;
+      this.maxPollIntervalNanos = maxPollInterval.toNanos();
+      this.consumerMetrics = KafkaConsumerMetrics.forIndexer(pipelineName);
+      this.offsetCommitTracker = new OffsetCommitTracker(destConsumer, consumerMetrics);
+      this.destConsumer.subscribe(Collections.singletonList(KafkaUtils.getDestTopicName(pipelineName)),
+          offsetCommitTracker.rebalanceListener());
+      this.kafkaEventProducer = KafkaUtils.createEventProducer(config);
+      this.failTopic = KafkaUtils.getFailTopicName(config, pipelineName);
+      this.failTopicProducer = KafkaUtils.indexerFailTopicEnabled(config) ? KafkaUtils.createDocumentProducer(config) : null;
+      this.config = config;
+      this.eventFieldConfig = EventFieldConfig.fromConfig(config);
+      this.deserializationErrorHandler =
+          new DeserializationErrorHandler(config, destConsumer);
+      this.pollInterval = KafkaUtils.getPollInterval(config);
+
+      if (failTopicProducer != null) {
+        KafkaUtils.requireFailTopic(failTopicProducer, failTopic, config, KafkaUtils.indexerFailTopicSettings());
+      }
+    } catch (RuntimeException e) {
+      throw KafkaUtils.closeAfterFailedConstruction(e, this::close);
+    }
   }
 
   /**
@@ -223,15 +236,20 @@ public class KafkaIndexerMessenger implements IndexerMessenger {
 
   @Override
   public void sendFailed(Document document) throws MessengerException {
-    KafkaUtils.sendToFailTopic(failTopicProducer, pipelineName, document);
+    KafkaUtils.sendToFailTopic(failTopicProducer, failTopic, document);
   }
 
   @Override
   public void close() {
     try {
       // Commit offsets of batches completed but not yet committed, so a clean shutdown does not force their re-delivery.
-      offsetCommitTracker.commitOnClose();
-      destConsumer.close();
+      // the tracker is null only when the constructor failed before creating it
+      if (offsetCommitTracker != null) {
+        offsetCommitTracker.commitOnClose();
+      }
+      if (destConsumer != null) {
+        destConsumer.close();
+      }
     } finally {
       if (kafkaEventProducer != null) {
         kafkaEventProducer.close();
