@@ -238,7 +238,7 @@ public class TraversalParams {
    * Returns whether a file with the given name should be processed, based on the includes/excludes patterns.
    */
   private boolean applyPatternFilters(String fileName) {
-    return excludes.stream().noneMatch(pattern -> pattern.matcher(fileName).matches())
+    return !isPathExcluded(fileName)
         && (includes.isEmpty() || includes.stream().anyMatch(pattern -> pattern.matcher(fileName).matches()));
   }
 
@@ -311,6 +311,20 @@ public class TraversalParams {
 
   public List<URI> getPathsToSkip() {
     return pathsToSkip;
+  }
+
+  /**
+   * Returns whether the path fully matches one of the <code>filterOptions.excludes</code> patterns. The
+   * <code>includes</code> aren't applied. A file is checked against {@link FileReference#getFilterName()}, which for the
+   * S3, Azure and Google clients is the object's key with its folder prefix, such as <code>folder/a.json</code>. To prune a
+   * directory from {@link BaseStorageClient#onDirectory(BaseStorageClient.DirectoryContext)}, pass its key,
+   * {@link BaseStorageClient.DirectoryContext#getPrefix()}, such as <code>folder/</code>.
+   *
+   * @param path The path to check.
+   * @return Whether an <code>excludes</code> pattern matches the whole path.
+   */
+  public boolean isPathExcluded(String path) {
+    return excludes.stream().anyMatch(pattern -> pattern.matcher(path).matches());
   }
 
   /**

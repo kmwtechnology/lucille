@@ -4,6 +4,7 @@ import static com.kmwllc.lucille.connector.storageclient.StorageClientOptions.AZ
 import static com.kmwllc.lucille.connector.storageclient.StorageClientOptions.AZURE_ACCOUNT_NAME;
 import static com.kmwllc.lucille.connector.storageclient.StorageClientOptions.AZURE_CONNECTION_STRING;
 
+import com.azure.core.http.rest.PagedResponse;
 import com.azure.core.util.polling.LongRunningOperationStatus;
 import com.azure.core.util.polling.SyncPoller;
 import com.azure.storage.blob.BlobClient;
@@ -34,6 +35,7 @@ import org.slf4j.LoggerFactory;
 public class AzureStorageClient extends BaseStorageClient {
 
   private static final Logger log = LoggerFactory.getLogger(AzureStorageClient.class);
+  private static final ListingMetrics LISTING_METRICS = new ListingMetrics("azure");
   protected BlobServiceClient serviceClient;
 
   /**
@@ -56,22 +58,36 @@ public class AzureStorageClient extends BaseStorageClient {
   @Override
   protected void initializeStorageClient() throws IOException {
     try {
+      BlobServiceClientBuilder builder = new BlobServiceClientBuilder();
+
       if (config.hasPath(AZURE_CONNECTION_STRING)) {
-        serviceClient = new BlobServiceClientBuilder()
-            .connectionString(config.getString(AZURE_CONNECTION_STRING))
-            .buildClient();
+        builder.connectionString(config.getString(AZURE_CONNECTION_STRING));
       } else {
         String accountName = config.getString(AZURE_ACCOUNT_NAME);
         String accountKey = config.getString(AZURE_ACCOUNT_KEY);
 
-        serviceClient = new BlobServiceClientBuilder()
-            .endpoint("https://" + accountName + ".blob.core.windows.net")
-            .credential(new StorageSharedKeyCredential(accountName, accountKey))
-            .buildClient();
+        builder.endpoint("https://" + accountName + ".blob.core.windows.net")
+            .credential(new StorageSharedKeyCredential(accountName, accountKey));
       }
+
+      serviceClient = customizeClientBuilder(builder).buildClient();
     } catch (Exception e) {
       throw new IOException("Error occurred building AzureStorageClient", e);
     }
+  }
+
+  /**
+   * Called with the builder once the configured connection string, or endpoint and account key, is set, just before the
+   * BlobServiceClient is built. Override it to set anything else the SDK supports, such as a retry policy, HTTP client or
+   * pipeline policy. By default it returns the builder unchanged.
+   *
+   * <p><b>Unsupported:</b> this hook exposes Azure SDK types and may change in any release.
+   *
+   * @param builder The builder, with the connection settings from the config already set.
+   * @return The builder to build the client from.
+   */
+  protected BlobServiceClientBuilder customizeClientBuilder(BlobServiceClientBuilder builder) {
+    return builder;
   }
 
   @Override
@@ -92,18 +108,21 @@ public class AzureStorageClient extends BaseStorageClient {
 
   @Override
   protected Stream<ListingEntry> listDirectory(String prefix, TraversalParams params) {
-    return serviceClient.getBlobContainerClient(getBucketOrContainerName(params))
-        .listBlobsByHierarchy("/", listOptions(prefix), Duration.ofSeconds(10))
-        .stream()
+    return items(LISTING_METRICS.directoryPages(serviceClient.getBlobContainerClient(getBucketOrContainerName(params))
+        .listBlobsByHierarchy("/", listOptions(prefix), Duration.ofSeconds(10)).streamByPage()))
         .map(blob -> isPrefix(blob) ? ListingEntry.directory(blob.getName()) : fileEntry(blob, params));
   }
 
   @Override
   protected Stream<ListingEntry> listFlat(String prefix, TraversalParams params) {
-    return serviceClient.getBlobContainerClient(getBucketOrContainerName(params))
-        .listBlobs(listOptions(prefix), Duration.ofSeconds(10))
-        .stream()
+    return items(LISTING_METRICS.flatPages(serviceClient.getBlobContainerClient(getBucketOrContainerName(params))
+        .listBlobs(listOptions(prefix), Duration.ofSeconds(10)).streamByPage()))
         .map(blob -> fileEntry(blob, params));
+  }
+
+  // listed by page rather than stream(), so each page request can be timed
+  private static Stream<BlobItem> items(Stream<PagedResponse<BlobItem>> pages) {
+    return pages.flatMap(page -> page.getValue().stream());
   }
 
   private ListBlobsOptions listOptions(String prefix) {
@@ -111,7 +130,26 @@ public class AzureStorageClient extends BaseStorageClient {
   }
 
   private ListingEntry fileEntry(BlobItem blob, TraversalParams params) {
-    return ListingEntry.file(blob.getName(), () -> new AzureFileReference(blob, params));
+    return ListingEntry.file(blob.getName(), () -> createFileReference(blob, params));
+  }
+
+  /**
+   * Builds the reference for a blob found by a listing. Override it to return a subclass of {@link AzureFileReference}
+   * that overrides <code>asDoc</code> or <code>decompressedFileAsDoc</code> to add or change document fields. Documents from
+   * file handlers and archive entries aren't built by the reference. Called from several threads when <code>threadsPerPath</code> is above 1.
+   *
+   * <p>With state and <code>filterOptions.sendTombstones</code>, a document whose id is changed is never matched by the
+   * tombstone sent when its blob is deleted, because the state key and the tombstone's id both come from
+   * <code>getFullPath()</code>. Other fields are safe to change.
+   *
+   * <p><b>Unsupported:</b> this hook exposes Azure SDK types and may change in any release.
+   *
+   * @param blobItem The blob, as returned by the listing.
+   * @param params Parameters for the traversal.
+   * @return The reference the traversal publishes the blob through.
+   */
+  protected FileReference createFileReference(BlobItem blobItem, TraversalParams params) {
+    return new AzureFileReference(blobItem, params);
   }
 
   // a flat listing doesn't set this
@@ -247,11 +285,14 @@ public class AzureStorageClient extends BaseStorageClient {
   }
 
 
-  private class AzureFileReference extends BaseFileReference {
+  /**
+   * The reference for an Azure blob. See {@link #createFileReference(BlobItem, TraversalParams)}.
+   */
+  protected class AzureFileReference extends BaseFileReference {
 
     private final BlobItem blobItem;
 
-    public AzureFileReference(BlobItem blobItem, TraversalParams params) {
+    protected AzureFileReference(BlobItem blobItem, TraversalParams params) {
       // These are inexpensive calls - information is stored in the BlobItem.
       super(getFullPathHelper(blobItem, params),
           blobItem.getProperties().getLastModified().toInstant(),
@@ -259,6 +300,13 @@ public class AzureStorageClient extends BaseStorageClient {
           blobItem.getProperties().getCreationTime().toInstant());
 
       this.blobItem = blobItem;
+    }
+
+    /**
+     * @return The blob as returned by the listing.
+     */
+    protected BlobItem getBlobItem() {
+      return blobItem;
     }
 
     @Override
