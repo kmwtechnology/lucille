@@ -26,7 +26,7 @@ The connection and prepared statement are created at startup. For each document,
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.QueryDatabase"
+  class: "QueryDatabase"
   driver: "org.postgresql.Driver"
   connectionString: "jdbc:postgresql://localhost:5432/shop"
   jdbcUser: "lucille"

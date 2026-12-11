@@ -25,6 +25,7 @@ import com.kmwllc.lucille.api.endpoints.SystemStatsResource;
 import com.kmwllc.lucille.ui.AdminUiServlet;
 import io.dropwizard.auth.AuthFilter;
 import io.dropwizard.auth.AuthValueFactoryProvider;
+import io.dropwizard.auth.JSONUnauthorizedHandler;
 import io.dropwizard.auth.PrincipalImpl;
 import io.dropwizard.auth.basic.BasicCredentialAuthFilter;
 import io.dropwizard.auth.chained.ChainedAuthFilter;
@@ -232,11 +233,13 @@ public class APIApplication extends Application<LucilleAPIConfiguration> {
   private static AuthFilter<?, PrincipalImpl> buildAuthFilter(LucilleAPIConfiguration config, JwtService jwtService) {
     AuthFilter<?, PrincipalImpl> basicFilter = new BasicCredentialAuthFilter.Builder<PrincipalImpl>()
         .setAuthenticator(new BasicAuthenticator(config.getAuthConfig().getPassword()))
+        .setUnauthorizedHandler(new JSONUnauthorizedHandler())
         .buildAuthFilter();
 
     AuthFilter<?, PrincipalImpl> bearerFilter = new OAuthCredentialAuthFilter.Builder<PrincipalImpl>()
         .setAuthenticator(new JwtAuthenticator(jwtService))
         .setPrefix("Bearer")
+        .setUnauthorizedHandler(new JSONUnauthorizedHandler())
         .buildAuthFilter();
 
     // ChainedAuthFilter takes a raw List<AuthFilter> and tries each until one authenticates

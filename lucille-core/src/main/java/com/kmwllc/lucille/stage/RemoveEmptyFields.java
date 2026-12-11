@@ -1,6 +1,7 @@
 package com.kmwllc.lucille.stage;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.spec.SpecBuilder;
 import java.util.Iterator;
@@ -14,6 +15,7 @@ import com.typesafe.config.Config;
  * Removes empty fields from a document. A field is empty if it is null, an empty string, an empty list, or a list holding
  * only nulls and empty strings. Whitespace-only strings, nested objects and reserved fields are never removed.
  */
+@AutoService(Stage.class)
 public class RemoveEmptyFields extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage().build();

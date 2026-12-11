@@ -1,6 +1,7 @@
 package com.kmwllc.lucille.pinecone.stage;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.ConfigUtils;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.Document;
@@ -42,6 +43,7 @@ import org.slf4j.LoggerFactory;
  *   - for stage to work as intended, index, apiKey, namespaces and deletionMarker should have the same values as in the
  *     indexer config
  */
+@AutoService(Stage.class)
 public class EmitDocsToDeleteByPrefix extends Stage {
 
   private static final Logger log = LoggerFactory.getLogger(EmitDocsToDeleteByPrefix.class);

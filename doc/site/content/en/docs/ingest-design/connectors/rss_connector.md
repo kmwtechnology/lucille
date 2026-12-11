@@ -28,7 +28,7 @@ Without `runDuration`/`refreshIncrement`, the feed is read once. In incremental 
 ```hocon
 {
   name: "rss-connector"
-  class: "com.kmwllc.lucille.connector.RssConnector"
+  class: "RssConnector"
   pipeline: "my-pipeline"
   rssUrl: "https://example.com/feed.xml"
   pubDateCutoff: "7d"

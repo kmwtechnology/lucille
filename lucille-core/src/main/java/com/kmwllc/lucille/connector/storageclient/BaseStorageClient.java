@@ -768,7 +768,7 @@ public abstract class BaseStorageClient implements StorageClient {
       if (params.getHandleCompressedFiles() && isSupportedCompressedFileType(fullPath.toString())) {
         // unzip the file, compressorStream will be closed when try block is exited
         try (BufferedInputStream bis = new BufferedInputStream(fileReference.getContentStream(params));
-            CompressorInputStream compressorStream = new CompressorStreamFactory().createCompressorInputStream(bis)) {
+            CompressorInputStream compressorStream = new CompressorStreamFactory(true).createCompressorInputStream(bis)) {
           // we can remove the last extension from path knowing before we confirmed that it has a compressed extension
           String decompressedPath = FilenameUtils.removeExtension(fullPath.toString());
           String resolvedExtension = FilenameUtils.getExtension(decompressedPath);

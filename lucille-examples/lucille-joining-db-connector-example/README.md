@@ -46,7 +46,7 @@ The pipeline then uses `CollapseChildren` to copy selected child fields onto the
 ```hocon
 {
   name: collapseChildren
-  class: com.kmwllc.lucille.stage.CollapseChildren
+  class: CollapseChildren
   fieldsToCopy: ["meal_id", "meal_type"]
   dropChildren: true
 }

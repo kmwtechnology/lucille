@@ -40,7 +40,7 @@ export LUCILLE_API_PASSWORD=<password>
 java -jar target/lucille-api-plugin.jar server conf/api.yml
 ```
 
-The server listens on port `8080` by default. Swagger UI is available at `http://localhost:8080/swagger`.
+The server listens on port `8080` by default, over plain HTTP. For HTTPS, see [What changes when you run HTTPS](https://github.com/kmwtechnology/lucille/blob/main/lucille-plugins/lucille-api/README.md#what-changes-when-you-run-https). Swagger UI is available at `http://localhost:8080/swagger`.
 
 ### Logging
 
@@ -167,6 +167,29 @@ All endpoints are under the `/v1` prefix. Endpoints marked **auth** require cred
 | `GET` | `/v1/livez` | Liveness check — returns 200 if the service is running. |
 | `GET` | `/v1/readyz` | Readiness check — returns 200 if the service is ready. |
 | `GET` | `/v1/systemstats/metrics` | **auth.** Dropwizard Codahale metrics registry as JSON. |
+
+### Errors
+
+Every error response is JSON in one shape, the same one Dropwizard uses for unknown paths and malformed request bodies:
+
+```json
+{"code": 404, "message": "No run with the given ID was found."}
+```
+
+`code` equals the HTTP status. `details` is added only when there is something to report. Clients can read `message` for any non-2xx response.
+
+| Endpoint | Status | Meaning |
+|---|---|---|
+| `POST /v1/config` | 400 | The config does not parse, uses an `include` or environment variable, or fails validation. |
+| | 409 | The config store is full (10,000 configs). |
+| `GET`, `DELETE /v1/config/{configId}` | 404 | No config has that ID. |
+| `POST /v1/run` | 400 | The request body or `configId` is missing. |
+| | 404 | No config has that `configId`. |
+| | 409 | The config is locked by a run in progress (with `preventConcurrentRuns`). |
+| | 500 | Unexpected failure. The cause is logged, not returned. |
+| `GET /v1/run/{runId}` | 404 | No run has that ID. |
+| `POST /v1/login` | 401 | Wrong password. |
+| any authenticated endpoint | 401 | Missing or invalid credentials. |
 
 ---
 

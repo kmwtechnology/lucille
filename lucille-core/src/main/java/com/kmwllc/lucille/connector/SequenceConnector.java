@@ -1,6 +1,8 @@
 package com.kmwllc.lucille.connector;
 
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.ConfigUtils;
+import com.kmwllc.lucille.core.Connector;
 import com.kmwllc.lucille.core.ConnectorException;
 import com.kmwllc.lucille.core.Document;
 import com.kmwllc.lucille.core.Publisher;
@@ -19,6 +21,7 @@ import org.slf4j.LoggerFactory;
  *   <li>startWith (Int, Optional) : First ID value to use. Defaults to 0.</li>
  * </ul>
  */
+@AutoService(Connector.class)
 public class SequenceConnector extends AbstractConnector {
 
   public static final Spec SPEC = SpecBuilder.connector()

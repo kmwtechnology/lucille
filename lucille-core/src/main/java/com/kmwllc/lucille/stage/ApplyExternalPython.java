@@ -2,6 +2,7 @@ package com.kmwllc.lucille.stage;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.ConfigUtils;
 import com.kmwllc.lucille.core.Document;
 import com.kmwllc.lucille.core.spec.Spec;
@@ -39,6 +40,7 @@ import org.slf4j.LoggerFactory;
  *   pair is automatically selected starting from the default range.</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public final class ApplyExternalPython extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

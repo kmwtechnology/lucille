@@ -17,7 +17,7 @@ connectors: [
   {
     name: "RssConnector"
     pipeline: "rssPipeline"
-    class: "com.kmwllc.lucille.connector.RssConnector"
+    class: "RssConnector"
     rssUrl: "https://www.cnbc.com/id/15837362/device/rss/rss.html"
   }
 ]
@@ -50,13 +50,13 @@ pipelines: [
     stages: [
       {
         name: "fetchURI",
-        class: "com.kmwllc.lucille.stage.FetchUri"
+        class: "FetchUri"
         source: "link"
         dest: "content"
       }
       {
         name: "ApplyJsoup"
-        class: "com.kmwllc.lucille.stage.ApplyJsoup"
+        class: "ApplyJsoup"
         byteArrayField: "content"
         selectors: {
           paragraphTexts: {
@@ -97,7 +97,7 @@ connectors: [
   {
     name: "RssConnector"
     pipeline: "rssPipeline"
-    class: "com.kmwllc.lucille.connector.RssConnector"
+    class: "RssConnector"
     rssUrl: "https://www.cnbc.com/id/15837362/device/rss/rss.html"
   }
 ]
@@ -108,13 +108,13 @@ pipelines: [
     stages: [
       {
         name: "fetchURI",
-        class: "com.kmwllc.lucille.stage.FetchUri"
+        class: "FetchUri"
         source: "link"
         dest: "content"
       }
       {
         name: "ApplyJsoup"
-        class: "com.kmwllc.lucille.stage.ApplyJsoup"
+        class: "ApplyJsoup"
         byteArrayField: "content"
         selectors: {
           paragraphTexts: {
@@ -154,7 +154,7 @@ connectors: [
   {
     name: "RssConnector"
     pipeline: "rssPipeline"
-    class: "com.kmwllc.lucille.connector.RssConnector"
+    class: "RssConnector"
     rssUrl: "https://www.cnbc.com/id/15837362/device/rss/rss.html"
     refreshIncrement: "60s"
     runDuration: "1h"

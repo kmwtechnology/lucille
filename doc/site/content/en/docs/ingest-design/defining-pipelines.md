@@ -16,11 +16,11 @@ pipelines: [
     name: "my-pipeline"
     stages: [
       {
-        class: "com.kmwllc.lucille.stage.RenameFields"
+        class: "RenameFields"
         fieldMapping: { old_name: new_name }
       },
       {
-        class: "com.kmwllc.lucille.stage.TrimWhitespace"
+        class: "TrimWhitespace"
         fields: ["title", "description"]
       }
     ]
@@ -40,7 +40,7 @@ Each Connector specifies which pipeline will process its output via the `pipelin
 connectors: [
   {
     name: "my-connector"
-    class: "com.kmwllc.lucille.connector.FileConnector"
+    class: "FileConnector"
     pipeline: "my-pipeline"
     paths: ["/data/files"]
   }
@@ -91,7 +91,7 @@ Every Stage supports a `conditions` block that controls whether the Stage applie
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.EmbedTextOpenAI"
+  class: "EmbedTextOpenAI"
   source: "content"
   apiKey: ${OPENAI_API_KEY}
   embedDocument: true

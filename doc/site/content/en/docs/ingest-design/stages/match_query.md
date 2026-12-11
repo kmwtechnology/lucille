@@ -17,7 +17,7 @@ Runs a set of named Lucene queries against text fields of each document, using a
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.MatchQuery"
+  class: "MatchQuery"
   fields: ["title", "body"]
   queries: [
     { solar: "solar OR photovoltaic" },

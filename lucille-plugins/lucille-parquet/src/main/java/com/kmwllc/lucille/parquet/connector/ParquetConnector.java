@@ -1,7 +1,9 @@
 package com.kmwllc.lucille.parquet.connector;
 
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.ConfigUtils;
 import com.kmwllc.lucille.connector.AbstractConnector;
+import com.kmwllc.lucille.core.Connector;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.ConnectorException;
 import com.kmwllc.lucille.core.Document;
@@ -47,6 +49,7 @@ import java.net.URI;
  *
  * <b>Note:</b> If you are paginating (using start / limit), it is recommended you use individual Connectors for each Parquet file.
  */
+@AutoService(Connector.class)
 public class ParquetConnector extends AbstractConnector {
 
   private final String path;

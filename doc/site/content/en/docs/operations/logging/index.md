@@ -120,7 +120,7 @@ Because the output is JSONL, you can re-ingest failed documents by pointing a `F
 ```hocon
 connectors: [{
   name: "replay-failed"
-  class: "com.kmwllc.lucille.connector.FileConnector"
+  class: "FileConnector"
   paths: ["file:///path/to/log/failed-documents.jsonl"]
   fileHandlers: {
     jsonl {

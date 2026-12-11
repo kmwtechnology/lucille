@@ -25,7 +25,7 @@ The extracted text is added to `textField`; if the field already has a value, th
 ```hocon
 {
   name: "extract-text"
-  class: "com.kmwllc.lucille.tika.stage.ExtractText"
+  class: "ExtractText"
   byteArrayField: "file_content"
   textField: "extracted_text"
 }

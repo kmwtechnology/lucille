@@ -4,6 +4,7 @@ import com.cybozu.labs.langdetect.Detector;
 import com.cybozu.labs.langdetect.DetectorFactory;
 import com.cybozu.labs.langdetect.Language;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.ConfigUtils;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.Document;
@@ -40,6 +41,7 @@ import java.util.List;
  *   <li>updateMode (String, Optional) : The methodology by which you want document fields to be updated. See {@link UpdateMode}.</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class DetectLanguage extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

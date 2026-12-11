@@ -45,6 +45,7 @@ Every stage must follow the [Javadoc Standards]({{< relref "docs/developer-guide
 ```java
 package com.kmwllc.lucille.stage;
 
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.Stage;
 import com.kmwllc.lucille.core.StageException;
 import com.kmwllc.lucille.core.spec.Spec;
@@ -63,6 +64,7 @@ import com.kmwllc.lucille.core.Document;
  *   <li>bar (Integer, Optional) : Description. Defaults to 10.</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class ExampleStage extends Stage {
   
   public static final Spec SPEC = SpecBuilder.stage()
@@ -88,6 +90,12 @@ public class ExampleStage extends Stage {
   }
 }
 ```
+
+## Registering a Stage
+
+`@AutoService(Stage.class)` registers the stage, so a config can name it by its simple class name, such as `class: "ExtractEntities"`, instead of the fully qualified name. Every stage in `lucille-core` and the plugins must be registered; `ComponentRegistrationTest` in `lucille-all` fails the build for one that isn't. A stage in your own project can be registered the same way, or referenced by its fully qualified name, which always works.
+
+[Google AutoService](https://github.com/google/auto/tree/main/service) generates the `META-INF/services/com.kmwllc.lucille.core.Stage` file at compile time. It is already wired into the build through `lucille-parent`, so the annotation is all you write. A simple name must match the class name exactly, including case. If two registered stages share a simple name, a config that uses that name fails with an error listing both, and has to use the fully qualified name instead. See `ComponentRegistry` for how names are resolved.
 
 ## Conditional Execution
 

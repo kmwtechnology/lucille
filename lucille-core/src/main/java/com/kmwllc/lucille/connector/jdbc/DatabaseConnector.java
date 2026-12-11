@@ -1,8 +1,10 @@
 package com.kmwllc.lucille.connector.jdbc;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.connector.AbstractConnector;
 import com.kmwllc.lucille.core.ConfigUtils;
+import com.kmwllc.lucille.core.Connector;
 import com.kmwllc.lucille.core.ConnectorException;
 import com.kmwllc.lucille.core.Document;
 import com.kmwllc.lucille.core.Publisher;
@@ -72,6 +74,7 @@ import org.slf4j.LoggerFactory;
  *
  * @author kwatters
  */
+@AutoService(Connector.class)
 public class DatabaseConnector extends AbstractConnector {
 
   private static final Logger log = LoggerFactory.getLogger(DatabaseConnector.class);

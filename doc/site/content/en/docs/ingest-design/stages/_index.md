@@ -15,7 +15,7 @@ To configure a Stage, provide its `class` in the config. You can also specify a 
 ```hocon
 {
   name: "AddRandomBoolean-First"
-  class: "com.kmwllc.lucille.stage.AddRandomBoolean"
+  class: "AddRandomBoolean"
   dest: "rand_bool_1"
   percentTrue: 65
 }
@@ -80,7 +80,7 @@ The value is case-insensitive. Any other value causes an error when the stage is
 ```hocon
 {
   name: "print-1"
-  class: "com.kmwllc.lucille.stage.Print"
+  class: "Print"
   conditions: [
     { fields: ["city"], values: ["Boston", "New York"] }
   ]
@@ -91,7 +91,7 @@ The value is case-insensitive. Any other value causes an error when the stage is
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.EmbedTextOpenAI"
+  class: "EmbedTextOpenAI"
   source: "content"
   embedDocument: true
   embedChildren: false
@@ -106,7 +106,7 @@ The value is case-insensitive. Any other value causes an error when the stage is
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.EmbedTextOpenAI"
+  class: "EmbedTextOpenAI"
   source: "content"
   embedDocument: true
   embedChildren: false
@@ -123,7 +123,7 @@ The value is case-insensitive. Any other value causes an error when the stage is
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.DropDocument"
+  class: "DropDocument"
   conditions: [
     { fields: ["category"], valuesPath: "/etc/lucille/excluded-categories.txt" }
   ]
@@ -140,7 +140,7 @@ All stages share these common configuration parameters:
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `class` | String | Yes | The fully qualified class name of the Stage. |
+| `class` | String | Yes | The class name of the Stage: its simple name, such as `ExtractEntities`, or its fully qualified name, such as `com.kmwllc.lucille.stage.ExtractEntities`. A simple name must match exactly, including case. |
 | `name` | String | No | Display name used in logging and metrics. Must be unique within the pipeline. Defaults to `stage_<N>`, where N is the stage's 1-based position among the enabled stages. |
 | `enabled` | Boolean | No | Set to `false` to leave the stage out of the pipeline. Its config is still checked during pre-run validation (the stage is constructed once there), but it is not instantiated or started when the pipeline runs. Defaults to `true`. |
 | `conditions` | List | No | Conditions controlling when the Stage executes (see above). |

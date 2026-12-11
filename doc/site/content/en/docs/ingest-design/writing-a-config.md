@@ -30,7 +30,7 @@ Connectors read data from a source and emit it as a sequence of individual Docum
 connectors: [
   {
     name: "my-connector"
-    class: "com.kmwllc.lucille.connector.FileConnector"
+    class: "FileConnector"
     pipeline: "my-pipeline"
     paths: ["/data/files"]
   }
@@ -50,12 +50,20 @@ pipelines: [
   {
     name: "my-pipeline"
     stages: [
-      { class: "com.kmwllc.lucille.stage.RenameFields", fieldMapping: { old_name: new_name } }
-      { class: "com.kmwllc.lucille.stage.TrimWhitespace", fields: ["title", "description"] }
+      { class: "RenameFields", fieldMapping: { old_name: new_name } }
+      { class: "TrimWhitespace", fields: ["title", "description"] }
     ]
   }
 ]
 ```
+
+A connector's or stage's `class` is usually its simple class name, as in these examples, and must match it exactly, including case. The fully qualified name works too:
+
+```hocon
+{ class: "com.kmwllc.lucille.stage.RenameFields", fieldMapping: { old_name: new_name } }
+```
+
+Use the fully qualified name for a component of your own that isn't registered (see [Developing Stages]({{< relref "docs/developer-guide/developing-stages#registering-a-stage" >}})), or when two components on the classpath share a simple name.
 
 See [Stages]({{< relref "docs/ingest-design/stages" >}}) for the full catalogue of available stages and their parameters.
 

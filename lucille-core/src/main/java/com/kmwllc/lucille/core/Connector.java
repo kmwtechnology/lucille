@@ -86,13 +86,15 @@ public interface Connector extends AutoCloseable {
 
   /**
    * Instantiates a list of Connectors from the designated Config. A connector without a <code>name</code> is named
-   * <code>connector_N</code>, where N is its 1-based position in <code>connectors</code>.
+   * <code>connector_N</code>, where N is its 1-based position in <code>connectors</code>. Each connector's
+   * <code>class</code> is a fully qualified class name, or the exact simple name of a Connector registered on the
+   * classpath, such as <code>FileConnector</code>. See {@link ComponentRegistry#resolve(String, Class)}.
    *
    * @param config The configuration you want to extract Connectors from.
    * @throws ConnectorException If two connectors share a name, a connector class cannot be found or instantiated, or a
    *     connector's constructor throws a ConnectorException or another checked exception.
-   * @throws IllegalArgumentException If a connector config names no class or a class that is not a Connector, or if a
-   *     Connector's constructor rejects its config.
+   * @throws IllegalArgumentException If a connector config names no class or a class that is not a Connector, if a
+   *     simple name matches more than one registered Connector, or if a Connector's constructor rejects its config.
    * @return A list of Connectors build from the given Config.
    */
   static List<Connector> fromConfig(Config config) throws ConnectorException {
@@ -164,14 +166,13 @@ public interface Connector extends AutoCloseable {
     }
     String className = config.getString("class");
 
-    Class<?> clazz;
+    Class<? extends Connector> clazz;
     try {
-      clazz = Class.forName(className);
+      clazz = ComponentRegistry.resolve(className, Connector.class);
     } catch (ClassNotFoundException e) {
-      throw new ConnectorException("Connector class not found: " + className, e);
-    }
-    if (!Connector.class.isAssignableFrom(clazz)) {
-      throw new IllegalArgumentException("Class " + className + " is not a Connector");
+      // a short name's message already explains the miss; a fully qualified name's message is just the name
+      String message = className.contains(".") ? "Connector class not found: " + className : e.getMessage();
+      throw new ConnectorException(message, e);
     }
 
     Constructor<?> constructor;
