@@ -3,7 +3,7 @@
 ## Running the API
 
 1. Navigate into the `lucille-api` module
-2. Run `mvn clean install -Pshaded-plugin-jars` to generate the runnable `target/lucille-api-plugin.jar` (the shaded jar is only built with the `shaded-plugin-jars` profile). This jar never contains the admin UI. Add `-Padmin-ui` to also build `lucille-admin-ui/target/lucille-admin-ui.jar`, which the Docker image ships (needs network access for Node).
+2. Run `mvn clean install -Pshaded-plugin-jars` to generate the runnable `target/lucille-api-plugin.jar` (the shaded jar is only built with the `shaded-plugin-jars` profile). This jar never contains the admin UI. Add `-Padmin-ui` to also build `lucille-admin-ui/target/lucille-admin-ui.jar`, which the Docker image (`lucille-slim`) ships (needs network access for Node).
 
 The API can be run locally or in a Docker container:
 
@@ -17,17 +17,21 @@ The API can be run locally or in a Docker container:
 
 To work on the admin UI locally, run the API as above, then start the UI dev server (`npm ci` and `npm run dev` in `lucille-admin-ui`). See [`lucille-admin-ui/README.md`](lucille-admin-ui/README.md). No UI build step is needed.
 
-In a deployment the UI is a separate jar, `lucille-admin-ui.jar`, and the API serves it at `/admin` when that jar is on its classpath. The Docker image includes it.
+In a deployment the UI is a separate jar, `lucille-admin-ui.jar`, and the API serves it at `/admin` when that jar is on its classpath. The `lucille-slim` Docker image includes it.
 
 ### Dockerized Run
 
-1. Build both jars with `mvn clean install -Pshaded-plugin-jars -Padmin-ui`, then create the docker image: `docker build -t lucille-api .` The image includes the admin UI.
-2. Replace the placeholders with your config file names or export them as environment variables. See [Configuration](#configuration) for more information
-3. Run the image, passing the auth password (required while auth is enabled): `docker run --env DROPWIZARD_CONF=${DROPWIZARD_CONF} --env LUCILLE_API_PASSWORD=<password> -p 8080:8080 lucille-api`
+The API runs in the `lucille-slim` Docker image, which also has the Solr, OpenSearch and Elasticsearch plugins. It is built from the root `Dockerfile`, not from this module.
+
+1. From the repo root, build everything, including the admin UI jar, then create the image: `mvn clean install -DskipTests -Padmin-ui` and `docker build --target slim -t lucille-slim .`
+2. Run the image, passing the auth password (required while auth is enabled): `docker run --env LUCILLE_API_PASSWORD=<password> -p 8080:8080 lucille-slim`. The image starts the API by default (`LUCILLE_ROLE=api`) with the config at `/lucille/conf/api.yml`.
+3. To use your own config, mount it and set `DROPWIZARD_CONF`: `docker run --env DROPWIZARD_CONF=/mnt/conf/api.yml --env LUCILLE_API_PASSWORD=<password> -v <absolute-path-on-local-fs>/conf:/mnt/conf -p 8080:8080 lucille-slim`. See [Configuration](#configuration) for more information
+
+Or pull the published image: `kmwtechnology/lucille-slim:<version>`. See [`doc/docker.md`](../../doc/docker.md).
 
 ### Running with every plugin
 
-This module depends only on `lucille-core`, so the runs above can use core components only. To have every plugin's connectors, stages and indexers available (in the API and the UI), use `lucille-all`, which bundles this API with every plugin:
+This module depends only on `lucille-core`. The `lucille-slim` image adds the Solr, OpenSearch and Elasticsearch plugins. To have every plugin's connectors, stages and indexers available (in the API and the UI), use `lucille-all`, which bundles this API with every plugin:
 
 - **From source:** run `mvn clean install -DskipTests -Padmin-ui` from the repo root, then, from the repo root:
   `java -cp 'lucille-all/target/lib/*' com.kmwllc.lucille.api.APIApplication server lucille-plugins/lucille-api/conf/api.yml`
@@ -130,7 +134,7 @@ java -Dconfig.file=conf/simple-config.conf -jar target/lucille-api-plugin.jar se
 **Docker:** pass the password to the container:
 
 ```bash
-docker run --env LUCILLE_API_PASSWORD=<secret> --env DROPWIZARD_CONF=conf/api.yml -p 8080:8080 lucille-api
+docker run --env LUCILLE_API_PASSWORD=<secret> -p 8080:8080 lucille-slim
 ```
 
 **Disabling auth:** to run without authentication (for example, local experimentation), set `enabled: false` in your config. You can
@@ -139,7 +143,7 @@ mount your own config and point `DROPWIZARD_CONF` at it; it can still use `${LUC
 ```bash
 docker run --env LUCILLE_API_PASSWORD=<secret> \
   --env DROPWIZARD_CONF=/mnt/conf/api.yml \
-  -v /host/conf:/mnt/conf -p 8080:8080 lucille-api
+  -v /host/conf:/mnt/conf -p 8080:8080 lucille-slim
 ```
 
 Do not commit a real password to `api.yml`.
@@ -251,10 +255,10 @@ while the API is in use.
 
 ## Logging
 
-The API logs through Log4j2 with Lucille's default configuration (`lucille-log4j2.xml` from `lucille-logging`), the same as the CLI and the `lucille` Docker image: console output plus files under `./log/`. Pipelines started through the API log the same way.
+The API logs through Log4j2 with Lucille's default configuration (`lucille-log4j2.xml` from `lucille-logging`), the same as the CLI and the `lucille` Docker image: console output plus files under `./log/` (`/lucille/log` in the Docker images). Pipelines started through the API log the same way.
 
 - **Custom configuration:** pass `-Dlog4j2.configurationFile=/path/to/log4j2.xml`. Without it, the API uses the bundled `classpath:lucille-log4j2.xml`.
-- **Docker image:** the image ships an editable copy at `/lucille-api/conf/log4j2.xml` and writes log files to `/lucille-api/log`. Set `LUCILLE_LOG4J_CONF` to use a different file.
+- **Docker image:** `lucille-slim` ships an editable copy at `/lucille/conf/log4j2.xml` and writes log files to `/lucille/log`. Set `LUCILLE_LOG4J_CONF` to use a different file.
 
 ### Why Logback is on the classpath too
 

@@ -25,6 +25,7 @@
     <module>lucille-plugins</module>
     <module>lucille-contrib</module>
     <module>lucille-all</module>
+    <module>lucille-slim</module>
     <module>lucille-examples</module>
   </modules>
 
