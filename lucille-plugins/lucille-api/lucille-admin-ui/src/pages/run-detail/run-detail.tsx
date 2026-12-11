@@ -17,6 +17,7 @@ import type { ConfigMap, Run, RunError } from "@/types/api"
 import { RunStatusBadge } from "@/components/run-status/run-status"
 import { BackLink } from "@/components/back-link/back-link"
 import { LoadingText } from "@/components/loading-text/loading-text"
+import { ErrorMessage } from "@/components/error-message/error-message"
 import { ErrorState } from "@/components/error-state/error-state"
 import styles from "./run-detail.module.css"
 
@@ -86,7 +87,7 @@ export function StartRun() {
           )}
 
           {state.status === "error" && (
-            <div className={styles.formError}>{state.error}</div>
+            <div className={styles.formError}><ErrorMessage message={state.error} /></div>
           )}
 
           <div className={styles.formActions}>
