@@ -244,13 +244,11 @@ Any stage that uses `FileContentFetcher.create(config)` supports the `fetcherCla
   class: "ApplyFileHandlers"
   filePathField: "file_path"
   fetcherClass: "com.mycompany.lucille.fetcher.CmsFetcher"
-  cmsUrl: "https://cms.example.com/api"
-  cmsToken: ${CMS_TOKEN}
   fileHandlers: { pdf: {} }
 }
 ```
 
-The entire stage config is passed to your fetcher's constructor, so you can read any additional properties you need (like `cmsUrl` and `cmsToken` above).
+The entire stage config is passed to your fetcher's constructor. The stage validates its config against its own SPEC, though, and rejects any property the SPEC does not declare. A fetcher can therefore read only the properties that the stage accepts, such as `s3` or `storageClients`. Settings your fetcher needs of its own, such as `cmsUrl`, are rejected until the stage declares them (see [Stages that support fetcherClass](#stages-that-support-fetcherclass) below).
 
 ### The interface
 
@@ -288,6 +286,8 @@ The `Document`-accepting overloads allow your fetcher to make decisions based on
 - `getInputStream()` / `getReader()` are called per document during `processDocument()`.
 
 ### Skeleton
+
+This sample reads `cmsUrl` and `cmsToken`. A stage rejects properties its SPEC does not declare, so these settings work only with a stage whose SPEC accepts them.
 
 ```java
 package com.mycompany.lucille.fetcher;
@@ -387,6 +387,7 @@ Any stage that calls `FileContentFetcher.create(config)` in its constructor supp
 - `FetchFileContent` — fetches raw file content into a document field
 - `ExtractText` (lucille-tika plugin) — extracts text from binary files
 - `ExtractEntities` — loads entity dictionaries from file paths
+- `DictionaryLookup` — loads its dictionary through `DictionaryManager`, which builds the fetcher from the stage's config
 
 ### What's in `config`
 

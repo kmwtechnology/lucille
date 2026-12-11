@@ -39,7 +39,8 @@ public class FetchFileContent extends Stage {
   public static final Spec SPEC = SpecBuilder.stage()
       .optionalString("filePathField", "fileContentField")
       .optionalNumber("maxSizeBytes")
-      .include(FileConnector.STORAGE_SPEC).build();
+      .include(FileConnector.STORAGE_SPEC)
+      .include(FileContentFetcher.SPEC).build();
 
   private final String filePathField;
   private final String fileContentField;
