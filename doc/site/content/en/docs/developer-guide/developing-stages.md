@@ -178,7 +178,7 @@ public void stop() throws StageException {
 }
 ```
 
-By using `FileContentFetcher.create(config)`, your stage automatically supports the `fetcherClass` config property — users can substitute a custom implementation that resolves paths differently (e.g., fetching from a CMS API or interpreting paths relative to document metadata). See [Custom File Content Fetchers]({{< relref "docs/developer-guide/developing-file-handlers#custom-file-content-fetchers" >}}) for details on implementing a custom fetcher.
+By using `FileContentFetcher.create(config)`, your stage automatically supports the `fetcherClass` config property — users can substitute a custom implementation that resolves paths differently (e.g., fetching from a CMS API). See [Custom File Content Fetchers]({{< relref "docs/developer-guide/developing-file-handlers#custom-file-content-fetchers" >}}) for details on implementing a custom fetcher.
 
 ## Unit Testing
 

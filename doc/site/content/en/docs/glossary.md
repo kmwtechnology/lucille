@@ -147,7 +147,7 @@ Manages a pool of Worker threads within a single JVM. Includes a watcher thread 
 A mechanism that prevents a fast Connector from overwhelming downstream components. In local mode: bounded queue capacity (`publisher.queueCapacity`). In Kafka modes with a Runner: `publisher.maxPendingDocs` blocks `publish()` when too many documents are in flight. In a WorkerIndexer: bounded queue capacity between each worker thread and its Indexer (`worker.indexerQueueCapacity`).
 
 **Poison Pill**
-A document that repeatedly causes a Worker process to crash (e.g., due to a bug in third-party code triggered by malformed input). Detected by a `RetryCounter` backed by ZooKeeper or Redis. After exceeding `worker.maxRetries`, the document is routed to the dead letter queue.
+A document that repeatedly causes a Worker process to crash (e.g., due to a bug in third-party code triggered by malformed input). Detected by a `RetryCounter`, backed by ZooKeeper by default. After exceeding `worker.maxRetries`, the document is routed to the dead letter queue.
 
 **Dead Letter Queue (Fail Topic)**
 A Kafka topic (`{pipeline}_fail`) where poison-pill documents are sent after exceeding their retry limit. Documents here can be inspected, fixed, and replayed.
