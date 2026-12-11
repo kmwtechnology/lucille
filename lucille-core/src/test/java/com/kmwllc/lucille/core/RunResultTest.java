@@ -1,5 +1,6 @@
 package com.kmwllc.lucille.core;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -51,6 +52,75 @@ public class RunResultTest {
     assertTrue(result.getMessage().contains("No docs published."));
   }
 
+  @Test
+  public void testConnectorResultsExposedInOrder() {
+    ConnectorResult first = connectorResult(true, false, 5, 0, 1);
+    ConnectorResult second = connectorResult(true, true, 3, 2, 4);
+    RunResult result = new RunResult(true, List.of(connector("c1"), connector("c2")), List.of(first, second), "run1");
+    assertEquals(List.of(first, second), result.getConnectorResults());
+  }
+
+  @Test
+  public void testNoConnectorResultsIsEmptyList() {
+    RunResult result = new RunResult(false, Collections.emptyList(), Collections.emptyList(), null, "run1");
+    assertTrue(result.getConnectorResults().isEmpty());
+  }
+
+  @Test
+  public void testConnectorResultCounts() {
+    Connector connector = connector("c1");
+    PublisherImpl publisher = mock(PublisherImpl.class);
+    when(publisher.numSucceeded()).thenReturn(8L);
+    when(publisher.numFailed()).thenReturn(2L);
+    when(publisher.numDropped()).thenReturn(5L);
+    ConnectorResult result = new ConnectorResult(connector, publisher, true, null);
+    assertEquals("c1", result.getName());
+    assertEquals(8, result.getNumSucceeded());
+    assertEquals(2, result.getNumFailed());
+    assertEquals(5, result.getNumDropped());
+  }
+
+  @Test
+  public void testConnectorResultMessageIncludesDroppedWhenDocsFailed() {
+    ConnectorResult result = new ConnectorResult(connector("c1"), publisher(8, 2, 5), true, null);
+    assertTrue(result.toString().contains("8 docs succeeded. 2 docs FAILED. 5 docs dropped."));
+  }
+
+  @Test
+  public void testConnectorResultMessageAndCountsReadCountersOnce() {
+    PublisherImpl publisher = mock(PublisherImpl.class);
+    when(publisher.numSucceeded()).thenReturn(1L, 100L);
+    when(publisher.numFailed()).thenReturn(0L, 100L);
+    when(publisher.numDropped()).thenReturn(2L, 100L);
+    ConnectorResult result = new ConnectorResult(connector("c1"), publisher, true, null);
+    assertEquals(1, result.getNumSucceeded());
+    assertEquals(0, result.getNumFailed());
+    assertEquals(2, result.getNumDropped());
+    assertTrue(result.toString().contains("1 docs succeeded. 0 docs failed. 2 docs dropped."));
+  }
+
+  @Test
+  public void testConnectorResultHasDocsWhenAllDropped() {
+    ConnectorResult result = new ConnectorResult(connector("c1"), publisher(0, 0, 3), true, null);
+    assertTrue(result.hasDocs());
+  }
+
+  @Test
+  public void testAllDocsDroppedSummary() {
+    ConnectorResult connectorResult = new ConnectorResult(connector("c1"), publisher(0, 0, 3), true, null);
+    RunResult result = new RunResult(true, List.of(connector("c1")), List.of(connectorResult), "run1");
+    assertFalse(result.getMessage().contains("No docs published."));
+    assertTrue(result.getMessage().contains("All published docs succeeded or were dropped."));
+  }
+
+  private static PublisherImpl publisher(long numSucceeded, long numFailed, long numDropped) {
+    PublisherImpl publisher = mock(PublisherImpl.class);
+    when(publisher.numSucceeded()).thenReturn(numSucceeded);
+    when(publisher.numFailed()).thenReturn(numFailed);
+    when(publisher.numDropped()).thenReturn(numDropped);
+    return publisher;
+  }
+
   private static Connector connector(String name) {
     Connector connector = mock(Connector.class);
     when(connector.getName()).thenReturn(name);
@@ -58,10 +128,18 @@ public class RunResultTest {
   }
 
   private static ConnectorResult connectorResult(boolean status, boolean failingDocs) {
+    return connectorResult(status, failingDocs, 0, 0, 0);
+  }
+
+  private static ConnectorResult connectorResult(boolean status, boolean failingDocs, long numSucceeded,
+      long numFailed, long numDropped) {
     ConnectorResult result = mock(ConnectorResult.class);
     when(result.getStatus()).thenReturn(status);
     when(result.hasFailingDocs()).thenReturn(failingDocs);
     when(result.hasDocs()).thenReturn(true);
+    when(result.getNumSucceeded()).thenReturn(numSucceeded);
+    when(result.getNumFailed()).thenReturn(numFailed);
+    when(result.getNumDropped()).thenReturn(numDropped);
     when(result.toString()).thenReturn("connector result");
     return result;
   }

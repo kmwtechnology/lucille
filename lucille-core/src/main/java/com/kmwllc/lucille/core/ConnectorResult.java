@@ -6,11 +6,13 @@ package com.kmwllc.lucille.core;
  */
 public class ConnectorResult {
 
+  private final String name;
   // true indicates success, false indicates failure
   private final boolean status;
 
   private final long numFailed;
   private final long numSucceeded;
+  private final long numDropped;
 
   private final String message;
 
@@ -21,19 +23,38 @@ public class ConnectorResult {
 
   public ConnectorResult(Connector connector, PublisherImpl publisher,
       boolean status, String errMsg, Double durationSecs) {
+    this.name = connector.getName();
     this.status = status;
-    this.message = formatMessage(connector, publisher, status, errMsg, durationSecs);
     if (publisher != null) {
       this.numFailed = publisher.numFailed();
       this.numSucceeded = publisher.numSucceeded();
+      this.numDropped = publisher.numDropped();
     } else {
       this.numFailed = 0;
       this.numSucceeded = 0;
+      this.numDropped = 0;
     }
+    this.message = formatMessage(connector, publisher != null, status, errMsg, durationSecs);
+  }
+
+  public String getName() {
+    return name;
   }
 
   public boolean getStatus() {
     return status;
+  }
+
+  public long getNumSucceeded() {
+    return numSucceeded;
+  }
+
+  public long getNumFailed() {
+    return numFailed;
+  }
+
+  public long getNumDropped() {
+    return numDropped;
   }
 
   public boolean hasFailingDocs() {
@@ -41,23 +62,23 @@ public class ConnectorResult {
   }
 
   public boolean hasDocs() {
-    return numFailed + numSucceeded > 0;
+    return numFailed + numSucceeded + numDropped > 0;
   }
 
   public String toString() {
     return message;
   }
 
-  private static String formatMessage(Connector connector, PublisherImpl publisher,
+  private String formatMessage(Connector connector, boolean hasPublisher,
       boolean status, String errMsg, Double durationSecs) {
     String msg = connector.getName() + ": ";
     msg += status ? "complete. " : "ERROR. ";
     if (status) {
-      if (publisher == null) {
+      if (!hasPublisher) {
         msg += "No pipeline configured.";
       } else {
-        msg += publisher.numSucceeded() + " docs succeeded. " + publisher.numFailed() + " docs " +
-            (publisher.numFailed() > 0 ? "FAILED." : "failed. " + publisher.numDropped() + " docs dropped.");
+        msg += numSucceeded + " docs succeeded. " + numFailed + " docs " + (numFailed > 0 ? "FAILED. " : "failed. ")
+            + numDropped + " docs dropped.";
       }
     } else {
       msg += errMsg;

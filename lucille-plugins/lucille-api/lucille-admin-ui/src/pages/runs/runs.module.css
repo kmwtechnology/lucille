@@ -35,6 +35,12 @@
     bg-primary-50/50 whitespace-nowrap;
 }
 
+/* .th, right-aligned. Defined after .th so its text-right wins over .th's text-left. */
+.thNumeric {
+  composes: th;
+  @apply text-right;
+}
+
 .row {
   @apply border-b border-primary-100 last:border-0 cursor-pointer hover:bg-primary-50 transition-colors;
 }
@@ -65,4 +71,7 @@
 
 .nowrap {
   @apply whitespace-nowrap text-primary-800;
+}
+.numeric {
+  @apply whitespace-nowrap text-primary-800 text-right tabular-nums;
 }
