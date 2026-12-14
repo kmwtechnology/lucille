@@ -90,7 +90,7 @@ This depends on the deployment mode:
 
 ### 8. Same Document Causes Workers to Crash Multiple Times (Poison Pill)
 
-When `worker.maxRetries` is configured, a `RetryCounter` (backed by ZooKeeper or Redis) tracks how many times each document has been attempted across all Worker instances. Each time a Worker picks up a document, it calls `counter.add(doc)`. If the retry count exceeds the configured maximum, the Worker:
+When `worker.maxRetries` is configured, a `RetryCounter` (backed by ZooKeeper by default) counts each document's deliveries across all Worker instances until a Worker finishes it, whether the document is processed successfully or a stage throws an exception for it (scenario 6). Each time a Worker picks up a document, it calls `counter.add(doc)`. If the document has already been processed again `worker.maxRetries` times after crashing a Worker (with `0`, if it has crashed a Worker at all), the Worker:
 
 1. Stamps failure metadata on the document and sends it to the pipeline's [fail topic](#the-fail-topic-dead-letter-queue) via `messenger.sendFailed(doc)`
 2. Sends a FAIL event to the Publisher
