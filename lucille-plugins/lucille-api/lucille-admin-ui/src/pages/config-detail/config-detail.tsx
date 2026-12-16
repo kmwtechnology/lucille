@@ -7,10 +7,10 @@ import {
   CardTitle,
 } from "@/components/ui/card/card"
 import { Activity, ChevronDown, Layers, Play, Settings, Zap } from "lucide-react"
-import { cn } from "@/lib/utils"
+import { cn, formatInstant } from "@/lib/utils"
 import { useFetch } from "@/hooks/use-fetch"
 import { useStartRun } from "@/hooks/use-start-run"
-import type { ConfigObject } from "@/types/api"
+import type { ConfigObject, StoredConfig } from "@/types/api"
 import { Button } from "@/components/ui/button/button"
 import { BackLink } from "@/components/back-link/back-link"
 import { CopyButton } from "@/components/copy-button/copy-button"
@@ -242,40 +242,46 @@ export default function ConfigDetail() {
 }
 
 function ConfigDetailView({ id }: { id: string }) {
-  const config = useFetch<ConfigObject>(`/v1/config/${encodeURIComponent(id)}`)
+  const stored = useFetch<StoredConfig>(`/v1/config/${encodeURIComponent(id)}`)
 
   return (
     <div className={styles.page}>
       <BackLink to="/configs" label="Back to Configurations" />
 
-      {config.status === "loading" ? (
+      {stored.status === "loading" ? (
         <LoadingText />
-      ) : config.status === "error" ? (
+      ) : stored.status === "error" ? (
         <ErrorState
           title="Configuration not found"
-          subtext={`Unable to load configuration ${id} (${config.error})`}
+          // the server's 404 message contains the ID, which means nothing to the user
+          subtext={
+            stored.httpStatus === 404
+              ? "It may have been deleted."
+              : `Unable to load the configuration (${stored.error})`
+          }
         />
       ) : (
         <>
           <div className={styles.detailHeader}>
             <div className={styles.titleRow}>
               <Settings className="h-6 w-6 text-primary-600 flex-shrink-0" />
-              <h1 className={styles.configId} title={id}>{id}</h1>
+              <h1 className={styles.configName} title={stored.data.name}>{stored.data.name}</h1>
               <CopyButton value={id} label="Copy configuration ID" />
               <div className={styles.headerActions}>
                 <StartRunButton configId={id} />
               </div>
             </div>
-            <ConfigChips config={config.data} />
+            <p className={styles.created}>Created {formatInstant(stored.data.createdAt)}</p>
+            <ConfigChips config={stored.data.config} />
           </div>
 
           <div className={styles.sectionGrid}>
-            <ConnectorsCard config={config.data} />
-            <PipelinesCard config={config.data} />
-            <IndexerCard config={config.data} />
+            <ConnectorsCard config={stored.data.config} />
+            <PipelinesCard config={stored.data.config} />
+            <IndexerCard config={stored.data.config} />
           </div>
 
-          <RawConfig config={config.data} />
+          <RawConfig config={stored.data.config} />
         </>
       )}
     </div>

@@ -65,8 +65,8 @@
   @apply font-mono text-xs text-primary-700 truncate underline underline-offset-2;
 }
 
-.configId {
-  @apply font-mono text-xs text-primary-700 truncate block;
+.configName {
+  @apply text-primary-800 truncate block;
 }
 
 .nowrap {

@@ -9,15 +9,15 @@ import {
 } from "@/components/ui/card/card"
 import { Play, Settings } from "lucide-react"
 import { useFetch } from "@/hooks/use-fetch"
-import type { Run } from "@/types/api"
+import type { Run, StoredConfig } from "@/types/api"
 import { ViewLink } from "@/components/view-link/view-link"
 import styles from "./dashboard.module.css"
 
 export default function Dashboard() {
-  const configs = useFetch<Record<string, unknown>>("/v1/config")
+  const configs = useFetch<StoredConfig[]>("/v1/config")
   const runs = useFetch<Run[]>("/v1/run")
 
-  const totalConfigs = configs.status === "success" ? Object.keys(configs.data).length : null
+  const totalConfigs = configs.status === "success" ? configs.data.length : null
   const runsList = runs.status === "success" ? runs.data : null
   const totalRunsCount = runsList?.length ?? 0
   const completedCount = runsList?.filter((r) => r.done).length ?? 0

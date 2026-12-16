@@ -18,7 +18,7 @@ describe("useCreateConfig", () => {
 
     let returned: string | null = null
     await act(async () => {
-      returned = await result.current.submit("connectors: []")
+      returned = await result.current.submit("my config", "connectors: []")
     })
 
     expect(returned).toBe("cfg-9")
@@ -32,7 +32,7 @@ describe("useCreateConfig", () => {
 
     let returned: string | null = "unset"
     await act(async () => {
-      returned = await result.current.submit("x")
+      returned = await result.current.submit("name", "x")
     })
 
     expect(returned).toBeNull()
@@ -45,7 +45,7 @@ describe("useCreateConfig", () => {
     const { result } = renderHook(() => useCreateConfig())
 
     await act(async () => {
-      await result.current.submit("x")
+      await result.current.submit("name", "x")
     })
     expect(result.current.state.status).toBe("error")
 
