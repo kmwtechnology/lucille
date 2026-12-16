@@ -12,7 +12,7 @@ Lucille uses SLF4J with Log4j2 as the logging backend. The log format depends on
 
 **Plain text (typical console/file output):**
 ```
-2026-05-06 20:51:53.581 INFO  [main] c.k.l.c.Runner - Pipeline Configuration is valid.
+2026-05-06T20:51:53.581Z INFO  [main] c.k.l.c.Runner - Pipeline Configuration is valid.
 ```
 
 **JSON (structured logging for log aggregation):**
