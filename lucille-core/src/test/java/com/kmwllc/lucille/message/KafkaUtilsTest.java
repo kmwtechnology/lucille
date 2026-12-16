@@ -8,6 +8,7 @@ import com.kmwllc.lucille.core.ConfigValidator;
 import com.typesafe.config.ConfigFactory;
 import org.apache.kafka.common.PartitionInfo;
 import org.apache.kafka.common.KafkaException;
+import org.apache.kafka.clients.consumer.ConsumerRebalanceListener;
 import org.apache.kafka.clients.consumer.MockConsumer;
 import org.apache.kafka.clients.consumer.OffsetResetStrategy;
 import org.apache.kafka.clients.producer.MockProducer;
@@ -20,6 +21,7 @@ import java.util.concurrent.TimeUnit;
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.concurrent.ExecutionException;
 import org.apache.kafka.clients.admin.Admin;
@@ -643,15 +645,67 @@ public class KafkaUtilsTest {
   }
 
   @Test
-  public void testADistributedWorkerRejectsASourceTopicPattern() {
-    // only a WorkerIndexer subscribes by pattern; a Worker that ignored the setting would read the default topic
-    Config config = ConfigFactory.parseString(BASE_KAFKA + "kafka.events: false\nkafka.sourceTopicPattern: \"orders_.*\"");
-    MockConsumer<String, KafkaDocument> consumer = new MockConsumer<>(OffsetResetStrategy.EARLIEST);
+  public void testPublisherRejectsAnInvalidSourceTopicAsItIsInitialized() {
+    // rather than when the first document is sent
+    Config config = ConfigFactory.parseString(BASE_KAFKA + "kafka.sourceTopic: \"orders_.*\"");
+    IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> new KafkaPublisherMessenger(config).initialize("run1", "pipeline1"));
+    assertTrue(e.getMessage(), e.getMessage().contains("kafka.sourceTopic \"orders_.*\""));
+  }
 
-    IllegalArgumentException e =
-        assertThrows(IllegalArgumentException.class, () -> new KafkaWorkerMessenger(config, "pipeline1", consumer));
-    assertTrue(e.getMessage(), e.getMessage().contains("kafka.sourceTopicPattern"));
-    assertTrue(e.getMessage(), e.getMessage().contains("WorkerIndexer"));
+  // The consumer a KafkaWorkerMessenger subscribed: by name, in subscription(), or by pattern.
+  private static final class SubscriptionRecorder extends MockConsumer<String, KafkaDocument> {
+    private Pattern pattern;
+
+    private SubscriptionRecorder() {
+      super(OffsetResetStrategy.EARLIEST);
+    }
+
+    @Override
+    public synchronized void subscribe(Pattern pattern, ConsumerRebalanceListener listener) {
+      this.pattern = pattern;
+      super.subscribe(pattern, listener);
+    }
+  }
+
+  private static void subscribeWorker(SubscriptionRecorder consumer, Map<String, String> settings) {
+    Config config = ConfigFactory.parseMap(settings)
+        .withFallback(ConfigFactory.parseString(BASE_KAFKA + "kafka.events: false"));
+    new KafkaWorkerMessenger(config, "pipeline1", consumer);
+  }
+
+  @Test
+  public void testADistributedWorkerSubscribesByNameOrPattern() {
+    SubscriptionRecorder byDefaultName = new SubscriptionRecorder();
+    subscribeWorker(byDefaultName, Map.of());
+    assertEquals(Set.of("pipeline1_source"), byDefaultName.subscription());
+    assertNull(byDefaultName.pattern);
+
+    SubscriptionRecorder byName = new SubscriptionRecorder();
+    subscribeWorker(byName, Map.of("kafka.sourceTopic", "orders.v1"));
+    assertEquals(Set.of("orders.v1"), byName.subscription());
+    assertNull(byName.pattern);
+
+    SubscriptionRecorder byPattern = new SubscriptionRecorder();
+    subscribeWorker(byPattern, Map.of("kafka.sourceTopicPattern", "orders_.*_source"));
+    assertEquals("orders_.*_source", byPattern.pattern.pattern());
+    assertTrue(byPattern.subscription().isEmpty());
+
+    // a config shared with a Runner that publishes to orders_us_source
+    SubscriptionRecorder both = new SubscriptionRecorder();
+    subscribeWorker(both, Map.of("kafka.sourceTopic", "orders_us_source", "kafka.sourceTopicPattern", "orders_.*_source"));
+    assertEquals("orders_.*_source", both.pattern.pattern());
+    assertTrue(both.subscription().isEmpty());
+  }
+
+  @Test
+  public void testADistributedWorkerRejectsAPatternMatchingItsDestTopic() {
+    // the Worker writes to pipeline1_dest, so with this pattern it would read its own output
+    SubscriptionRecorder consumer = new SubscriptionRecorder();
+    IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> subscribeWorker(consumer, Map.of("kafka.sourceTopicPattern", "pipeline1_.*")));
+    assertTrue(e.getMessage(), e.getMessage().contains("kafka.sourceTopicPattern \"pipeline1_.*\""));
+    assertTrue(e.getMessage(), e.getMessage().contains("\"pipeline1_dest\""));
     assertTrue(consumer.closed());
   }
 

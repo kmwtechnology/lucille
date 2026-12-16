@@ -86,6 +86,9 @@ public class KafkaUtils {
   // A name made only of the characters Kafka allows in a topic name. Any other name can't be a topic.
   static final Pattern LITERAL_TOPIC_NAME = Pattern.compile("[a-zA-Z0-9._-]+");
 
+  /** The setting that lets an Indexer send documents to the fail topic (see {@link #indexerFailTopicEnabled}). */
+  static final String INDEXER_FAIL_TOPIC_SETTING = "indexer.sendFailedDocsToTopic";
+
   // The fail topics already found to exist, each with the cluster it is on, so that a topic is checked once per JVM
   // rather than once per worker thread. A concurrent set rather than a lock around the check: the check can wait on
   // the broker for max.block.ms, and must not hold up a messenger that is checking another topic.
@@ -434,11 +437,11 @@ public class KafkaUtils {
       if (!LITERAL_TOPIC_NAME.matcher(topicName).matches()) {
         throw new IllegalArgumentException("Invalid kafka.sourceTopic \"" + topicName
             + "\": a topic name may contain only letters, digits, '.', '_' and '-'. kafka.sourceTopic is always the "
-            + "name of one topic. To have a WorkerIndexer read every topic matching a regular expression, set "
-            + "kafka.sourceTopicPattern instead.");
+            + "name of one topic. To have a Worker or WorkerIndexer read every topic matching a regular expression, "
+            + "set kafka.sourceTopicPattern instead.");
       }
     } else {
-      // sanitize pipelineName because it may be used as part of the Kafka topic name passed through as a Pattern
+      // the pipeline name becomes part of the topic name, so it may contain only characters Kafka allows in one
       if (pipelineName == null) {
         throw new IllegalArgumentException("Pipeline name cannot be null when using it for a kafka topic name.");
       }
@@ -459,16 +462,15 @@ public class KafkaUtils {
   }
 
   /**
-   * Returns the regular expression in <code>kafka.sourceTopicPattern</code>, which a WorkerIndexer matches against the
-   * cluster's topics to find the ones it reads, or null when the setting is absent and the WorkerIndexer reads the one
+   * Returns the regular expression in <code>kafka.sourceTopicPattern</code>, which a Worker or WorkerIndexer matches
+   * against the cluster's topics to find the ones it reads, or null when the setting is absent and it reads the one
    * topic named by {@link #getSourceTopicName}.
+   *
+   * <p><code>kafka.sourceTopic</code> may be set as well, as in a config shared by a Runner, which publishes to that
+   * topic, and Workers or WorkerIndexers, which read by the pattern. The pattern must then match the topic.
    *
    * @param config The Lucille config.
    * @return The compiled pattern, or null.
-   *
-   * <p><code>kafka.sourceTopic</code> may be set as well, as in a config shared by a Runner, which publishes to that
-   * topic, and WorkerIndexers, which read by the pattern. The pattern must then match the topic.
-   *
    * @throws IllegalArgumentException if the pattern is empty or not a valid regular expression, or if
    * <code>kafka.sourceTopic</code> is set as well and is invalid or is not matched by the pattern.
    */
@@ -492,19 +494,19 @@ public class KafkaUtils {
       String topic = getSourceTopicName(null, config);
       if (!pattern.matcher(topic).matches()) {
         throw new IllegalArgumentException("kafka.sourceTopicPattern \"" + patternString + "\" does not match "
-            + "kafka.sourceTopic \"" + topic + "\". When both are set, a WorkerIndexer reads the topics the pattern "
-            + "matches, and those must include the topic kafka.sourceTopic names, which is the one a Runner publishes "
-            + "to. Change the pattern to match the topic, or remove one of the two settings.");
+            + "kafka.sourceTopic \"" + topic + "\". When both are set, Workers and WorkerIndexers read the topics the "
+            + "pattern matches, and those must include the topic kafka.sourceTopic names, which is the one a Runner "
+            + "publishes to. Change the pattern to match the topic, or remove one of the two settings.");
       }
     }
     return pattern;
   }
 
   /**
-   * Checks, for a Runner's publisher, that the topic it publishes to is one a WorkerIndexer running with the same
-   * config would read. The publisher writes only to the topic returned by {@link #getSourceTopicName} and has no use
-   * for <code>kafka.sourceTopicPattern</code>, but a Runner and its WorkerIndexers commonly share one config. If that
-   * config's pattern does not match the published topic, the WorkerIndexers never read the published documents, and
+   * Checks, for a Runner's publisher, that the topic it publishes to is one a Worker or WorkerIndexer running with the
+   * same config would read. The publisher writes only to the topic returned by {@link #getSourceTopicName} and has no
+   * use for <code>kafka.sourceTopicPattern</code>, but a Runner and its Workers or WorkerIndexers commonly share one
+   * config. If that config's pattern does not match the published topic, they never read the published documents, and
    * the run waits for them until it times out with nothing naming the cause.
    *
    * @param pipelineName The name of the pipeline, which the default topic name is built from.
@@ -520,34 +522,37 @@ public class KafkaUtils {
     String topic = getSourceTopicName(pipelineName, config);
     if (!pattern.matcher(topic).matches()) {
       throw new IllegalArgumentException("kafka.sourceTopicPattern \"" + pattern.pattern() + "\" does not match the "
-          + "source topic \"" + topic + "\" that this Runner publishes to, so a WorkerIndexer running with this config "
-          + "would never read the published documents. Change the pattern to match the topic, set kafka.sourceTopic "
+          + "source topic \"" + topic + "\" that this Runner publishes to, so a Worker or WorkerIndexer running with this "
+          + "config would never read the published documents. Change the pattern to match the topic, set kafka.sourceTopic "
           + "to a topic the pattern matches, or remove kafka.sourceTopicPattern.");
     }
   }
 
   /**
-   * Fails for a config that sets <code>kafka.sourceTopicPattern</code>, for a component that reads or writes one source
-   * topic by name and so can't honor a pattern. Without this the pattern would be ignored and the component would
-   * silently use the default topic name.
+   * Checks, for a distributed Worker, that <code>kafka.sourceTopicPattern</code> does not match the topic the Worker
+   * writes processed documents to. If it did, the Worker would read its own output and process the same documents
+   * without end. A WorkerIndexer passes documents to its Indexer in memory and needs no such check.
    *
+   * @param pipelineName The name of the pipeline, which the destination topic's name is built from.
    * @param config The Lucille config.
-   * @param component What can't use the pattern, for the message, such as "A distributed Worker".
-   * @throws IllegalArgumentException if <code>kafka.sourceTopicPattern</code> is set.
+   * @throws IllegalArgumentException if <code>kafka.sourceTopicPattern</code> is set and matches the destination topic,
+   * or is invalid.
    */
-  static void requireNoSourceTopicPattern(Config config, String component) {
-    if (config.hasPath("kafka.sourceTopicPattern")) {
-      throw new IllegalArgumentException("kafka.sourceTopicPattern is set, but only a WorkerIndexer can read topics by "
-          + "pattern. " + component + " uses one source topic: remove kafka.sourceTopicPattern and name the topic with "
-          + "kafka.sourceTopic.");
+  static void requireSourceTopicPatternExcludesDestTopic(String pipelineName, Config config) {
+    Pattern pattern = getSourceTopicPattern(config);
+    String destTopic = getDestTopicName(pipelineName);
+    if (pattern != null && pattern.matcher(destTopic).matches()) {
+      throw new IllegalArgumentException("kafka.sourceTopicPattern \"" + pattern.pattern() + "\" matches \"" + destTopic
+          + "\", the topic this Worker writes processed documents to, so the Worker would read its own output. Change "
+          + "the pattern so that it matches only source topics.");
     }
   }
 
   /**
-   * Subscribes a WorkerIndexer's consumer to its source: by pattern when <code>kafka.sourceTopicPattern</code> is set
-   * (whether or not <code>kafka.sourceTopic</code> is, see {@link #getSourceTopicPattern}), and otherwise by name to
-   * the one topic returned by {@link #getSourceTopicName}. The two are separate settings, so
-   * nothing is inferred from the characters of a value, and a <code>.</code> in <code>kafka.sourceTopic</code> is
+   * Subscribes a Worker's or WorkerIndexer's consumer to its source: by pattern when
+   * <code>kafka.sourceTopicPattern</code> is set (whether or not <code>kafka.sourceTopic</code> is, see
+   * {@link #getSourceTopicPattern}), and otherwise by name to the one topic returned by {@link #getSourceTopicName}.
+   * The two are separate settings, so nothing is inferred from the characters of a value, and a <code>.</code> in <code>kafka.sourceTopic</code> is
    * always a literal dot.
    *
    * <p>A consumer subscribed by pattern requests metadata for every topic in the cluster and keeps refreshing it,
@@ -616,7 +621,7 @@ public class KafkaUtils {
    * Whether an Indexer running with the given config can send documents to the fail topic.
    */
   public static boolean indexerFailTopicEnabled(Config config) {
-    return ConfigUtils.getBooleanOrDefault(config, "indexer.sendFailedDocsToTopic", false);
+    return ConfigUtils.getBooleanOrDefault(config, INDEXER_FAIL_TOPIC_SETTING, false);
   }
 
   /**
@@ -632,11 +637,6 @@ public class KafkaUtils {
       settings.add("worker.sendFailedDocsToTopic");
     }
     return String.join(" and ", settings);
-  }
-
-  /** The setting that lets an Indexer send documents to the fail topic (see {@link #indexerFailTopicEnabled}). */
-  static String indexerFailTopicSettings() {
-    return "indexer.sendFailedDocsToTopic";
   }
 
   /**

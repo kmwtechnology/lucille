@@ -37,16 +37,16 @@ External documents must be placed onto the topic named `{pipeline-name}_source` 
 
 ### Consuming from Multiple Topics with a Pattern
 
-A `WorkerIndexer` reads one source topic by name unless `kafka.sourceTopicPattern` is set. The two settings are separate, and Lucille never guesses which one a value is:
+A `Worker` or `WorkerIndexer` reads one source topic by name unless `kafka.sourceTopicPattern` is set. The two settings are separate, and Lucille never guesses which one a value is:
 
 - `kafka.sourceTopic` is always the name of one topic. It may contain only letters, digits, `.`, `_` and `-`, and a `.` in it is a literal dot: `orders.v1` is only the topic `orders.v1`, not `ordersXv1`. Any other character is rejected at startup.
-- `kafka.sourceTopicPattern` is always a Java regex, and the `WorkerIndexer` subscribes to every topic it matches.
+- `kafka.sourceTopicPattern` is always a Java regex, and each `Worker` or `WorkerIndexer` subscribes to every topic it matches.
 
-When both are set, the `WorkerIndexer` subscribes by the pattern, and the pattern must match the topic that `kafka.sourceTopic` names; if it does not, the `WorkerIndexer` does not start. This is for a config shared with a Runner, which publishes to `kafka.sourceTopic` (or to `{pipeline-name}_source` when it is not set) and checks at startup that `kafka.sourceTopicPattern`, if set, matches the topic it publishes to.
+When both are set, the process subscribes by the pattern, and the pattern must match the topic that `kafka.sourceTopic` names; if it does not, the process does not start. This is for a config shared with a Runner, which publishes to `kafka.sourceTopic` (or to `{pipeline-name}_source` when it is not set) and checks at startup that `kafka.sourceTopicPattern`, if set, matches the topic it publishes to.
 
-At startup the `WorkerIndexer` logs which form it used ("by name" or "by pattern").
+At startup each worker thread logs which form it used ("by name" or "by pattern").
 
-A single `WorkerIndexer` process can consume from multiple Kafka topics simultaneously by setting `sourceTopicPattern` to a pattern that matches all of them:
+A single `Worker` or `WorkerIndexer` process can consume from multiple Kafka topics simultaneously by setting `sourceTopicPattern` to a pattern that matches all of them:
 
 ```hocon
 kafka {
@@ -60,11 +60,14 @@ Kafka's consumer group protocol assigns partitions from all matching topics to t
 
 Prefer `sourceTopic` when one topic is enough. A consumer subscribed by pattern requests metadata for every topic in the cluster, and keeps refreshing it, so that it can match new topics. On a cluster with many topics and one consumer per worker thread, these requests put a heavy load on the brokers.
 
+When you write a pattern:
+
+- **Match only source topics.** Lucille's own topics for a pipeline are named `{pipeline-name}_dest`, `{pipeline-name}_fail` and `{pipeline-name}_event_{runId}`, so a broad pattern such as `orders.*` can match them. A standalone `Worker` does not start when the pattern matches its `{pipeline-name}_dest` topic, because it would read its own output. The other topics are not checked.
+- **Keep document ids distinct across the matched topics.** Two topics may carry documents with the same id. They are written to the same document in the search index, and Kafka does not order records across topics, so either one may be applied last. The built-in retry counter used with `worker.maxRetries` counts them separately.
+
 {{% alert title="A misspelled sourceTopic can create an empty topic" color="warning" %}}
 A consumer subscribed by name asks the broker for that topic, and a broker running with `auto.create.topics.enable=true` creates it if it does not exist. So a misspelled `kafka.sourceTopic` creates an empty topic, and the `WorkerIndexer` (or a standalone `Worker`) waits on it without logging any error. A pattern subscription never creates a topic. Set `kafka.consumer."allow.auto.create.topics": false` to stop the consumer from creating topics.
 {{% /alert %}}
-
-Note: `kafka.sourceTopicPattern` applies to `WorkerIndexer` only. A standalone `Worker` always reads the single topic named by `kafka.sourceTopic`, and does not start when `kafka.sourceTopicPattern` is set.
 
 ### Configuration for Streaming Mode
 

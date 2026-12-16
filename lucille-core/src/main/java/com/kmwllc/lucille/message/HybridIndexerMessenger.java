@@ -64,7 +64,7 @@ public class HybridIndexerMessenger implements IndexerMessenger {
       this.eventFieldConfig = EventFieldConfig.fromConfig(config);
 
       if (failTopicProducer != null) {
-        KafkaUtils.requireFailTopic(failTopicProducer, failTopic, config, KafkaUtils.indexerFailTopicSettings());
+        KafkaUtils.requireFailTopic(failTopicProducer, failTopic, config, KafkaUtils.INDEXER_FAIL_TOPIC_SETTING);
       }
     } catch (RuntimeException e) {
       throw KafkaUtils.closeAfterFailedConstruction(e, this::close);

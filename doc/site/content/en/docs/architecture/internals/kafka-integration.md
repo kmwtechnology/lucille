@@ -47,7 +47,7 @@ public static String getEventTopicName(Config config, String pipelineName, Strin
 
 The event topic is **per-run** (includes the runId) because each run needs its own isolated event stream. The source, dest, and fail topics are per-pipeline and persist across runs.
 
-The default source topic name is built from the pipeline name, which is validated to contain only safe characters (`[A-Za-z\d._-]+`). A name set with `kafka.sourceTopic` is validated the same way, and for length (at most 249 characters): it is always the literal name of one topic, and `.` in it is a literal dot. A `WorkerIndexer` subscribes to it by name, unless `kafka.sourceTopicPattern` is set, in which case it subscribes by that pattern (a Java regex) instead. When both are set, the pattern must match the topic `kafka.sourceTopic` names. A Runner's publisher (`KafkaPublisherMessenger`) writes only to the named topic, and fails at startup when `kafka.sourceTopicPattern` is set and does not match that topic, since WorkerIndexers sharing its config would never read what it publishes. A standalone Worker always subscribes by name, and fails at startup when `kafka.sourceTopicPattern` is set.
+The default source topic name is built from the pipeline name, which is validated to contain only safe characters (`[A-Za-z\d._-]+`). A name set with `kafka.sourceTopic` is validated the same way, and for length (at most 249 characters): it is always the literal name of one topic, and `.` in it is a literal dot. A Worker or `WorkerIndexer` subscribes to it by name, unless `kafka.sourceTopicPattern` is set, in which case it subscribes by that pattern (a Java regex) instead. When both are set, the pattern must match the topic `kafka.sourceTopic` names. A Runner's publisher (`KafkaPublisherMessenger`) writes only to the named topic, and fails at startup when `kafka.sourceTopicPattern` is set and does not match that topic, since Workers and WorkerIndexers sharing its config would never read what it publishes. It also fails at startup when the topic name is invalid. A standalone Worker fails at startup when the pattern matches `{pipeline}_dest`, the topic it writes to, since it would read its own output.
 
 ## KafkaDocument: Carrying Kafka Metadata
 
@@ -323,7 +323,7 @@ All Kafka settings live under the `kafka` config prefix:
 | `kafka.maxRequestSize` | Max message size in bytes | Yes |
 | `kafka.metadataMaxAgeMs` | Metadata cache TTL | No (default: 30000) |
 | `kafka.sourceTopic` | Override source topic name | No |
-| `kafka.sourceTopicPattern` | Java regex of the source topics a `WorkerIndexer` reads, in place of `kafka.sourceTopic` | No |
+| `kafka.sourceTopicPattern` | Java regex of the source topics a Worker or `WorkerIndexer` reads, in place of `kafka.sourceTopic` | No |
 | `kafka.eventTopic` | Override event topic name | No |
 | `kafka.failTopic` | Override fail topic name, for Workers and Indexers | No (default: `{pipeline}_fail`) |
 | `kafka.eventTopicReplicationFactor` | Replication factor of the event topic Lucille creates | No (default: the broker's default) |

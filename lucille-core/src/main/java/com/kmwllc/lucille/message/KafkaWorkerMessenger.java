@@ -8,22 +8,37 @@ import com.kmwllc.lucille.core.KafkaDocument;
 import com.typesafe.config.Config;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.kafka.clients.consumer.Consumer;
+import org.apache.kafka.clients.consumer.ConsumerRebalanceListener;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
+import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.RecordDeserializationException;
 import java.util.concurrent.ExecutionException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
-import java.util.Collections;
+import java.util.Collection;
 
 public class KafkaWorkerMessenger implements WorkerMessenger {
 
   private static final Logger log = LoggerFactory.getLogger(KafkaWorkerMessenger.class);
+
+  // This messenger keeps no state per partition, so there is nothing to do on a rebalance.
+  // Kept out of KafkaUtils, which must load without kafka-clients on the classpath (see KafkaIndependenceTest).
+  private static final ConsumerRebalanceListener NO_OP_REBALANCE_LISTENER = new ConsumerRebalanceListener() {
+    @Override
+    public void onPartitionsRevoked(Collection<TopicPartition> partitions) {
+    }
+
+    @Override
+    public void onPartitionsAssigned(Collection<TopicPartition> partitions) {
+    }
+  };
+
   private final Consumer<String, KafkaDocument> sourceConsumer;
   private final KafkaProducer<String, Document> kafkaDocumentProducer;
   private final String failTopic;
@@ -64,9 +79,8 @@ public class KafkaWorkerMessenger implements WorkerMessenger {
       this.failTopic = KafkaUtils.getFailTopicName(config, pipelineName);
       this.kafkaDocumentProducer = KafkaUtils.createDocumentProducer(config);
       this.kafkaEventProducer = KafkaUtils.createEventProducer(config);
-      // a distributed Worker reads one topic by name; a pattern is for a WorkerIndexer, and is not silently ignored
-      KafkaUtils.requireNoSourceTopicPattern(config, "A distributed Worker");
-      this.sourceConsumer.subscribe(Collections.singletonList(KafkaUtils.getSourceTopicName(pipelineName, config)));
+      KafkaUtils.requireSourceTopicPatternExcludesDestTopic(pipelineName, config);
+      KafkaUtils.subscribeToSource(sourceConsumer, pipelineName, config, NO_OP_REBALANCE_LISTENER);
       this.deserializationErrorHandler =
           new DeserializationErrorHandler(config, sourceConsumer);
       this.consumerMetrics = KafkaConsumerMetrics.forWorker(pipelineName);

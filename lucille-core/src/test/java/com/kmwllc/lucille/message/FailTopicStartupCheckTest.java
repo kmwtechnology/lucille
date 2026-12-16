@@ -84,26 +84,30 @@ public class FailTopicStartupCheckTest {
   }
 
   @Test
-  public void testWorkerMessengersDoNotStartWithoutTheFailTopic() {
+  public void testWorkerMessengersDoNotStartWithoutTheFailTopic() throws Exception {
     String pipeline = newPipeline();
     Config config = config(pipeline, Map.of("worker.maxRetries", 2));
+    Set<ObjectName> before = openKafkaClients();
 
     assertNames(assertThrows(IllegalStateException.class, () -> new KafkaWorkerMessenger(config, pipeline)),
         pipeline + "_fail", "worker.maxRetries");
     assertNames(assertThrows(IllegalStateException.class,
         () -> new HybridWorkerMessenger(config, pipeline, new LinkedBlockingQueue<>())), pipeline + "_fail", "worker.maxRetries");
+    assertEquals("a Kafka client was left open", before, openKafkaClients());
   }
 
   @Test
-  public void testIndexerMessengersDoNotStartWithoutTheFailTopic() {
+  public void testIndexerMessengersDoNotStartWithoutTheFailTopic() throws Exception {
     String pipeline = newPipeline();
     Config config = config(pipeline, Map.of("indexer.sendFailedDocsToTopic", true));
+    Set<ObjectName> before = openKafkaClients();
 
     assertNames(assertThrows(IllegalStateException.class, () -> new KafkaIndexerMessenger(config, pipeline)),
         pipeline + "_fail", "indexer.sendFailedDocsToTopic");
     assertNames(assertThrows(IllegalStateException.class,
             () -> new HybridIndexerMessenger(config, new LinkedBlockingQueue<>(), null, null, pipeline)),
         pipeline + "_fail", "indexer.sendFailedDocsToTopic");
+    assertEquals("a Kafka client was left open", before, openKafkaClients());
   }
 
   @Test

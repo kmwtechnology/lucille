@@ -525,6 +525,44 @@ public class KafkaConcurrentIndexerEndToEndTest {
   }
 
   @Test
+  public void testWorkerReadsEveryTopicMatchingThePattern() throws Exception {
+    String pipeline = newPipeline(1);
+    String usTopic = pipeline + "_us_source";
+    String euTopic = pipeline + "_eu_source";
+    String otherTopic = pipeline + "_us_other";
+    for (String topic : List.of(usTopic, euTopic, otherTopic)) {
+      embeddedKafka.addTopics(new NewTopic(topic, 1, (short) 1));
+    }
+    Config config = config(pipeline, 1, Map.of("kafka.sourceTopicPattern", pipeline + "_.*_source"));
+    producer = KafkaUtils.createDocumentProducer(config);
+    producer.send(new ProducerRecord<>(otherTopic, "other", Document.create("other", "run"))).get();
+    producer.send(new ProducerRecord<>(usTopic, "us", Document.create("us", "run"))).get();
+    producer.send(new ProducerRecord<>(euTopic, "eu", Document.create("eu", "run"))).get();
+
+    Set<String> ids = new HashSet<>();
+    KafkaWorkerMessenger worker = new KafkaWorkerMessenger(config, pipeline);
+    try {
+      long deadline = System.currentTimeMillis() + TIMEOUT_MS;
+      while (ids.size() < 2 && System.currentTimeMillis() < deadline) {
+        Document doc = worker.pollDocToProcess();
+        if (doc != null) {
+          ids.add(doc.getId());
+        }
+        worker.commitPendingDocOffsets();
+      }
+    } finally {
+      worker.close();
+    }
+    assertEquals(Set.of("us", "eu"), ids);
+
+    // the one consumer's commits cover both topics
+    Map<TopicPartition, OffsetAndMetadata> offsets = admin
+        .listConsumerGroupOffsets(config.getString("kafka.consumerGroupId")).partitionsToOffsetAndMetadata().get();
+    assertEquals(1, offsets.get(new TopicPartition(usTopic, 0)).offset());
+    assertEquals(1, offsets.get(new TopicPartition(euTopic, 0)).offset());
+  }
+
+  @Test
   public void testConfiguredFailTopicIsUsedByEveryMessenger() throws Exception {
     String pipeline = newPipeline(1);
     String failTopic = "dead-letter." + pipeline;
