@@ -552,7 +552,8 @@ public class HybridKafkaTest {
       // doc0 is taken by the indexer, whose send blocks; doc1 fills the queue; the worker blocks adding doc2
       workerIndexer.start(config, "pipeline1", new LinkedBlockingQueue<>(1), false, null);
       awaitQueueFull("pipeline1", queueFullBefore + 1);
-      assertTrue(BlockingIndexer.sendsStarted.get() >= 1);
+      // doc1 can find the queue full before the indexer has taken doc0, so the send may not have started yet
+      awaitSendsStarted(1);
 
       long timeoutMs = 1000;
       long start = System.nanoTime();
@@ -611,13 +612,7 @@ public class HybridKafkaTest {
     try {
       pool.start();
       // both indexers are blocked in a send
-      long startDeadline = System.currentTimeMillis() + 30000;
-      while (BlockingIndexer.sendsStarted.get() < 2) {
-        if (System.currentTimeMillis() > startDeadline) {
-          fail("Expected both indexers to start a send, but saw " + BlockingIndexer.sendsStarted.get());
-        }
-        Thread.sleep(50);
-      }
+      awaitSendsStarted(2);
 
       long timeoutMs = 2000;
       long start = System.nanoTime();
@@ -645,6 +640,17 @@ public class HybridKafkaTest {
     while (queueFullCount(pipelineName) < expected) {
       if (System.currentTimeMillis() > deadline) {
         fail("Expected " + expected + " documents to find the indexer queue full, but saw " + queueFullCount(pipelineName));
+      }
+      Thread.sleep(50);
+    }
+  }
+
+  // waits until BlockingIndexers have started the given number of sends since the last reset
+  private static void awaitSendsStarted(int expected) throws Exception {
+    long deadline = System.currentTimeMillis() + 30000;
+    while (BlockingIndexer.sendsStarted.get() < expected) {
+      if (System.currentTimeMillis() > deadline) {
+        fail("Expected " + expected + " sends to start, but saw " + BlockingIndexer.sendsStarted.get());
       }
       Thread.sleep(50);
     }
