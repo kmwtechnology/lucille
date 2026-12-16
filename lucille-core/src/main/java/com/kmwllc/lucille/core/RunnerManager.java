@@ -1,5 +1,6 @@
 package com.kmwllc.lucille.core;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -10,6 +11,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import com.typesafe.config.Config;
@@ -23,6 +25,9 @@ public class RunnerManager {
   // value will get reset to this post unit testing.
   private static final int DEFAULT_MAX_HISTORY = 10000;
   private static final int DEFAULT_MAX_CONFIGS = 10000;
+
+  private static final int MAX_CONFIG_NAME_LENGTH = 100;
+  private static final Pattern CONFIG_NAME_PATTERN = Pattern.compile("[A-Za-z0-9][A-Za-z0-9 ._-]*");
 
   private static final Logger log = LoggerFactory.getLogger(RunnerManager.class);
 
@@ -55,8 +60,8 @@ public class RunnerManager {
         }
       };
 
-  // An in memory map of configs which can be used to create new Lucille runs
-  private final Map<String, Config> configMap = new ConcurrentHashMap<>();
+  // An in memory map of configs, keyed by config ID, which can be used to create new Lucille runs
+  private final Map<String, StoredConfig> configMap = new ConcurrentHashMap<>();
 
   // Mapping Config IDs currently in use to the associated Run ID. Only used when
   // we aim to prevent concurrent runs of the same config. Config IDs are only
@@ -97,32 +102,59 @@ public class RunnerManager {
   }
 
   /**
-   * Create and store the provided Config in this RunnerManager
+   * Creates and stores the provided Config in this RunnerManager, under a generated ID.
    *
-   * @param config the configuration to use for the run
-   * @return The UUID String associated with the supplied config in the config map.
+   * @param name A name for the config, unique (ignoring case) among the stored configs. Leading and trailing whitespace is
+   *     removed. It must then be 1 to 100 letters, digits, spaces, '-', '_' or '.', starting with a letter or digit.
+   * @param config the configuration to store
+   * @return The ID, name and creation time of the stored config.
+   * @throws ConfigConflictException If a config with this name already exists, or the manager is at capacity.
+   * @throws RunnerManagerException If the name or the config is invalid.
    */
-  public synchronized CreateConfigResult createConfig(Config config) throws RunnerManagerException {
-    String configId = UUID.randomUUID().toString();
-
-    // throws exception in the event of reaching capacity or a collision.
-    // we are using UUIDs here, so a collision shouldn't happen.
-    createConfigWithKey(config, configId);
-
-    return new CreateConfigResult(configId);
+  public synchronized CreateConfigResult createConfig(String name, Config config) throws RunnerManagerException {
+    StoredConfig stored = storeConfig(UUID.randomUUID().toString(), validateConfigName(name), config);
+    return new CreateConfigResult(stored.getConfigId(), stored.getName(), stored.getCreatedAt());
   }
 
   /**
-   * Adds the provided Config keyed under the provided key. Throws an exception if a config with <code>desiredKey</code> already exists.
-   * This method does not overwrite existing configs.
+   * Adds the provided Config with the provided key as both its ID and its name. The key can contain any characters, but as a
+   * name it must be unique (ignoring case). This method does not overwrite existing configs.
    * @param config The configuration to store.
    * @param desiredKey The key under which the configuration should be stored.
-   * @throws ConfigConflictException If a config under <code>desiredKey</code> already exists, or the manager is at capacity.
+   * @throws ConfigConflictException If <code>desiredKey</code> is already in use as an ID or name, or the manager is at capacity.
    * @throws RunnerManagerException If the config is invalid.
    */
   public synchronized void createConfigWithKey(Config config, String desiredKey) throws RunnerManagerException {
-    if (configMap.containsKey(desiredKey)) {
-      throw new ConfigConflictException("Attempted to add config with key " + desiredKey + ", which already exists");
+    storeConfig(desiredKey, desiredKey, config);
+  }
+
+  private static String validateConfigName(String name) throws RunnerManagerException {
+    String trimmed = name == null ? "" : name.trim();
+
+    if (trimmed.isEmpty()) {
+      throw new RunnerManagerException("A config name is required.");
+    }
+    if (trimmed.length() > MAX_CONFIG_NAME_LENGTH) {
+      throw new RunnerManagerException("Config name cannot be longer than " + MAX_CONFIG_NAME_LENGTH + " characters.");
+    }
+    if (!CONFIG_NAME_PATTERN.matcher(trimmed).matches()) {
+      throw new RunnerManagerException("Config name must start with a letter or digit, and contain only letters, digits, "
+          + "spaces, hyphens, underscores and periods.");
+    }
+    return trimmed;
+  }
+
+  // Must be called while holding the instance lock, so that no other config can take the name before this one is stored.
+  private StoredConfig storeConfig(String configId, String name, Config config) throws RunnerManagerException {
+    if (configMap.containsKey(configId)) {
+      throw new ConfigConflictException("Attempted to add config with key " + configId + ", which already exists");
+    }
+
+    for (StoredConfig existing : configMap.values()) {
+      if (existing.getName().equalsIgnoreCase(name)) {
+        throw new ConfigConflictException("Cannot use the config name '" + name + "': a config named '"
+            + existing.getName() + "' already exists. Names are not case-sensitive.");
+      }
     }
 
     if (configMap.size() >= maxConfigs) {
@@ -141,7 +173,9 @@ public class RunnerManager {
       throw new RunnerManagerException(ConfigValidator.format(validationErrors, "Config"));
     }
 
-    configMap.put(desiredKey, config);
+    StoredConfig stored = new StoredConfig(configId, name, Instant.now(), config);
+    configMap.put(configId, stored);
+    return stored;
   }
 
   /**
@@ -192,16 +226,17 @@ public class RunnerManager {
       throw new RunnerManagerException("Run with runId " + runId + " already defined - cannot use this runId again");
     }
 
-    final Config config = configMap.get(configId);
-    if (config == null) {
+    final StoredConfig storedConfig = configMap.get(configId);
+    if (storedConfig == null) {
       throw new ConfigNotFoundException("Config with id " + configId + " not found");
     }
+    final Config config = storedConfig.getConfig();
 
     if (lockedConfigMap.containsKey(configId)) {
       throw new ConfigConflictException("configId " + configId + " is locked, in use by run " + lockedConfigMap.get(configId));
     }
 
-    final RunDetails runDetails = new RunDetails(runId, configId);
+    final RunDetails runDetails = new RunDetails(runId, configId, storedConfig.getName());
     activeDetailsMap.put(runId, runDetails);
 
     if (lockConfig) {
@@ -210,8 +245,8 @@ public class RunnerManager {
 
     runDetails.setFuture(CompletableFuture.runAsync(() -> {
       try {
-        log.info("Starting lucille run with ID '{}' via the Runner Manager using configId {}.",
-            runId, configId);
+        log.info("Starting lucille run with ID '{}' via the Runner Manager using config '{}' (configId {}).",
+            runId, storedConfig.getName(), configId);
 
         // For now, we will always use local mode without Kafka
         runDetails.setRunType(Runner.getRunType(false, false));
@@ -283,11 +318,11 @@ public class RunnerManager {
    *
    * @return A copy of the config map, unaffected by later creates or deletes.
    */
-  public synchronized Map<String, Config> getConfigs() {
+  public synchronized Map<String, StoredConfig> getConfigs() {
     return new HashMap<>(configMap);
   }
 
-  public synchronized Config getConfig(String configId) {
+  public synchronized StoredConfig getConfig(String configId) {
     return configMap.get(configId);
   }
 

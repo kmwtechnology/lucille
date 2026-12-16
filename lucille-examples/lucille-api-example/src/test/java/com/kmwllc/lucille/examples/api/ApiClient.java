@@ -1,6 +1,7 @@
 package com.kmwllc.lucille.examples.api;
 
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -35,8 +36,8 @@ public final class ApiClient {
   }
 
   // contentType is "application/hocon" or "application/json", the two that /v1/config accepts
-  static HttpResponse<String> postConfig(String body, String contentType) throws Exception {
-    return CLIENT.send(request("/v1/config", true)
+  static HttpResponse<String> postConfig(String name, String body, String contentType) throws Exception {
+    return CLIENT.send(request("/v1/config?name=" + URLEncoder.encode(name, StandardCharsets.UTF_8), true)
         .header("Content-Type", contentType)
         .POST(HttpRequest.BodyPublishers.ofString(body))
         .build(), HttpResponse.BodyHandlers.ofString());
