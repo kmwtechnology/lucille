@@ -239,6 +239,92 @@ public abstract class BaseStorageClient implements StorageClient {
   }
 
   /**
+   * A directory in a hierarchical traversal, as given to {@link #onDirectory(DirectoryContext)} and
+   * {@link #afterDirectory(DirectoryContext)}.
+   */
+  public static final class DirectoryContext {
+
+    private final URI uri;
+    private final String prefix;
+    private final TraversalParams params;
+    private final Publisher publisher;
+    private final FileStateTracker stateTracker;
+    private final int depth;
+
+    DirectoryContext(URI uri, String prefix, TraversalParams params, Publisher publisher, FileStateTracker stateTracker, int depth) {
+      this.uri = uri;
+      this.prefix = prefix;
+      this.params = params;
+      this.publisher = publisher;
+      this.stateTracker = stateTracker;
+      this.depth = depth;
+    }
+
+    /**
+     * @return The directory's URI, which <code>pathsToSkip</code> is compared against. For the start of the traversal, the
+     * traversal's URI.
+     */
+    public URI getURI() {
+      return uri;
+    }
+
+    /**
+     * @return The directory's key, as given to {@link #listDirectory(String, TraversalParams)}. For the start of the
+     * traversal this may be a raw prefix rather than a directory.
+     */
+    public String getPrefix() {
+      return prefix;
+    }
+
+    /**
+     * @return Parameters for the traversal.
+     */
+    public TraversalParams getParams() {
+      return params;
+    }
+
+    /**
+     * @return The Publisher the traversal publishes through. A document published here counts toward
+     * <code>maxDocuments</code>, but isn't tracked in state unless it is also recorded through {@link #getStateTracker()},
+     * so with state enabled it isn't tombstoned when it goes away.
+     */
+    public Publisher getPublisher() {
+      return publisher;
+    }
+
+    /**
+     * @return The traversal's state tracker, or null when state is not in use. With <code>threadsPerPath</code> above 1,
+     * it is already open for the calling thread.
+     */
+    public FileStateTracker getStateTracker() {
+      return stateTracker;
+    }
+
+    /**
+     * @return How many levels below the start of the traversal the directory is. 0 for the start.
+     */
+    public int getDepth() {
+      return depth;
+    }
+
+    /**
+     * @return Whether this is the start of the traversal.
+     */
+    public boolean isStart() {
+      return depth == 0;
+    }
+
+    // each traversal thread lists with its own params and tracker, whichever thread found the directory
+    DirectoryContext forThread(TraversalParams threadParams, FileStateTracker threadTracker) {
+      return new DirectoryContext(uri, prefix, threadParams, publisher, threadTracker, depth);
+    }
+
+    DirectoryContext child(String childPrefix, URI childURI) {
+      return new DirectoryContext(childURI, childPrefix, params, publisher, stateTracker, depth + 1);
+    }
+  }
+
+  /**
    * One result of a listing: a file, whose reference is only built when the traversal reaches it, or a child directory.
    */
   public static final class ListingEntry {
@@ -331,12 +417,23 @@ public abstract class BaseStorageClient implements StorageClient {
    * start of the traversal when its path names a directory, meaning it is empty or ends in '/'. Called from several threads
    * when <code>threadsPerPath</code> is above 1. Not called for a flat listing, which sees no directories.
    *
-   * @param directory The directory's URI.
-   * @param params Parameters for the traversal.
+   * @param directory The directory.
    * @return Whether to descend. By default, always {@link DirectoryVerdict#DESCEND}.
    */
-  protected DirectoryVerdict onDirectory(URI directory, TraversalParams params) {
+  protected DirectoryVerdict onDirectory(DirectoryContext directory) {
     return DirectoryVerdict.DESCEND;
+  }
+
+  /**
+   * Called once a hierarchical traversal has published a directory's own files, before it descends into the directory's
+   * children. Called for every directory listed, including the start of the traversal. Not called for a skipped
+   * directory, for one whose listing was cut short by <code>maxDocuments</code> or a failure, or for a flat listing.
+   * Called from several threads when <code>threadsPerPath</code> is above 1, and an exception it throws fails the
+   * traversal. Does nothing by default.
+   *
+   * @param directory The directory.
+   */
+  protected void afterDirectory(DirectoryContext directory) {
   }
 
   /**
@@ -346,10 +443,10 @@ public abstract class BaseStorageClient implements StorageClient {
    *
    * @param prefix The directory's key.
    * @return The keys of the child directories, in listing order. <code>pathsToSkip</code> and {@link #onDirectory} have not
-   * been applied to them.
+   * been applied to them, and {@link #afterDirectory} isn't called.
    */
   protected final List<String> traverseOneDirectory(String prefix, Publisher publisher, TraversalParams params, FileStateTracker stateMgr) {
-    return publishEntries(listDirectory(prefix, params), publisher, params, stateMgr, () -> false);
+    return publishEntries(listDirectory(prefix, params), publisher, params, stateMgr, () -> false).directories;
   }
 
   /**
@@ -390,15 +487,16 @@ public abstract class BaseStorageClient implements StorageClient {
       throws ConnectorException {
     // Without a trailing '/' the start is a raw prefix, not a directory: "logs" also covers "logs-old/". A pathsToSkip
     // entry for "logs/" is applied when the listing returns that as a child, and must not end the whole traversal.
-    if ((start.isEmpty() || start.endsWith("/")) && verdictFor(params.getURI(), params) == DirectoryVerdict.SKIP) {
+    DirectoryContext startDirectory = new DirectoryContext(params.getURI(), start, params, publisher, stateMgr, 0);
+    if ((start.isEmpty() || start.endsWith("/")) && verdictFor(startDirectory) == DirectoryVerdict.SKIP) {
       log.info("Not traversing '{}': the directory is skipped.", params.getURI());
       return;
     }
 
     if (params.getThreadsPerPath() == 1) {
-      descendSequentially(start, publisher, params, stateMgr, limitReached);
+      descendSequentially(startDirectory, limitReached);
     } else {
-      new ParallelDescent(start, publisher, params, stateMgr, limitReached).run();
+      new ParallelDescent(startDirectory, params, stateMgr, limitReached).run();
     }
   }
 
@@ -410,17 +508,32 @@ public abstract class BaseStorageClient implements StorageClient {
     return params.getThreadsPerPath() == 1 && params.getPathsToSkip().isEmpty() ? defaultListingMode() : ListingMode.HIERARCHICAL;
   }
 
-  private DirectoryVerdict verdictFor(URI directory, TraversalParams params) {
-    return isSkippedDirectory(directory, params) ? DirectoryVerdict.SKIP : onDirectory(directory, params);
+  private DirectoryVerdict verdictFor(DirectoryContext directory) {
+    return isSkippedDirectory(directory.getURI(), directory.getParams()) ? DirectoryVerdict.SKIP : onDirectory(directory);
+  }
+
+  private static final class ListingResult {
+    private final List<String> directories;
+    // false when the stop condition ended the listing early
+    private final boolean complete;
+
+    private ListingResult(List<String> directories, boolean complete) {
+      this.directories = directories;
+      this.complete = complete;
+    }
   }
 
   // Publishes the files in the listing and returns its directories. A file is reached only if the limit wasn't.
-  private List<String> publishEntries(Stream<ListingEntry> listing, Publisher publisher, TraversalParams params, FileStateTracker stateMgr,
+  private ListingResult publishEntries(Stream<ListingEntry> listing, Publisher publisher, TraversalParams params, FileStateTracker stateMgr,
       BooleanSupplier stop) {
     List<String> directories = new ArrayList<>();
+    boolean[] stopped = {false};
 
     try (Stream<ListingEntry> entries = listing) {
-      entries.takeWhile(entry -> !stop.getAsBoolean()).forEachOrdered(entry -> {
+      entries.takeWhile(entry -> {
+        stopped[0] = stop.getAsBoolean();
+        return !stopped[0];
+      }).forEachOrdered(entry -> {
         if (entry.isDirectory()) {
           directories.add(entry.name);
         } else {
@@ -432,35 +545,45 @@ public abstract class BaseStorageClient implements StorageClient {
       });
     }
 
-    return directories;
+    return new ListingResult(directories, !stopped[0]);
   }
 
-  // Returns the children to descend into. The visited set guards against a provider returning a prefix as its own descendant.
-  private List<String> childrenToDescend(List<String> children, Set<String> visited, TraversalParams params) {
-    List<String> toDescend = new ArrayList<>();
+  // Lists the directory, publishes its files and returns the children to descend into.
+  private List<DirectoryContext> visitDirectory(DirectoryContext directory, Set<String> visited, BooleanSupplier stop) {
+    TraversalParams params = directory.getParams();
+    ListingResult listed = publishEntries(listDirectory(directory.getPrefix(), params), directory.getPublisher(), params,
+        directory.getStateTracker(), stop);
+    if (!listed.complete) {
+      return List.of();
+    }
 
-    for (String child : children) {
+    afterDirectory(directory);
+
+    // The visited set guards against a provider returning a prefix as its own descendant.
+    List<DirectoryContext> toDescend = new ArrayList<>();
+    for (String child : listed.directories) {
       if (!visited.add(child)) {
         log.warn("Directory '{}' of '{}' was already visited in this traversal, so it isn't visited again.", child, params.getURI());
-      } else if (verdictFor(directoryURI(child, params), params) == DirectoryVerdict.DESCEND) {
-        toDescend.add(child);
+      } else {
+        DirectoryContext childDirectory = directory.child(child, directoryURI(child, params));
+        if (verdictFor(childDirectory) == DirectoryVerdict.DESCEND) {
+          toDescend.add(childDirectory);
+        }
       }
     }
 
     return toDescend;
   }
 
-  private void descendSequentially(String start, Publisher publisher, TraversalParams params, FileStateTracker stateMgr, BooleanSupplier limitReached) {
+  private void descendSequentially(DirectoryContext start, BooleanSupplier limitReached) {
     Set<String> visited = ConcurrentHashMap.newKeySet();
-    visited.add(start);
+    visited.add(start.getPrefix());
 
-    Deque<String> stack = new ArrayDeque<>();
+    Deque<DirectoryContext> stack = new ArrayDeque<>();
     stack.push(start);
 
     while (!stack.isEmpty() && !limitReached.getAsBoolean()) {
-      String prefix = stack.pop();
-      List<String> children = publishEntries(listDirectory(prefix, params), publisher, params, stateMgr, limitReached);
-      List<String> toDescend = childrenToDescend(children, visited, params);
+      List<DirectoryContext> toDescend = visitDirectory(stack.pop(), visited, limitReached);
 
       // so that the first child listed is the next one visited
       for (int i = toDescend.size() - 1; i >= 0; i--) {
@@ -475,13 +598,12 @@ public abstract class BaseStorageClient implements StorageClient {
    */
   private final class ParallelDescent {
 
-    private final Publisher publisher;
     private final TraversalParams params;
     private final FileStateTracker stateMgr;
     private final BooleanSupplier limitReached;
 
     private final Set<String> visited = ConcurrentHashMap.newKeySet();
-    private final LinkedBlockingDeque<String> queue = new LinkedBlockingDeque<>();
+    private final LinkedBlockingDeque<DirectoryContext> queue = new LinkedBlockingDeque<>();
     // directories queued or being processed. A directory's children are counted before it is uncounted, so this is only
     // zero when the descent is complete.
     private final AtomicInteger pending = new AtomicInteger();
@@ -491,8 +613,7 @@ public abstract class BaseStorageClient implements StorageClient {
     private volatile boolean finishing = false;
     private volatile boolean aborted = false;
 
-    private ParallelDescent(String start, Publisher publisher, TraversalParams params, FileStateTracker stateMgr, BooleanSupplier limitReached) {
-      this.publisher = publisher;
+    private ParallelDescent(DirectoryContext start, TraversalParams params, FileStateTracker stateMgr, BooleanSupplier limitReached) {
       this.params = params;
       this.stateMgr = stateMgr;
       this.limitReached = limitReached;
@@ -500,7 +621,7 @@ public abstract class BaseStorageClient implements StorageClient {
           .namingPattern(ThreadNameUtils.createName("DirectoryTraversal") + "-%d")
           .build());
 
-      visited.add(start);
+      visited.add(start.getPrefix());
       pending.incrementAndGet();
       queue.add(start);
     }
@@ -573,9 +694,9 @@ public abstract class BaseStorageClient implements StorageClient {
         TraversalParams threadParams = params.withOwnFileHandlers();
 
         while (!finishing && !limitReached.getAsBoolean() && pending.get() > 0) {
-          String prefix = queue.pollFirst(IDLE_POLL_MILLIS, TimeUnit.MILLISECONDS);
-          if (prefix != null) {
-            processDirectory(prefix, threadParams);
+          DirectoryContext directory = queue.pollFirst(IDLE_POLL_MILLIS, TimeUnit.MILLISECONDS);
+          if (directory != null) {
+            processDirectory(directory.forThread(threadParams, stateMgr));
           }
         }
       } catch (Throwable t) {
@@ -592,12 +713,11 @@ public abstract class BaseStorageClient implements StorageClient {
       }
     }
 
-    private void processDirectory(String prefix, TraversalParams threadParams) {
+    private void processDirectory(DirectoryContext directory) {
       try {
-        List<String> children = publishEntries(listDirectory(prefix, threadParams), publisher, threadParams, stateMgr,
-            () -> finishing || limitReached.getAsBoolean());
+        List<DirectoryContext> toDescend = visitDirectory(directory, visited, () -> finishing || limitReached.getAsBoolean());
 
-        for (String child : childrenToDescend(children, visited, threadParams)) {
+        for (DirectoryContext child : toDescend) {
           pending.incrementAndGet();
           // at the front, so the queue stays small by finishing a subtree before starting another
           queue.addFirst(child);
