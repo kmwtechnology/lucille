@@ -37,8 +37,8 @@ export interface RunError {
 export interface Run {
   runId: string
   configId: string
-  startTime: string | number | null
-  endTime: string | number | null
+  startTime: string | null
+  endTime: string | null
   runResult: RunResult | null
   runType: string | null
   done: boolean

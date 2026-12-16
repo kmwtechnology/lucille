@@ -253,6 +253,7 @@ The named fields appear in a nested `documentFields` object, with the same JSON 
   "documentId": "doc-123",
   "runId": "c1d9413a-8191-4f4a-92bb-0fc42b5499e3",
   "message": "SUCCEEDED",
+  "instant": "2026-11-18T14:48:00.123456Z",
   "documentFields": {
     "source": "s3://bucket/key",
     "deleted": true
