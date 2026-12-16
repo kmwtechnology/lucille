@@ -2278,6 +2278,22 @@ public class OpenSearchIndexerTest {
     }
   }
 
+  /** Leaves out the document with id "leftOut" and passes the rest of each send to OpenSearchIndexer. */
+  private static class LeavingOutOpenSearchIndexer extends OpenSearchIndexer {
+
+    public static final Spec SPEC = OpenSearchIndexer.SPEC;
+
+    LeavingOutOpenSearchIndexer(Config config, IndexerContext context, OpenSearchClient client) {
+      super(config, context, client);
+    }
+
+    @Override
+    protected List<IndexerFailure> sendToIndex(PendingSend send) throws IndexerException {
+      return super.sendToIndex(send.withDocuments(
+          send.documents().stream().filter(doc -> !doc.getId().equals("leftOut")).toList()));
+    }
+  }
+
   /**
    * An OpenSearchIndexer subclass that always throws an {@link IndexerRetryableException}
    * with HTTP status 503, used to verify that status codes not in the configured
@@ -2705,6 +2721,33 @@ public class OpenSearchIndexerTest {
     inOrder.verify(mockClient).deleteByQuery(any(DeleteByQueryRequest.class));
     inOrder.verify(mockClient).bulk(any(BulkRequest.class));
     assertEquals(List.of(List.of("doc1"), List.of("doc1"), List.of("doc3")), bulkRequestIds(mockClient, 3));
+    assertTrue(messenger.getSentEvents().stream().allMatch(e -> e.getType() == Event.Type.FINISH));
+  }
+
+  // A subclass that passes on part of a send with withDocuments keeps the order across attempts: with PendingSend.of,
+  // every attempt would look final, and the delete-by-query would be sent before the retry of doc1.
+  @Test
+  public void testRetryResumesInInputOrderWhenASubclassPassesOnPartOfTheSend() throws Exception {
+    deleteByQuerySucceeds();
+    stubBulk(statuses("doc1", 429),
+        statuses("doc1", 201),
+        statuses("doc3", 201));
+
+    TestMessenger messenger = new TestMessenger();
+    OpenSearchIndexer indexer = new LeavingOutOpenSearchIndexer(retryWithDeletesConfig().getConfig("indexer"),
+        new IndexerContext(messenger, false, "testing", null), mockClient);
+    messenger.sendForIndexing(Document.create("doc1"));
+    messenger.sendForIndexing(Document.create("leftOut"));
+    messenger.sendForIndexing(deleteByQueryDoc("doc2", "P"));
+    messenger.sendForIndexing(Document.create("doc3"));
+    indexer.run(4);
+
+    InOrder inOrder = Mockito.inOrder(mockClient);
+    inOrder.verify(mockClient, times(2)).bulk(any(BulkRequest.class));
+    inOrder.verify(mockClient).deleteByQuery(any(DeleteByQueryRequest.class));
+    inOrder.verify(mockClient).bulk(any(BulkRequest.class));
+    assertEquals(List.of(List.of("doc1"), List.of("doc1"), List.of("doc3")), bulkRequestIds(mockClient, 3));
+    assertEquals(4, messenger.getSentEvents().size());
     assertTrue(messenger.getSentEvents().stream().allMatch(e -> e.getType() == Event.Type.FINISH));
   }
 
