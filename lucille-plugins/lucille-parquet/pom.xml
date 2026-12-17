@@ -91,23 +91,30 @@
       </exclusions>
     </dependency>
     <dependency>
-      <groupId>com.amazonaws</groupId>
-      <artifactId>aws-java-sdk-s3</artifactId>
-    </dependency>
-    <dependency>
-      <groupId>com.amazonaws</groupId>
-      <artifactId>aws-java-sdk-dynamodb</artifactId>
-    </dependency>
-    <dependency>
       <groupId>org.apache.hadoop</groupId>
       <artifactId>hadoop-aws</artifactId>
       <version>${hadoop.version}</version>
       <exclusions>
+        <!-- The v2 all-services bundle is one ~686 MB jar. S3A runs on the modular SDK instead: s3 and sts come
+             from lucille-core; s3-transfer-manager and apache-client are added below. kms is only for S3A client-side
+             encryption, which also needs amazon-s3-encryption-client-java, so neither is shipped. -->
         <exclusion>
-          <groupId>com.amazonaws</groupId>
-          <artifactId>aws-java-sdk-bundle</artifactId>
+          <groupId>software.amazon.awssdk</groupId>
+          <artifactId>bundle</artifactId>
         </exclusion>
       </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>software.amazon.awssdk</groupId>
+      <artifactId>s3-transfer-manager</artifactId>
+      <version>${aws-sdk.version}</version>
+    </dependency>
+    <!-- S3A builds its sync client with ApacheHttpClient (Apache 4). s3 2.52.x defaults to apache5-client and no
+         longer brings this in. -->
+    <dependency>
+      <groupId>software.amazon.awssdk</groupId>
+      <artifactId>apache-client</artifactId>
+      <version>${aws-sdk.version}</version>
     </dependency>
   </dependencies>
 

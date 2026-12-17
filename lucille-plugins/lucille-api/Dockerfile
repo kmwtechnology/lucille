@@ -49,8 +49,8 @@ LABEL description="Lucille API base image"
 
 WORKDIR /lucille-api
 
-# remove pebble due to CVE with go. unused.
-RUN apt-get update && apt-get upgrade -y && rm -f /usr/bin/pebble /bin/pebble
+# remove pebble due to CVE with go. unused. Clear the apt lists in the same layer or they ship in the image.
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/* && rm -f /usr/bin/pebble /bin/pebble
 
 # non-root user. Created before the COPYs so they can set ownership with --chown: a "chown -R" after them
 # would store a second copy of every file (including the jar) in its own layer.

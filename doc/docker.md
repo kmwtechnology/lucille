@@ -41,6 +41,8 @@ docker build -t lucille:latest .
 docker build --target all -t lucille-all:latest .
 ```
 
+For `lucille-all`, build with `mvn clean install -Djavacpp.platform=linux-x86_64` (or `linux-arm64`, to match the image's architecture). Without it, the video and OCR plugins bring native libraries for every OS and architecture, which the image cannot load.
+
 ## Usage
 
 ### Option A: Custom Dockerfile (Recommended for Production)

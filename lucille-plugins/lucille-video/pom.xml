@@ -27,10 +27,17 @@
         <scope>provided</scope>
       </dependency>
 
+      <!-- Only FFmpegFrameGrabber is used, so take javacv plus FFmpeg's natives rather than javacv-platform, which
+           also brings OpenCV, OpenBLAS, librealsense2, Tesseract, etc. natives (~600 MB across platforms). -->
       <dependency>
         <groupId>org.bytedeco</groupId>
-        <artifactId>javacv-platform</artifactId>
+        <artifactId>javacv</artifactId>
         <version>${javacpp.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.bytedeco</groupId>
+        <artifactId>ffmpeg-platform</artifactId>
+        <version>7.1.1-${javacpp.version}</version>
       </dependency>
     </dependencies>
 
