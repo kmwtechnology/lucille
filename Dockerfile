@@ -65,7 +65,9 @@ ENTRYPOINT ["/lucille/docker-entrypoint.sh"]
 # Note: this image is large (lucille-video bundles native ffmpeg/OpenCV for every platform) and is
 # tied to one CPU architecture, because lucille-jlama resolves its native library to the architecture
 # this image is BUILT on. Build it on (or cross-build it for) the architecture you will run it on, or
-# the Jlama stage will fail to load its native code.
+# the Jlama stage will fail to load its native code. For linux/arm64 (e.g. on Apple Silicon), build with
+# -Plinux-arm64 -Djavacpp.platform=linux-arm64 -Djavafx.platform=linux-aarch64; jlama has no linux arm64 native
+# library, so Jlama runs without it there. release-to-docker.yml builds each architecture this way.
 #
 # lucille-all's copy-dependencies build places lucille-core, every plugin jar, and all of their
 # transitive runtime dependencies into target/lib. Keeping each jar separate (rather than shading)
@@ -85,6 +87,16 @@ COPY --chown=lucille:lucille lucille-plugins/lucille-api/conf/api.yml /lucille/c
 ENV DROPWIZARD_CONF="/lucille/conf/api.yml"
 # Only used with LUCILLE_ROLE=api
 EXPOSE 8080
+# JavaCPP's linux-arm64 FFmpeg links these system libraries (VA-API, DRM, XCB, PulseAudio); its linux-x86_64 build
+# doesn't. Without them the video plugin fails with "no jniavutil in java.library.path".
+ARG TARGETARCH
+USER root
+RUN if [ "$TARGETARCH" = "arm64" ]; then \
+      apt-get update \
+      && apt-get install -y --no-install-recommends libva2 libva-drm2 libdrm2 libxcb1 libxcb-shm0 libpulse0 \
+      && rm -rf /var/lib/apt/lists/*; \
+    fi
+USER lucille
 COPY lucille-all/target/lib/ /lucille/lib/
 
 # ---------------------------------------------------------------------------------------------------
