@@ -9,6 +9,7 @@ import com.kmwllc.lucille.util.XMLUtils;
 import com.typesafe.config.Config;
 import java.io.IOException;
 import org.apache.commons.io.input.CloseShieldInputStream;
+import org.apache.commons.io.input.CountingInputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.UnsupportedEncodingException;
@@ -38,7 +39,7 @@ import org.xml.sax.XMLReader;
  *   <li><code>xmlIdPath</code> (String): The <i>absolute</i> path to the XML element you want to use as the Document ID. For example, <code>/Company/Staff/id</code>.</li>
  *   <li><code>xpathIdPath</code> (String): An xpath expression, <i>relative</i> to <code>xmlRootPath</code>, specifying the XML element
  *   or attribute that will be used to create Document IDs. This path can be a qualifier - be sure to enable <code>skipEmptyId</code>, if so!</li>
- *   <li><code>encoding</code> (String, Optional): The encoding the xml files use. Defaults to utf-8.</li>
+ *   <li><code>encoding</code> (String, Optional): The encoding the xml files use. Defaults to utf-8. A leading byte order mark is removed.</li>
  *   <li><code>xmlField</code> (String, Optional): The field that holds each element's raw XML, including its own tags. Defaults to "xml".</li>
  *   <li><code>skipEmptyId</code> (Boolean, Optional): Whether you want to skip a document when your <code>xmlIdPath</code> or <code>xpathIdPath</code>
  *   evaluates to an empty or null String. You should enable if using an <code>xpathIdPath</code> that is a qualifier. Defaults to false.</li>
@@ -118,26 +119,26 @@ public class XmlFileHandler extends BaseFileHandler {
       ChunkingXMLHandler xmlHandler = setUpParserReaderAndHandlerIfNeeded(publisher, pathStr);
 
       // the parser closes its input at the end of the document; shielded, so that the stream is closed only below
-      RecordingInputStream ris = new RecordingInputStream(CloseShieldInputStream.wrap(inputStream), maxRecordBytes);
+      CountingInputStream bytes = new CountingInputStream(CloseShieldInputStream.wrap(inputStream));
 
-      setEncodingAndParse(xmlHandler, ris, pathStr);
+      setEncodingAndParse(xmlHandler, bytes, pathStr);
     } finally {
       FileHandlerUtils.closeStream(inputStream, pathStr);
     }
   }
 
-  private void setEncodingAndParse(ChunkingXMLHandler xmlHandler, RecordingInputStream ris, String path) throws FileHandlerException {
-    ris.setEncoding(encoding);
-    // the reader is not closed here: it holds nothing but the stream, which processFileAndPublish closes
+  private void setEncodingAndParse(ChunkingXMLHandler xmlHandler, CountingInputStream bytes, String path)
+      throws FileHandlerException {
+    // the readers are not closed here: they hold nothing but the stream, which processFileAndPublish closes
     try {
-      InputSource xmlSource = new InputSource(new InputStreamReader(ris, encoding));
-      xmlHandler.setRis(ris);
-      xmlReader.parse(xmlSource);
+      RecordingReader recorder = new RecordingReader(new InputStreamReader(bytes, encoding), bytes, maxRecordBytes);
+      xmlHandler.setRecorder(recorder);
+      xmlReader.parse(new InputSource(recorder));
     } catch (UnsupportedEncodingException e) {
       throw new FileHandlerException(String.format("%s is not supported as an encoding. (%s)", encoding, path), e);
     } catch (SAXException | IOException e) {
-      // the parser may wrap the IOException thrown by the RecordingInputStream
-      if (ExceptionUtils.indexOfType(e, RecordingInputStream.BufferLimitExceededException.class) != -1) {
+      // the parser may wrap the IOException thrown by the RecordingReader
+      if (ExceptionUtils.indexOfType(e, RecordingReader.BufferLimitExceededException.class) != -1) {
         throw new FileHandlerException(String.format("XML record exceeds maxRecordBytes of %d bytes. (%s)", maxRecordBytes, path), e);
       }
       throw new FileHandlerException(String.format("Unable to parse. (%s)", path), e);

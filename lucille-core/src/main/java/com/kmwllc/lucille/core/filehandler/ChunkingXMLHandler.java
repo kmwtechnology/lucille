@@ -2,8 +2,7 @@ package com.kmwllc.lucille.core.filehandler;
 
 import com.kmwllc.lucille.core.Document;
 import com.kmwllc.lucille.core.Publisher;
-import java.io.ByteArrayInputStream;
-import java.io.InputStream;
+import java.io.StringReader;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Deque;
@@ -26,6 +25,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.xml.sax.Attributes;
 import org.xml.sax.ContentHandler;
+import org.xml.sax.InputSource;
 import org.xml.sax.Locator;
 import org.xml.sax.SAXException;
 import org.xml.sax.ext.DeclHandler;
@@ -59,7 +59,9 @@ class ChunkingXMLHandler implements ContentHandler, DeclHandler {
 
   // applies the handler's docIdPrefix; see BaseFileHandler.createDocId
   private UnaryOperator<String> docIdCreator = UnaryOperator.identity();
-  private RecordingInputStream ris;
+  private RecordingReader recorder;
+  // the parser's position, for finding where each record starts and ends
+  private Locator locator;
 
   // the file's internal general entities, name to replacement text; only collected when a DOCTYPE is allowed
   private final Map<String, String> entities = new LinkedHashMap<>();
@@ -72,6 +74,7 @@ class ChunkingXMLHandler implements ContentHandler, DeclHandler {
 
   @Override
   public void setDocumentLocator(Locator locator) {
+    this.locator = locator;
   }
 
   @Override
@@ -103,11 +106,7 @@ class ChunkingXMLHandler implements ContentHandler, DeclHandler {
         docIdBuilder = new StringBuilder();
       }
 
-      try {
-        ris.clearUpTo("<" + qName);
-      } catch (IOException e) {
-        log.error("IOException caught", e);
-      }
+      recorder.beginRecord(positionOfEvent());
     }
 
     if (path.equals(docIdPathStr)) {
@@ -124,14 +123,14 @@ class ChunkingXMLHandler implements ContentHandler, DeclHandler {
       String id = null;
 
       try {
-        xml = withEntityDeclarations(ris.returnUpTo("</" + qName + ">"), qName);
+        xml = withEntityDeclarations(recorder.endRecord(positionOfEvent()), qName);
 
         // we have the full XML object. if using xpath, run it to get the ID
         if (docIdExpression != null) {
-          try (InputStream xmlStream = new ByteArrayInputStream(xml.getBytes())) {
-            org.w3c.dom.Document xmlDoc = builder.parse(xmlStream);
-            id = docIdExpression.evaluate(xmlDoc.getDocumentElement());
-          }
+          // parse the decoded text, not bytes: xml is already a correct String, and getBytes() would use the platform
+          // charset, which is not the file's encoding
+          org.w3c.dom.Document xmlDoc = builder.parse(new InputSource(new StringReader(xml)));
+          id = docIdExpression.evaluate(xmlDoc.getDocumentElement());
         }
       } catch (XPathExpressionException e) {
         log.warn("Error evaluating docID for xml {}. Document will have a UUID.", xml, e);
@@ -231,6 +230,11 @@ class ChunkingXMLHandler implements ContentHandler, DeclHandler {
     }
   }
 
+  // where the event just reported ends, as a position among the file's characters
+  private long positionOfEvent() {
+    return recorder.offsetOf(locator.getLineNumber(), locator.getColumnNumber());
+  }
+
   @Override
   public void characters(char[] ch, int start, int length) throws SAXException {
     if (inDocIdPath) {
@@ -270,12 +274,8 @@ class ChunkingXMLHandler implements ContentHandler, DeclHandler {
     this.docIdCreator = docIdCreator;
   }
 
-  public RecordingInputStream getRis() {
-    return ris;
-  }
-
-  public void setRis(RecordingInputStream ris) {
-    this.ris = ris;
+  public void setRecorder(RecordingReader recorder) {
+    this.recorder = recorder;
   }
 
   public void setPublisher(Publisher publisher) {

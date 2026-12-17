@@ -73,6 +73,7 @@ public class ExtractEntitiesFst extends Stage {
       .optionalBoolean("usePayloads", "onlyWholeWords", "ignoreOverlaps", "stopOnHit", "ignoreCase", "dictionariesSorted")
       .optionalString("updateMode", "entityField")
       .include(FileConnector.STORAGE_SPEC)
+      .include(FileContentFetcher.SPEC)
       .build();
 
   private static final Logger log = LoggerFactory.getLogger(MethodHandles.lookup().lookupClass());
