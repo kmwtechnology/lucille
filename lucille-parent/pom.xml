@@ -62,7 +62,7 @@
     <apache-commons-lang3.version>3.18.0</apache-commons-lang3.version>
     <apache-commons-text.version>1.10.0</apache-commons-text.version>
     <protobuf.version>4.33.2</protobuf.version>
-    <netty.version>4.2.19.Final</netty.version>
+    <netty.version>4.2.22.Final</netty.version>
     <grpc.version>1.82.1</grpc.version>
     <!-- CVE floor: google-cloud-storage pulls OTel 1.62.0 (ReDoS in opentelemetry-api). Core and api import the BOM
     themselves; lucille-solr can't use this version (see the note there). -->
@@ -122,7 +122,7 @@
       <dependency>
         <groupId>com.fasterxml.jackson</groupId>
         <artifactId>jackson-bom</artifactId>
-        <version>2.22.4</version>
+        <version>2.23.1</version>
         <type>pom</type>
         <scope>import</scope>
       </dependency>
