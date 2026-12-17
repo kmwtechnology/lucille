@@ -649,4 +649,30 @@ public class ApplyPythonTest {
     assertEquals(10, echo.get("x").asInt());
     assertEquals(20, echo.get("y").asInt());
   }
+
+  @Test
+  public void testNestedNullReadsAsNone() throws StageException {
+    stage = stageWithInline("""
+    doc['isNone'] = doc['a']['b'] is None
+    """);
+
+    Document d = Document.create("d");
+    d.setField("a", JsonNodeFactory.instance.objectNode().putNull("b"));
+    stage.processDocument(d);
+
+    assertTrue(d.getBoolean("isNone"));
+  }
+
+  @Test
+  public void testNullInArrayReadsAsNone() throws StageException {
+    stage = stageWithInline("""
+    doc['isNone'] = doc['a'][1] is None
+    """);
+
+    Document d = Document.create("d");
+    d.setField("a", JsonNodeFactory.instance.arrayNode().add(1).addNull());
+    stage.processDocument(d);
+
+    assertTrue(d.getBoolean("isNone"));
+  }
 }
