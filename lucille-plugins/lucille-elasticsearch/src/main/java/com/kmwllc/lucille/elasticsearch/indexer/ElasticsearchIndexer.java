@@ -54,7 +54,8 @@ import java.util.Map;
  *   <li>index (String, Required) : Target Elasticsearch index name.</li>
  *   <li>url (String or List&lt;String&gt;, Required) : Elasticsearch HTTP endpoint (e.g., https://localhost:9200), or a list of
  *   endpoints for the same cluster. With a list, the client round-robins requests across the hosts and fails over between them.</li>
- *   <li>update (Boolean, Optional) : Use partial update API instead of index/replace, creating the document if it does not exist. Defaults to false.</li>
+ *   <li>update (Boolean, Optional) : Use partial update API instead of index/replace, creating the document if it does not exist.
+ *   Can't be combined with versionType External or ExternalGte, which fails at startup. Defaults to false.</li>
  *   <li>acceptInvalidCert (Boolean, Optional) : Allow invalid TLS certificates. Defaults to false.</li>
  *   <li>useCompression (Boolean, Optional) : Whether to use compression in the underlying Elasticsearch HTTP client. Defaults to false.</li>
  *   <li>connectTimeoutMs (Long, Optional) : Maximum time to establish a connection. Defaults to 5000.</li>
@@ -66,7 +67,8 @@ import java.util.Map;
  *   <li>childDocumentsField (String, Optional) : Field name to place attached child documents in the
  *   indexed document. If not set, child documents are not indexed. For child queries to work correctly, this field should be mapped
  *   as type "nested" in the index mapping.</li>
- *   <li>routingField (String, Optional) : Document field that supplies the routing key.</li>
+ *   <li>routingField (String, Optional) : Document field that supplies the routing key, sent with uploads and with
+ *   deletes by id. A delete document must carry the value its document was indexed with, or the delete can miss it.</li>
  *   <li>versionType (String, Optional) : Versioning type when using external versions. With External or ExternalGte,
  *   an upload carries the document's versionField value, or else its Kafka offset.</li>
  *   <li>versionField (String, Optional) : Document field holding the external version. Requires
@@ -78,6 +80,9 @@ import java.util.Map;
  *   <li>elasticsearch.join.parentDocumentIdSource (String, Optional) : Source field for the parent document id when isChild is true.</li>
  *   <li>elasticsearch.join.parentName (String, Optional) : Parent relation name when isChild is false.</li>
  * </ul>
+ * <p>
+ * With versionType External or ExternalGte, a 409 on an upload or delete by id sent with a version is a success: the
+ * index already holds that version or a newer one.
  */
 @AutoService(Indexer.class)
 @IndexerType("Elasticsearch")
@@ -120,6 +125,11 @@ public class ElasticsearchIndexer extends Indexer {
     if (this.versionField != null && this.versionType == null) {
       throw new IllegalArgumentException("elasticsearch.versionType must be set if elasticsearch.versionField is set");
     }
+    // the engine rejects a version on a bulk update action with a 400, so a versioned partial update can never succeed
+    if (this.update && (this.versionType == VersionType.External || this.versionType == VersionType.ExternalGte)) {
+      throw new IllegalArgumentException("elasticsearch.update cannot be used with elasticsearch.versionType " + this.versionType
+          + ": partial updates don't accept a version. Use versionType Internal or Force, or set update to false.");
+    }
     this.childDocumentsField = ConfigUtils.getStringOrDefault(config, "elasticsearch.childDocumentsField", null);
   }
 
@@ -144,6 +154,18 @@ public class ElasticsearchIndexer extends Indexer {
       return kafkaDoc.getOffset();
     }
     return null;
+  }
+
+  // The routing to send with a delete by id: the delete document's routingField value, or null to send none.
+  private String getDeleteRouting(Document doc) {
+    if (routingField == null) {
+      return null;
+    }
+    String routing = doc.getString(routingField);
+    if (routing == null) {
+      log.debug("Delete of id: {} has no {} value, so it is sent without routing", doc.getId(), routingField);
+    }
+    return routing;
   }
 
   // The version to send with a delete by id, or null for an unversioned delete. Unlike getVersionNum, this never falls
@@ -282,9 +304,15 @@ public class ElasticsearchIndexer extends Indexer {
       String id = entry.getKey();
       Long versionNum = getDeleteVersionNum(entry.getValue());
       versioned.add(versionNum != null);
+      // a document written with custom routing lives on the shard its routing picks, so a delete by id without the same
+      // routing can look on another shard, find nothing, and still be reported as successful
+      String routing = getDeleteRouting(entry.getValue());
       br.operations(op -> op
           .delete(d -> {
             d.index(index).id(id);
+            if (routing != null) {
+              d.routing(routing);
+            }
             // a versioned delete is rejected (409) when the index holds a newer version, and leaves a tombstone that
             // rejects an older upload arriving after it, for as long as the index keeps tombstones (index.gc_deletes)
             if (versionNum != null) {
@@ -413,6 +441,8 @@ public class ElasticsearchIndexer extends Indexer {
 
     // building a map so we can quickly retrieve documents later on, if they fail during indexing.
     Map<String, Document> documentsUploaded = new LinkedHashMap<>();
+    // whether each operation, in request order, was sent with an external version
+    List<Boolean> versioned = new ArrayList<>();
     BulkRequest.Builder br = new BulkRequest.Builder();
 
     for (Document doc : documentsToUpload) {
@@ -443,6 +473,7 @@ public class ElasticsearchIndexer extends Indexer {
       Long versionNum = (versionType == VersionType.External || versionType == VersionType.ExternalGte)
           ? getVersionNum(doc)
           : null;
+      versioned.add(versionNum != null);
 
       if (update) {
         br.operations(op -> op
@@ -450,9 +481,6 @@ public class ElasticsearchIndexer extends Indexer {
 
               if (routingField != null) {
                 updateBuilder.routing(doc.getString(routingField));
-              }
-              if (versionNum != null) {
-                updateBuilder.versionType(versionType).version(versionNum);
               }
 
               return updateBuilder
@@ -499,11 +527,21 @@ public class ElasticsearchIndexer extends Indexer {
     }
 
     if (response != null) {
-      for (BulkResponseItem item : response.items()) {
+      // the bulk API returns one item per operation, in request order
+      List<BulkResponseItem> items = response.items();
+      for (int i = 0; i < items.size(); i++) {
+        BulkResponseItem item = items.get(i);
         if (item.error() != null) {
           // For the error - if the id is a document's id, then it failed, and we add it to the set.
           // If not, we don't know what the error is, and opt to throw an actual IndexerException instead.
           if (documentsUploaded.containsKey(item.id())) {
+            // a 409 on an upload sent with an external version means the index already holds that version or a newer
+            // one: a newer write superseded this one, or this upload was applied by an earlier request whose response
+            // was lost
+            if (item.status() == 409 && i < versioned.size() && versioned.get(i)) {
+              log.info("Versioned upload of id: {} already applied or superseded: {}", item.id(), item.error().reason());
+              continue;
+            }
             Document failedDoc = documentsUploaded.get(item.id());
             // item.status() is always an HTTP status code. The Elasticsearch bulk API defines the per-item
             // status field as the HTTP status of that individual operation (e.g. 200, 201, 400, 409, 429,

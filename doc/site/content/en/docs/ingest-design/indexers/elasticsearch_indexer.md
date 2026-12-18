@@ -22,7 +22,7 @@ Config block: `indexer.elasticsearch { ... }`. The block selects the indexer whe
 |---|---|---|---|
 | `url` | String or List\<String\> | Yes | Elasticsearch endpoint URL, or a list of endpoints for the same cluster; with a list, requests are spread across the hosts. Credentials in the URL (`https://user:password@host:9200`) are used for basic auth for that host. Only the scheme, host, and port are used; a path in the URL is ignored. |
 | `index` | String | Yes | Target index name. |
-| `update` | Boolean | No | Send partial update operations instead of full index operations; a document missing from the index is created. Default: `false`. |
+| `update` | Boolean | No | Send partial update operations instead of full index operations; a document missing from the index is created. Fails at startup with `versionType` `External` or `ExternalGte`. Default: `false`. |
 | `acceptInvalidCert` | Boolean | No | Accept invalid TLS certificates and skip hostname verification. Default: `false`. |
 | `useCompression` | Boolean | No | Enable request compression in the HTTP client. Default: `false`. |
 | `connectTimeoutMs` | Long | No | Maximum time to establish a connection, including the TLS handshake, in ms. Must be at least 1. Default: `5000`. |
@@ -79,7 +79,7 @@ The join field is added to the request sent to Elasticsearch, not to the Lucille
 
 If a document already has a field named `joinFieldName`, the indexer throws and the whole batch fails without being retried.
 
-The join settings do not set routing. Elasticsearch requires a child to be on the same shard as its parent, so set `routingField` to the same field as `parentDocumentIdSource`.
+The join settings do not set routing. Elasticsearch requires a child to be on the same shard as its parent, so set `routingField` to the same field as `parentDocumentIdSource`. A delete document for a child must carry that field as well, or the delete can miss the child (see [Routing and Versioning](#routing-and-versioning)).
 
 ---
 
@@ -87,8 +87,8 @@ The join settings do not set routing. Elasticsearch requires a child to be on th
 
 These go in the `elasticsearch` block:
 
-- `routingField`: the value of this document field (first value, if multi-valued) is sent as the `_routing` parameter. A document without the field is sent without routing. Routing is not sent with deletes by ID or delete-by-query.
-- `versionType`: an Elasticsearch `VersionType`, as the constant name (`External`, `ExternalGte`, `Internal`, `Force`) or the JSON spelling (`external`, `external_gte`, `internal`, `force`), case-insensitive. Any other value fails at startup. Only `External` and `ExternalGte` send a version; `Internal` and `Force` send none.
+- `routingField`: the value of this document field (first value, if multi-valued) is sent as the `_routing` parameter. A document without the field is sent without routing. A delete by ID is sent with the delete document's value of this field too, so the delete document must carry the same value the document was indexed with. Otherwise the delete can look on another shard, find nothing, and still be reported as succeeded, leaving the document in the index. Delete-by-query searches every shard and is sent without routing.
+- `versionType`: an Elasticsearch `VersionType`, as the constant name (`External`, `ExternalGte`, `Internal`, `Force`) or the JSON spelling (`external`, `external_gte`, `internal`, `force`), case-insensitive. Any other value fails at startup. Only `External` and `ExternalGte` send a version; `Internal` and `Force` send none. An upload that Elasticsearch rejects for its version (409) is reported as succeeded, because the index already holds that version or a newer one: either a newer write superseded it, or a retry resent an upload that was already applied. A 409 on an upload sent without a version is a concurrent-modification conflict, and that document fails.
 - `versionField`: with `External` or `ExternalGte`, the version is this field's value (first value, if multi-valued) read as a Long when it is set and present on the document; a value that is not numeric is read as `0`. Otherwise the Kafka offset is used for a document read from Kafka (distributed mode), and a document with neither is indexed without a version. A delete by ID is sent with this field's value too, but never with the Kafka offset, which is not comparable to it; a delete document without the field is sent without a version. A delete that Elasticsearch rejects for its version (409) is reported as succeeded, because the index already holds that version or a newer one: either a newer document superseded the delete, or a retry of the batch resent a delete that was already applied. For as long as the index keeps deleted versions (`index.gc_deletes`, 60 seconds by default), Elasticsearch also rejects an upload with an older version than the delete. Delete-by-query is never versioned. Setting `versionField` without `versionType` fails at startup.
 
 ---
@@ -96,6 +96,8 @@ These go in the `elasticsearch` block:
 ## Partial Update Mode
 
 When `update: true`, each document is sent as a bulk `update` operation with the document's fields as the partial doc, instead of an `index` operation. The update is sent with `doc_as_upsert`, so a document whose ID is not in the index is created from its fields.
+
+`update: true` can't be combined with `versionType` `External` or `ExternalGte`: Elasticsearch rejects a version on a partial update with HTTP 400, so the indexer fails at startup. `Internal` and `Force` send no version and are allowed.
 
 ---
 
@@ -121,8 +123,8 @@ Retries follow the generic `indexer.maxRetries` settings (see [Retries]({{< relr
 - A document rejected in the bulk response carries the item's HTTP status code. If any rejected document's status is retryable (for example 429 but not 400), the documents rejected with a retryable status are resent; documents that were accepted, or rejected with any other status, are not. Once retries run out, or if none is retryable, only the rejected documents fail.
 - A retry of rejected uploads runs after the rest of the batch was applied. If the same batch holds a delete-by-query that comes after such an upload and matches it, the retried upload is written after the delete ran, so the document stays in the index.
 - A bulk response error whose ID does not match a document in the batch fails the whole batch and is not retried.
-- With `versionType: External`, a retry after a request that threw resends uploads the destination already accepted in that send, and each is rejected with a 409 because its version is already there. Those documents get FAIL events even though they were indexed. `ExternalGte` accepts an equal version, so it is not affected.
-- An error on any delete-by-ID item, or any failure reported by delete-by-query, fails the whole batch and is not retried. A 409 on a versioned delete is not an error (see [Routing and Versioning](#routing-and-versioning)). Documents uploaded earlier in the same send were already indexed but still get FAIL events.
+- With `versionType: External`, a retry after a request that threw resends uploads the destination already accepted in that send, and each is rejected with a 409 because its version is already there. That 409 counts as success (see [Routing and Versioning](#routing-and-versioning)). With `ExternalGte`, the resent upload has an equal version and is applied again.
+- An error on any delete-by-ID item, or any failure reported by delete-by-query, fails the whole batch and is not retried. A 409 on a versioned upload or delete is not an error (see [Routing and Versioning](#routing-and-versioning)). Documents uploaded earlier in the same send were already indexed but still get FAIL events.
 
 ---
 

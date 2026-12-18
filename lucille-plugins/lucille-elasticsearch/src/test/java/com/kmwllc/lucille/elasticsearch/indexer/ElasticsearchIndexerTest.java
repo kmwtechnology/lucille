@@ -1001,9 +1001,23 @@ public class ElasticsearchIndexerTest {
   }
 
   @Test
-  public void testDocumentVersioningWithUpdate() throws Exception {
+  public void testUpdateWithExternalVersionTypeFails() {
+    // a version on a bulk update action is rejected by the engine with a 400, so the combination fails at startup
+    for (String type : List.of("External", "ExternalGte", "external_gte")) {
+      Config config = ConfigFactory.load("ElasticsearchIndexerTest/versioningUpdate.conf")
+          .withValue("indexer.elasticsearch.versionType", ConfigValueFactory.fromAnyRef(type));
+      IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+          () -> new ElasticsearchIndexer(config.getConfig("indexer"), new IndexerContext(new TestMessenger(), false, "testing", null), mockClient));
+      assertTrue(e.getMessage().contains("elasticsearch.update"));
+      assertTrue(e.getMessage().contains("elasticsearch.versionType"));
+    }
+  }
+
+  @Test
+  public void testUpdateWithInternalVersionTypeSendsNoVersion() throws Exception {
     TestMessenger messenger = new TestMessenger();
-    Config config = ConfigFactory.load("ElasticsearchIndexerTest/versioningUpdate.conf");
+    Config config = ConfigFactory.load("ElasticsearchIndexerTest/versioningUpdate.conf")
+        .withValue("indexer.elasticsearch.versionType", ConfigValueFactory.fromAnyRef("Internal"));
 
     KafkaDocument doc = new KafkaDocument(
         new ObjectMapper().createObjectNode()
@@ -1018,13 +1032,52 @@ public class ElasticsearchIndexerTest {
     ArgumentCaptor<BulkRequest> bulkRequestArgumentCaptor = ArgumentCaptor.forClass(BulkRequest.class);
     verify(mockClient, times(1)).bulk(bulkRequestArgumentCaptor.capture());
 
-    BulkRequest br = bulkRequestArgumentCaptor.getValue();
-    List<BulkOperation> requests = br.operations();
+    UpdateOperation updateRequest = bulkRequestArgumentCaptor.getValue().operations().get(0).update();
+    assertEquals("doc1", updateRequest.id());
+    assertNull(updateRequest.version());
+    assertNull(updateRequest.versionType());
+  }
 
-    UpdateOperation indexRequest = requests.get(0).update();
-    assertEquals("doc1", indexRequest.id());
-    assertEquals(Long.valueOf(100), indexRequest.version());
-    assertTrue(Boolean.TRUE.equals(indexRequest.action().docAsUpsert()));
+  // A delete by id carries the delete document's routingField value, as an upload does, so it reaches the shard that
+  // holds the document. A delete document without the field is sent without routing.
+  @Test
+  public void testDeleteByIdRouting() throws Exception {
+    Config config = ConfigFactory.load("ElasticsearchIndexerTest/routing.conf")
+        .withValue("indexer.deletionMarker.field", ConfigValueFactory.fromAnyRef("deleted"))
+        .withValue("indexer.deletionMarker.value", ConfigValueFactory.fromAnyRef("true"))
+        .withValue("indexer.batchSize", ConfigValueFactory.fromAnyRef(2));
+    ElasticsearchIndexer indexer = new ElasticsearchIndexer(config.getConfig("indexer"), new IndexerContext(new TestMessenger(), false, "testing", null), mockClient);
+
+    Document routed = Document.create("doc1");
+    routed.setField("routing", "parent1");
+    routed.setField("deleted", "true");
+    Document unrouted = Document.create("doc2");
+    unrouted.setField("deleted", "true");
+    assertTrue(indexer.sendToIndex(PendingSend.of(List.of(routed, unrouted))).isEmpty());
+
+    ArgumentCaptor<BulkRequest> captor = ArgumentCaptor.forClass(BulkRequest.class);
+    verify(mockClient, times(1)).bulk(captor.capture());
+    List<BulkOperation> operations = captor.getValue().operations();
+    assertEquals(2, operations.size());
+    assertEquals("doc1", operations.get(0).delete().id());
+    assertEquals("parent1", operations.get(0).delete().routing());
+    assertEquals("doc2", operations.get(1).delete().id());
+    assertNull(operations.get(1).delete().routing());
+  }
+
+  // Without routingField, a delete by id is sent without routing even if the document has a field named routing.
+  @Test
+  public void testDeleteByIdNoRoutingField() throws Exception {
+    ElasticsearchIndexer indexer = new ElasticsearchIndexer(versionedDeleteConfig().getConfig("indexer"), new IndexerContext(new TestMessenger(), false, "testing", null), mockClient);
+
+    Document doc = Document.create("doc1");
+    doc.setField("routing", "parent1");
+    doc.setField("deleted", "true");
+    assertTrue(indexer.sendToIndex(PendingSend.of(List.of(doc))).isEmpty());
+
+    ArgumentCaptor<BulkRequest> captor = ArgumentCaptor.forClass(BulkRequest.class);
+    verify(mockClient, times(1)).bulk(captor.capture());
+    assertNull(captor.getValue().operations().get(0).delete().routing());
   }
 
   private static Config versionedDeleteConfig() {
@@ -1094,8 +1147,8 @@ public class ElasticsearchIndexerTest {
     assertNull(captor.getValue().operations().get(0).delete().versionType());
   }
 
-  // Stubs the delete bulk to reject doc1 with the given status.
-  private void rejectDeleteWith(int status) throws Exception {
+  // Stubs the bulk request to reject doc1 with the given status.
+  private void rejectBulkWith(int status) throws Exception {
     BulkResponse response = Mockito.mock(BulkResponse.class);
     BulkResponseItem item = Mockito.mock(BulkResponseItem.class);
     when(item.id()).thenReturn("doc1");
@@ -1115,10 +1168,50 @@ public class ElasticsearchIndexerTest {
     return doc;
   }
 
+  // A 409 on a versioned upload means the index already holds that version or a newer one, so the upload succeeds.
+  @Test
+  public void testStaleVersionedUploadSucceeds() throws Exception {
+    rejectBulkWith(409);
+    Config config = ConfigFactory.load("ElasticsearchIndexerTest/versioning.conf");
+    ElasticsearchIndexer indexer = new ElasticsearchIndexer(config.getConfig("indexer"), new IndexerContext(new TestMessenger(), false, "testing", null), mockClient);
+
+    KafkaDocument doc = new KafkaDocument(new ObjectMapper().createObjectNode().put("id", "doc1"));
+    doc.setKafkaMetadata("testing", 0, 100, null);
+
+    assertTrue(indexer.sendToIndex(PendingSend.of(List.of(doc))).isEmpty());
+  }
+
+  // A 409 counts as success only for an upload sent with a version.
+  @Test
+  public void testUnversionedUploadConflictFails() throws Exception {
+    rejectBulkWith(409);
+    Config config = ConfigFactory.load("ElasticsearchIndexerTest/versioning.conf");
+    ElasticsearchIndexer indexer = new ElasticsearchIndexer(config.getConfig("indexer"), new IndexerContext(new TestMessenger(), false, "testing", null), mockClient);
+
+    Document doc = Document.create("doc1");
+    List<IndexerFailure> failures = indexer.sendToIndex(PendingSend.of(List.of(doc)));
+
+    assertEquals(1, failures.size());
+    assertEquals(doc, failures.get(0).document());
+  }
+
+  // Any other error on a versioned upload still fails the document.
+  @Test
+  public void testVersionedUploadOtherErrorFails() throws Exception {
+    rejectBulkWith(400);
+    Config config = ConfigFactory.load("ElasticsearchIndexerTest/versioning.conf");
+    ElasticsearchIndexer indexer = new ElasticsearchIndexer(config.getConfig("indexer"), new IndexerContext(new TestMessenger(), false, "testing", null), mockClient);
+
+    KafkaDocument doc = new KafkaDocument(new ObjectMapper().createObjectNode().put("id", "doc1"));
+    doc.setKafkaMetadata("testing", 0, 100, null);
+
+    assertEquals(1, indexer.sendToIndex(PendingSend.of(List.of(doc))).size());
+  }
+
   // A 409 on a versioned delete means the index already holds that version or a newer one, so the delete succeeds.
   @Test
   public void testStaleVersionedDeleteSucceeds() throws Exception {
-    rejectDeleteWith(409);
+    rejectBulkWith(409);
     ElasticsearchIndexer indexer = new ElasticsearchIndexer(versionedDeleteConfig().getConfig("indexer"), new IndexerContext(new TestMessenger(), false, "testing", null), mockClient);
 
     assertTrue(indexer.sendToIndex(PendingSend.of(List.of(deleteDoc(1L)))).isEmpty());
@@ -1127,7 +1220,7 @@ public class ElasticsearchIndexerTest {
   // Any other error on a versioned delete still fails the batch.
   @Test
   public void testVersionedDeleteOtherErrorFails() throws Exception {
-    rejectDeleteWith(400);
+    rejectBulkWith(400);
     ElasticsearchIndexer indexer = new ElasticsearchIndexer(versionedDeleteConfig().getConfig("indexer"), new IndexerContext(new TestMessenger(), false, "testing", null), mockClient);
 
     assertThrows(IndexerException.class, () -> indexer.sendToIndex(PendingSend.of(List.of(deleteDoc(1L)))));
@@ -1136,7 +1229,7 @@ public class ElasticsearchIndexerTest {
   // A 409 counts as success only for a delete sent with a version.
   @Test
   public void testUnversionedDeleteConflictFails() throws Exception {
-    rejectDeleteWith(409);
+    rejectBulkWith(409);
     ElasticsearchIndexer indexer = new ElasticsearchIndexer(versionedDeleteConfig().getConfig("indexer"), new IndexerContext(new TestMessenger(), false, "testing", null), mockClient);
 
     assertThrows(IndexerException.class, () -> indexer.sendToIndex(PendingSend.of(List.of(deleteDoc(null)))));
