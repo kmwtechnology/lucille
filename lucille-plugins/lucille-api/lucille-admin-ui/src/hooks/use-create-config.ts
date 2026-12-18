@@ -9,7 +9,7 @@ export type CreateConfigState =
 
 export interface UseCreateConfig {
   state: CreateConfigState
-  submit: (body: string) => Promise<string | null>
+  submit: (name: string, body: string) => Promise<string | null>
   reset: () => void
 }
 
@@ -20,10 +20,10 @@ export interface UseCreateConfig {
 export function useCreateConfig(): UseCreateConfig {
   const [state, setState] = useState<CreateConfigState>({ status: "idle" })
 
-  async function submit(body: string): Promise<string | null> {
+  async function submit(name: string, body: string): Promise<string | null> {
     setState({ status: "submitting" })
     try {
-      const configId = await api.postConfig(body)
+      const configId = await api.postConfig(name, body)
       setState({ status: "success", configId })
       return configId
     } catch (err) {

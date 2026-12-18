@@ -13,7 +13,7 @@ import { useFetch } from "@/hooks/use-fetch"
 import { useStartRun } from "@/hooks/use-start-run"
 import { formatDuration, formatInstant } from "@/lib/utils"
 import { RUN_POLL_INTERVAL_MS } from "@/lib/constants"
-import type { ConfigMap, Run, RunError } from "@/types/api"
+import type { StoredConfig, Run, RunError } from "@/types/api"
 import { RunStatusBadge } from "@/components/run-status/run-status"
 import { BackLink } from "@/components/back-link/back-link"
 import { LoadingText } from "@/components/loading-text/loading-text"
@@ -22,12 +22,12 @@ import styles from "./run-detail.module.css"
 
 export function StartRun() {
   const navigate = useNavigate()
-  const configs = useFetch<ConfigMap>("/v1/config")
+  const configs = useFetch<StoredConfig[]>("/v1/config")
   const { state, submit } = useStartRun()
   const [configId, setConfigId] = useState("")
 
   const submitting = state.status === "submitting"
-  const configIds = configs.status === "success" ? Object.keys(configs.data) : []
+  const options = configs.status === "success" ? configs.data : []
 
   const handleSubmit = async () => {
     if (!configId) return
@@ -61,7 +61,7 @@ export function StartRun() {
             <LoadingText>Loading configurations...</LoadingText>
           ) : configs.status === "error" ? (
             <div className={styles.formError}>Unable to load configurations.</div>
-          ) : configIds.length === 0 ? (
+          ) : options.length === 0 ? (
             <div className={styles.emptyConfigs}>
               <p className={styles.subtext}>No configurations available.</p>
               <Link variant="outline" size="sm" to="/configs/create">
@@ -77,9 +77,9 @@ export function StartRun() {
               disabled={submitting}
             >
               <option value="">Select a configuration…</option>
-              {configIds.map((id) => (
-                <option key={id} value={id}>
-                  {id}
+              {options.map((option) => (
+                <option key={option.configId} value={option.configId}>
+                  {option.name}
                 </option>
               ))}
             </select>
@@ -117,6 +117,22 @@ function formatRunError(error: RunError): string {
   return root === top ? top : `${top}\nCaused by: ${root}`
 }
 
+// The name of the run's config, linked to the config unless it has since been deleted.
+function RunConfig({ configId, name }: { configId: string; name: string }) {
+  const path = `/configs/${encodeURIComponent(configId)}`
+  const config = useFetch<StoredConfig>(`/v1/config/${encodeURIComponent(configId)}`)
+
+  // only a 404 means deleted; on any other failure keep the link
+  if (config.status === "error" && config.httpStatus === 404) {
+    return <span className={styles.kvValue}>{name} (deleted)</span>
+  }
+  return (
+    <Link variant="link" size="sm" className={styles.configLink} to={path}>
+      {name}
+    </Link>
+  )
+}
+
 function RunView({ id }: { id: string }) {
   const run = useFetch<Run>(`/v1/run/${encodeURIComponent(id)}`, {
     pollIntervalMs: RUN_POLL_INTERVAL_MS,
@@ -148,14 +164,7 @@ function RunView({ id }: { id: string }) {
             <CardContent className={styles.kvList}>
               <div className={styles.kvRow}>
                 <span className={styles.kvKey}>Config</span>
-                <Link
-                  variant="link"
-                  size="sm"
-                  className={styles.configLink}
-                  to={`/configs/${encodeURIComponent(run.data.configId)}`}
-                >
-                  {run.data.configId}
-                </Link>
+                <RunConfig configId={run.data.configId} name={run.data.configName} />
               </div>
               <div className={styles.kvRow}>
                 <span className={styles.kvKey}>Started</span>

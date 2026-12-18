@@ -19,6 +19,9 @@ public class RunDetailsResponse {
   @Schema(description = "Configuration ID for the run.")
   private final String configId;
 
+  @Schema(description = "Name of the configuration when the run started. Kept if the configuration is later deleted.")
+  private final String configName;
+
   @Schema(description = "Start time of the run in ISO-8601 format.",
       example = "2023-12-20T14:48:00.000Z")
   private final Instant startTime;
@@ -46,6 +49,7 @@ public class RunDetailsResponse {
     this.done = details.isDone();
     this.runId = details.getRunId();
     this.configId = details.getConfigId();
+    this.configName = details.getConfigName();
     this.startTime = details.getStartTime();
     this.endTime = details.getEndTime();
     this.runResult = details.getRunResult();
@@ -67,6 +71,10 @@ public class RunDetailsResponse {
 
   public String getConfigId() {
     return configId;
+  }
+
+  public String getConfigName() {
+    return configName;
   }
 
   public Instant getStartTime() {

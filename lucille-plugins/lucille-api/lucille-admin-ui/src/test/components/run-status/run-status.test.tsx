@@ -8,6 +8,7 @@ function run(overrides: Partial<Run>): Run {
   return {
     runId: "r1",
     configId: "c1",
+    configName: "my config",
     startTime: null,
     endTime: null,
     runResult: null,

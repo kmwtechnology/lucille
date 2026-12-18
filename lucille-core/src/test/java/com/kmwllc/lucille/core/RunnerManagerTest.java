@@ -16,13 +16,16 @@ import com.opencsv.CSVReader;
 import java.io.File;
 import java.io.FileReader;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.apache.commons.lang3.time.StopWatch;
 import org.junit.Test;
@@ -46,7 +49,7 @@ public class RunnerManagerTest {
     // Ensure no lucille run is running at the start of the test
     assertFalse(runnerManager.isRunning(runId));
 
-    String configId = runnerManager.createConfig(config).getConfigId();
+    String configId = runnerManager.createConfig(uniqueName(), config).getConfigId();
 
     // Kick off a lucille run and ensure it is not skipped
     RunDetails details = runnerManager.runWithConfig(runId, configId);
@@ -74,7 +77,7 @@ public class RunnerManagerTest {
   public void testWaitForRunCompletion() throws Exception {
     RunnerManager runnerManager = RunnerManager.getInstance();
     Config config = ConfigFactory.load("RunnerManagerTest/sleep.conf");
-    String configId = runnerManager.createConfig(config).getConfigId();
+    String configId = runnerManager.createConfig(uniqueName(), config).getConfigId();
     String runId = Runner.generateRunId();
 
     // Ensure lucille is not running first
@@ -101,7 +104,7 @@ public class RunnerManagerTest {
   public void testConfigLocking() throws Exception {
     RunnerManager runnerManager = RunnerManager.getInstance();
     Config config = ConfigFactory.load("RunnerManagerTest/sleep.conf");
-    String configId = runnerManager.createConfig(config).getConfigId();
+    String configId = runnerManager.createConfig(uniqueName(), config).getConfigId();
 
     String runId1 = Runner.generateRunId();
     String runId2 = Runner.generateRunId();
@@ -133,7 +136,7 @@ public class RunnerManagerTest {
   public void testSimultaneousRuns() throws Exception {
     Config config = ConfigFactory.load("RunnerManagerTest/sleep.conf");
     RunnerManager runnerManager = RunnerManager.getInstance();
-    String configId = runnerManager.createConfig(config).getConfigId();
+    String configId = runnerManager.createConfig(uniqueName(), config).getConfigId();
     List<String> runIds = new ArrayList<>();
     List<CompletableFuture<Void>> futures = new ArrayList<>();
 
@@ -204,7 +207,7 @@ public class RunnerManagerTest {
 
       for (int i = 1; i <= 3; i++) {
         Config currentConfig = ConfigFactory.load("RunnerManagerTest/imdb-" + i + ".conf");
-        String configId = runnerManager.createConfig(currentConfig).getConfigId();
+        String configId = runnerManager.createConfig(uniqueName(), currentConfig).getConfigId();
         String runId = "imdb-run-" + i;
 
         CompletableFuture<Void> futureImdb = CompletableFuture.runAsync(() -> {
@@ -256,11 +259,11 @@ public class RunnerManagerTest {
       RunnerManager.limitHistoriesForTesting(3);
       RunnerManager runnerManager = RunnerManager.getInstance();
       Config noopConfig = ConfigFactory.load("RunnerManagerTest/noop.conf");
-      String noopId = runnerManager.createConfig(noopConfig).getConfigId();
+      String noopId = runnerManager.createConfig(uniqueName(), noopConfig).getConfigId();
 
       // a config that is valid but whose run fails; an invalid config can no longer be created
       Config badConfig = ConfigFactory.load("RunnerManagerTest/failing.conf");
-      String badId = runnerManager.createConfig(badConfig).getConfigId();
+      String badId = runnerManager.createConfig(uniqueName(), badConfig).getConfigId();
 
       // these three are run serially, so we know the order in which
       // they ought to be removed from the history.
@@ -317,7 +320,7 @@ public class RunnerManagerTest {
         .getValue("connectors"));
 
     // validation passes while the file exists; deleting it makes the connector's constructor throw during the run
-    String configId = runnerManager.createConfig(config).getConfigId();
+    String configId = runnerManager.createConfig(uniqueName(), config).getConfigId();
     assertTrue(requiredFile.delete());
 
     String runId = Runner.generateRunId();
@@ -337,10 +340,10 @@ public class RunnerManagerTest {
   @Test
   public void testConfigSnapshotsUnaffectedByDelete() throws Exception {
     RunnerManager runnerManager = RunnerManager.getInstance();
-    String configId = runnerManager.createConfig(ConfigFactory.load("RunnerManagerTest/noop.conf")).getConfigId();
+    String configId = runnerManager.createConfig(uniqueName(), ConfigFactory.load("RunnerManagerTest/noop.conf")).getConfigId();
 
     Set<String> keys = runnerManager.getConfigKeys();
-    Map<String, Config> configs = runnerManager.getConfigs();
+    Map<String, StoredConfig> configs = runnerManager.getConfigs();
     assertTrue(runnerManager.deleteConfig(configId));
 
     // the snapshots still have the deleted config, and its value is non-null
@@ -356,14 +359,14 @@ public class RunnerManagerTest {
       RunnerManager.limitHistoriesForTesting(3);
       RunnerManager runnerManager = RunnerManager.getInstance();
 
-      String id1 = runnerManager.createConfig(ConfigFactory.load("RunnerManagerTest/noop.conf")).getConfigId();
-      String id2 = runnerManager.createConfig(ConfigFactory.load("RunnerManagerTest/noop.conf")).getConfigId();
-      String id3 = runnerManager.createConfig(ConfigFactory.load("RunnerManagerTest/noop.conf")).getConfigId();
+      String id1 = runnerManager.createConfig(uniqueName(), ConfigFactory.load("RunnerManagerTest/noop.conf")).getConfigId();
+      String id2 = runnerManager.createConfig(uniqueName(), ConfigFactory.load("RunnerManagerTest/noop.conf")).getConfigId();
+      String id3 = runnerManager.createConfig(uniqueName(), ConfigFactory.load("RunnerManagerTest/noop.conf")).getConfigId();
 
       assertEquals(3, runnerManager.getConfigKeys().size());
 
       // we should be prevented from making a config bringing us beyond the limit
-      assertThrows(ConfigConflictException.class, () -> runnerManager.createConfig(ConfigFactory.load("RunnerManagerTest/noop.conf")).getConfigId());
+      assertThrows(ConfigConflictException.class, () -> runnerManager.createConfig(uniqueName(), ConfigFactory.load("RunnerManagerTest/noop.conf")).getConfigId());
 
       assertEquals(3, runnerManager.getConfigKeys().size());
 
@@ -373,7 +376,7 @@ public class RunnerManagerTest {
 
       // we shoudl be able to delete a config and then add another.
       runnerManager.deleteConfig(id1);
-      String id4 = runnerManager.createConfig(ConfigFactory.load("RunnerManagerTest/noop.conf")).getConfigId();
+      String id4 = runnerManager.createConfig(uniqueName(), ConfigFactory.load("RunnerManagerTest/noop.conf")).getConfigId();
 
       assertFalse(runnerManager.getConfigKeys().contains(id1));
       assertTrue(runnerManager.getConfigKeys().contains(id2));
@@ -382,6 +385,127 @@ public class RunnerManagerTest {
     } finally {
       RunnerManager.resetMaxHistoriesForTesting();
     }
+  }
+
+  @Test
+  public void testCreateConfigStoresNameAndDate() throws Exception {
+    RunnerManager runnerManager = RunnerManager.getInstance();
+    String name = uniqueName();
+    Instant before = Instant.now();
+    CreateConfigResult result = runnerManager.createConfig("  " + name + "\t", noopConfig());
+
+    // surrounding whitespace is removed
+    assertEquals(name, result.getName());
+
+    StoredConfig stored = runnerManager.getConfig(result.getConfigId());
+    assertEquals(result.getConfigId(), stored.getConfigId());
+    assertEquals(name, stored.getName());
+    assertEquals(result.getCreatedAt(), stored.getCreatedAt());
+    assertFalse(stored.getCreatedAt().isBefore(before));
+    assertFalse(stored.getCreatedAt().isAfter(Instant.now()));
+    assertEquals(noopConfig(), stored.getConfig());
+  }
+
+  @Test
+  public void testConfigNameRules() throws Exception {
+    RunnerManager runnerManager = RunnerManager.getInstance();
+
+    for (String invalid : new String[] {null, "", "   ", "-leading", ".leading", "a/b", "a\nb", "caf\u00e9", "a".repeat(101)}) {
+      RunnerManagerException e =
+          assertThrows(RunnerManagerException.class, () -> runnerManager.createConfig(invalid, noopConfig()));
+      // an invalid name is not a conflict: the API returns a different status for each
+      assertFalse(e instanceof ConfigConflictException);
+    }
+
+    for (String valid : new String[] {"a", "7", "Nightly SharePoint_crawl-v1.2", "a".repeat(100)}) {
+      String configId = runnerManager.createConfig(valid, noopConfig()).getConfigId();
+      assertEquals(valid, runnerManager.getConfig(configId).getName());
+      runnerManager.deleteConfig(configId);
+    }
+  }
+
+  @Test
+  public void testConfigNamesAreUniqueIgnoringCase() throws Exception {
+    RunnerManager runnerManager = RunnerManager.getInstance();
+    String name = "Prod " + UUID.randomUUID();
+    String configId = runnerManager.createConfig(name, noopConfig()).getConfigId();
+
+    ConfigConflictException e = assertThrows(ConfigConflictException.class,
+        () -> runnerManager.createConfig(name.toUpperCase(Locale.ROOT), noopConfig()));
+    assertTrue(e.getMessage().contains(name));
+
+    // the name can be used again once its config is deleted
+    assertTrue(runnerManager.deleteConfig(configId));
+    runnerManager.createConfig(name, noopConfig());
+  }
+
+  @Test
+  public void testConfigWithKeyUsesKeyAsName() throws Exception {
+    RunnerManager runnerManager = RunnerManager.getInstance();
+    // a filename can have characters that a name given to createConfig can't
+    String key = "Preset (1) " + UUID.randomUUID() + ".conf";
+    runnerManager.createConfigWithKey(noopConfig(), key);
+
+    StoredConfig stored = runnerManager.getConfig(key);
+    assertEquals(key, stored.getConfigId());
+    assertEquals(key, stored.getName());
+    assertNotNull(stored.getCreatedAt());
+
+    // still has to be unique ignoring case, and the error names both
+    String otherCase = key.toLowerCase(Locale.ROOT);
+    ConfigConflictException e = assertThrows(ConfigConflictException.class,
+        () -> runnerManager.createConfigWithKey(noopConfig(), otherCase));
+    assertTrue(e.getMessage().contains(key));
+    assertTrue(e.getMessage().contains(otherCase));
+  }
+
+  @Test
+  public void testRunKeepsConfigNameAfterDelete() throws Exception {
+    RunnerManager runnerManager = RunnerManager.getInstance();
+    String name = uniqueName();
+    String configId = runnerManager.createConfig(name, noopConfig()).getConfigId();
+    String runId = Runner.generateRunId();
+    runnerManager.runWithConfig(runId, configId);
+    runnerManager.waitForRunCompletion(runId);
+
+    runnerManager.deleteConfig(configId);
+    assertEquals(name, runnerManager.getRunDetails(runId).getConfigName());
+    assertEquals(configId, runnerManager.getRunDetails(runId).getConfigId());
+  }
+
+  @Test
+  public void testConcurrentCreatesWithSameName() throws Exception {
+    RunnerManager runnerManager = RunnerManager.getInstance();
+    String name = uniqueName();
+    AtomicInteger created = new AtomicInteger();
+    AtomicInteger conflicts = new AtomicInteger();
+    List<CompletableFuture<Void>> futures = new ArrayList<>();
+
+    for (int i = 0; i < 8; i++) {
+      futures.add(CompletableFuture.runAsync(() -> {
+        try {
+          runnerManager.createConfig(name, noopConfig());
+          created.incrementAndGet();
+        } catch (ConfigConflictException e) {
+          conflicts.incrementAndGet();
+        } catch (RunnerManagerException e) {
+          throw new RuntimeException(e);
+        }
+      }));
+    }
+    CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
+
+    assertEquals(1, created.get());
+    assertEquals(7, conflicts.get());
+  }
+
+  private static Config noopConfig() {
+    return ConfigFactory.load("RunnerManagerTest/noop.conf");
+  }
+
+  // the RunnerManager is a singleton, so configs created by other tests may still be present
+  private static String uniqueName() {
+    return "config-" + UUID.randomUUID();
   }
 
   // This is the responsibility of the Runner, but it is
@@ -399,7 +523,7 @@ public class RunnerManagerTest {
 
     RunnerManager runnerManager = RunnerManager.getInstance();
     Config noopConfig = ConfigFactory.load("RunnerManagerTest/noop.conf");
-    String noopConfigId = runnerManager.createConfig(noopConfig).getConfigId();
+    String noopConfigId = runnerManager.createConfig(uniqueName(), noopConfig).getConfigId();
 
     runnerManager.runWithConfig("run-1", noopConfigId);
     runnerManager.runWithConfig("run-2", noopConfigId);
@@ -469,11 +593,11 @@ public class RunnerManagerTest {
     // RUN-06: validation happens once, when the config is created, and an invalid config is refused rather than stored
     RunnerManager runnerManager = RunnerManager.getInstance();
     Config badConfig = ConfigFactory.load("RunnerManagerTest/invalid.conf");
-    RunnerManagerException e = assertThrows(RunnerManagerException.class, () -> runnerManager.createConfig(badConfig));
+    RunnerManagerException e = assertThrows(RunnerManagerException.class, () -> runnerManager.createConfig(uniqueName(), badConfig));
     assertTrue(e.getMessage().contains("invalid"), e.getMessage());
 
     Config undefinedPipeline = ConfigFactory.load("RunnerTest/pipelineNotFound.conf");
-    e = assertThrows(RunnerManagerException.class, () -> runnerManager.createConfig(undefinedPipeline));
+    e = assertThrows(RunnerManagerException.class, () -> runnerManager.createConfig(uniqueName(), undefinedPipeline));
     assertTrue(e.getMessage().contains("pipeline5"), e.getMessage());
   }
 
@@ -490,7 +614,7 @@ public class RunnerManagerTest {
     // callers map the subclasses to 404 and 409, so an invalid config must stay a plain RunnerManagerException (400)
     RunnerManager runnerManager = RunnerManager.getInstance();
     Config badConfig = ConfigFactory.load("RunnerManagerTest/invalid.conf");
-    RunnerManagerException e = assertThrows(RunnerManagerException.class, () -> runnerManager.createConfig(badConfig));
+    RunnerManagerException e = assertThrows(RunnerManagerException.class, () -> runnerManager.createConfig(uniqueName(), badConfig));
     assertFalse(e instanceof ConfigNotFoundException || e instanceof ConfigConflictException);
   }
 }

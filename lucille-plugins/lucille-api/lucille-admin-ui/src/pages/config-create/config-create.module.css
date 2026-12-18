@@ -33,6 +33,11 @@
   @apply text-sm font-medium text-primary-800;
 }
 
+.nameInput {
+  @apply w-full rounded-md border border-primary-100 bg-white px-3 py-2 text-sm text-slate-800;
+  @apply focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent;
+}
+
 .editor {
   @apply w-full min-h-80 rounded-md border border-primary-100 bg-slate-50 p-4 font-mono text-xs text-slate-800 resize-y;
   @apply placeholder:text-slate-400;

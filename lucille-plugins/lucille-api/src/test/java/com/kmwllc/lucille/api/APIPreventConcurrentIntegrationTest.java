@@ -3,6 +3,7 @@ package com.kmwllc.lucille.api;
 import static org.junit.Assert.assertEquals;
 
 import com.kmwllc.lucille.api.config.LucilleAPIConfiguration;
+import com.kmwllc.lucille.core.CreateConfigResult;
 import io.dropwizard.testing.ResourceHelpers;
 import io.dropwizard.testing.junit.DropwizardAppRule;
 import jakarta.ws.rs.client.Client;
@@ -51,17 +52,13 @@ public class APIPreventConcurrentIntegrationTest {
 
   @Test
   public void testPreventConcurrentRuns() {
-    Response configStatus1 = client.target(url + "v1/config").request()
+    Response configStatus1 = client.target(url + "v1/config").queryParam("name", "prevent-concurrent-1").request()
         .header(HttpHeaders.AUTHORIZATION, authHeader).post(Entity.entity(SLEEP_JSON, MediaType.APPLICATION_JSON));
-    String configResponse1 = configStatus1.readEntity(String.class);
-    // same retrieval as in APIIntegrationTest
-    String configId1 = configResponse1.substring(13, configResponse1.length() - 2);
+    String configId1 = configStatus1.readEntity(CreateConfigResult.class).getConfigId();
 
-    Response configStatus2 = client.target(url + "v1/config").request()
+    Response configStatus2 = client.target(url + "v1/config").queryParam("name", "prevent-concurrent-2").request()
         .header(HttpHeaders.AUTHORIZATION, authHeader).post(Entity.entity(SLEEP_JSON, MediaType.APPLICATION_JSON));
-    String configResponse2 = configStatus2.readEntity(String.class);
-    // same retrieval as in APIIntegrationTest
-    String configId2 = configResponse2.substring(13, configResponse2.length() - 2);
+    String configId2 = configStatus2.readEntity(CreateConfigResult.class).getConfigId();
 
     // There should be enough room to prevent race conditions here.
     Response runPostStatus = client.target(url + "v1/run").request()

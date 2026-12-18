@@ -10,11 +10,14 @@ function healthyRoutes(overrides: Record<string, unknown> = {}) {
   return {
     "/v1/livez": { status: 200 },
     "/v1/readyz": { status: 200 },
-    "/v1/config": { json: { "cfg-1": {}, "cfg-2": {} } },
+    "/v1/config": { json: [
+        { configId: "cfg-1", name: "one", createdAt: "2026-12-16T18:00:00Z", config: {} },
+        { configId: "cfg-2", name: "two", createdAt: "2026-12-16T17:00:00Z", config: {} },
+      ] },
     "/v1/run": {
       json: [
-        { runId: "r1", configId: "c", startTime: null, endTime: null, runResult: null, runType: null, done: true },
-        { runId: "r2", configId: "c", startTime: null, endTime: null, runResult: null, runType: null, done: false },
+        { runId: "r1", configId: "c", configName: "my config", startTime: null, endTime: null, runResult: null, runType: null, done: true },
+        { runId: "r2", configId: "c", configName: "my config", startTime: null, endTime: null, runResult: null, runType: null, done: false },
       ],
     },
     ...overrides,

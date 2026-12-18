@@ -8,11 +8,11 @@ describe("api.postConfig", () => {
   it("POSTs the raw body as application/hocon and returns the configId", async () => {
     const fetchMock = mockFetch({ "/v1/config": { json: { configId: "cfg-1" } } })
 
-    const id = await api.postConfig("connectors: []")
+    const id = await api.postConfig("my config", "connectors: []")
 
     expect(id).toBe("cfg-1")
     const [url, init] = fetchMock.mock.calls[0]!
-    expect(url).toBe("/v1/config")
+    expect(url).toBe("/v1/config?name=my%20config")
     expect(init?.method).toBe("POST")
     expect((init?.headers as Record<string, string>)["Content-Type"]).toBe("application/hocon")
     expect(init?.body).toBe("connectors: []")
@@ -22,14 +22,14 @@ describe("api.postConfig", () => {
   it("throws the server error message on a non-2xx response", async () => {
     mockFetch({ "/v1/config": { status: 400, json: { message: "bad config" } } })
 
-    await expect(api.postConfig("x")).rejects.toThrow("bad config")
+    await expect(api.postConfig("name", "x")).rejects.toThrow("bad config")
   })
 
   // A 2xx with no configId is treated as a failure, not a silent success.
   it("throws when the server returns no configId", async () => {
     mockFetch({ "/v1/config": { json: {} } })
 
-    await expect(api.postConfig("x")).rejects.toThrow("Server did not return a configId.")
+    await expect(api.postConfig("name", "x")).rejects.toThrow("Server did not return a configId.")
   })
 })
 

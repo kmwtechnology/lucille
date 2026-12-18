@@ -4,10 +4,12 @@ import com.kmwllc.lucille.core.ConfigConflictException;
 import com.kmwllc.lucille.core.ConfigNotFoundException;
 import com.kmwllc.lucille.core.CreateConfigResult;
 import com.kmwllc.lucille.core.RunnerManagerException;
+import com.kmwllc.lucille.core.StoredConfig;
+import com.kmwllc.lucille.api.objects.ConfigResponse;
 import com.kmwllc.lucille.api.objects.RunDetailsResponse;
 import com.kmwllc.lucille.api.objects.RunRequest;
 import jakarta.ws.rs.DELETE;
-import java.util.HashMap;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -42,6 +44,7 @@ import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 
@@ -103,9 +106,11 @@ public class LucilleResource {
 
   /**
    * Creates a new Lucille config, which can be used later by its referenced UUID.
+   * @param name a name for the config, unique (ignoring case) among the stored configs
    * @param configBody the config as a string
-   * @return HTTP 200 with config ID; 400 if the config cannot be parsed or is invalid; 409 if the config store is full or
-   *     the key already exists; 500 for an unexpected failure. Errors are {@code {"code", "message"}}.
+   * @return HTTP 200 with the config's ID, name and creation time; 400 if the name is missing or invalid, or the config
+   *     cannot be parsed or is invalid; 409 if the name is already in use or the config store is full; 500 for an unexpected
+   *     failure. Errors are {@code {"code", "message"}}.
    */
   @POST
   @Tag(name = "Config")
@@ -114,11 +119,17 @@ public class LucilleResource {
   @Operation(summary = "Create a new Lucille config to be run later",
       description = "Creates a new Lucille config, which can be used later by its referenced uuid.",
       responses = {
-          @ApiResponse(responseCode = "200", description = "Config created; returns its ID."),
-          @ApiResponse(responseCode = "400", description = "The config could not be parsed or failed validation."),
-          @ApiResponse(responseCode = "409", description = "The config store is at capacity."),
+          @ApiResponse(responseCode = "200", description = "Config created; returns its ID, name and creation time."),
+          @ApiResponse(responseCode = "400", description = "The name is missing or invalid, or the config could not be "
+              + "parsed or failed validation."),
+          @ApiResponse(responseCode = "409", description = "A config with this name already exists, or the config "
+              + "store is at capacity."),
           @ApiResponse(responseCode = "500", description = "Unexpected failure.")})
-  public Response createConfig(@RequestBody(description = "Run configuration as a HOCON string", required = true,
+  public Response createConfig(
+      @Parameter(description = "A name for the config, unique ignoring case. 1 to 100 letters, digits, spaces, hyphens, "
+          + "underscores or periods, starting with a letter or digit.", required = true, example = "nightly-crawl")
+      @QueryParam("name") String name,
+      @RequestBody(description = "Run configuration as a HOCON string", required = true,
           content = @Content(mediaType = "application/hocon", schema = @Schema(
               type = "object",
               example = "{\"connectors\":[{\"class\":\"FileConnector\",\"paths\":[\"conf/dummy2.csv\"],\"fileHandlers\":{\"csv\":{}},\"name\":\"connector1\",\"pipeline\":\"pipeline1\"}],\"pipelines\":[{\"name\":\"pipeline1\",\"stages\":[]}],\"indexer\":{\"csv\":{\"columns\":[\"Name\",\"Age\",\"City\"],\"path\":\"conf/dummy.csv\",\"includeHeader\":false}}}"))) String configBody) {
@@ -127,13 +138,16 @@ public class LucilleResource {
       // no includes or env vars, so a POSTed config can't read data off the host
       Config config = ConfigFactory.parseString(configBody, ConfigParseOptions.defaults().setIncluder(new RejectingIncluder()))
           .resolve(ConfigResolveOptions.defaults().setUseSystemEnvironment(false));
-      CreateConfigResult result = runnerManager.createConfig(config);
-      log.info("a lucille config has been created. Config ID: {}", result.getConfigId());
+      CreateConfigResult result = runnerManager.createConfig(name, config);
+      log.info("a lucille config has been created. Config name: '{}', config ID: {}", result.getName(), result.getConfigId());
       return Response.ok(result).build();
     } catch (ConfigConflictException e) {
       return ResponseUtils.buildErrorResponse(Response.Status.CONFLICT, e.getMessage());
-    } catch (RunnerManagerException | ConfigException e) {
-      // does not parse, uses a disabled include or env var, or fails validation
+    } catch (RunnerManagerException e) {
+      // the name is missing or invalid, or the config fails validation; the message says which
+      return ResponseUtils.buildErrorResponse(Response.Status.BAD_REQUEST, e.getMessage());
+    } catch (ConfigException e) {
+      // does not parse, or uses a disabled include or env var
       return ResponseUtils.buildErrorResponse(Response.Status.BAD_REQUEST,
           "Invalid configuration provided: " + e.getMessage());
     } catch (Exception e) {
@@ -143,21 +157,21 @@ public class LucilleResource {
   }
 
   /**
-   * Retrieves all Lucille configurations.
-   * @return HTTP 200 with all configs, or error if unauthorized
+   * Retrieves all Lucille configurations, newest first.
+   * @return HTTP 200 with all configs, each with its ID, name and creation time, or error if unauthorized
    */
   @GET
   @Tag(name = "Config", description = "Retrieve Lucille configuration details.")
   @Path("/config")
   @Operation(summary = "Get all Lucille configs",
-      description = "Retrieves all Lucille configurations.",
+      description = "Retrieves all Lucille configurations, newest first, each with its ID, name and creation time.",
       security = @SecurityRequirement(name = "basicAuth"))
   public Response getAllConfigs() {
-    Map<String, Object> ret = new HashMap<>();
-    // Grabbing a snapshot --> concurrent delete while building map does not cause issues
-    for (Map.Entry<String, Config> entry : runnerManager.getConfigs().entrySet()) {
-      ret.put(entry.getKey(), entry.getValue().root().unwrapped());
-    }
+    // getConfigs() returns a snapshot --> concurrent delete while building the list does not cause issues
+    List<ConfigResponse> ret = runnerManager.getConfigs().values().stream()
+        .sorted(Comparator.comparing(StoredConfig::getCreatedAt).reversed().thenComparing(StoredConfig::getName))
+        .map(ConfigResponse::from)
+        .toList();
     return Response.ok(ret).build();
   }
 
@@ -170,17 +184,17 @@ public class LucilleResource {
   @Tag(name = "Config", description = "Retrieve Lucille configuration details.")
   @Path("/config/{configId}")
   @Operation(summary = "Get a specific Lucille config",
-      description = "Retrieves a specific Lucille configuration by its ID.",
+      description = "Retrieves a specific Lucille configuration by its ID, with its name and creation time.",
       security = @SecurityRequirement(name = "basicAuth"))
   public Response getConfig(@Parameter(description = "The UUID of the configuration to retrieve.", required = false,
           example = "fca83cb6-c2c2-4cbf-93ef-41c08d5d4b58") @PathParam("configId") String configId) {
     try {
-      Config config = runnerManager.getConfig(configId);
+      StoredConfig config = runnerManager.getConfig(configId);
       if (config == null) {
         return ResponseUtils.buildErrorResponse(Response.Status.NOT_FOUND,
             "Configuration with ID " + configId + " not found.");
       }
-      return Response.ok(config.root().unwrapped()).build();
+      return Response.ok(ConfigResponse.from(config)).build();
     } catch (Exception e) {
       log.error("Unexpected error retrieving config {}", configId, e);
       return ResponseUtils.buildErrorResponse(Response.Status.INTERNAL_SERVER_ERROR, "Error retrieving configuration.");

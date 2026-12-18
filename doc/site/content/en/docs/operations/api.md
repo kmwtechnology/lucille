@@ -146,10 +146,31 @@ All endpoints are under the `/v1` prefix. Endpoints marked **auth** require cred
 
 | Method | Path | Description |
 |---|---|---|
-| `POST` | `/v1/config` | **auth.** Submit a config as JSON (`Content-Type: application/json`) or HOCON (`application/hocon`). Returns a `configId` UUID. Up to 10,000 configs can be stored. |
-| `GET` | `/v1/config` | **auth.** List all stored configs. |
+| `POST` | `/v1/config?name=<name>` | **auth.** Create a config with the given [name](#config-names). Submit the config as JSON (`Content-Type: application/json`) or HOCON (`application/hocon`). Returns its `configId` (a UUID), `name` and `createdAt`. Up to 10,000 configs can be stored. |
+| `GET` | `/v1/config` | **auth.** List all stored configs as an array, newest first. |
 | `GET` | `/v1/config/{configId}` | **auth.** Retrieve a specific config by ID. |
 | `DELETE` | `/v1/config/{configId}` | **auth.** Delete a specific config by ID. |
+
+Both `GET` endpoints return each config with its ID, name and creation time:
+
+```json
+{
+  "configId": "fca83cb6-c2c2-4cbf-93ef-41c08d5d4b58",
+  "name": "nightly-crawl",
+  "createdAt": "2026-12-16T18:04:11.123456Z",
+  "config": {"connectors": [], "pipelines": [], "indexer": {}}
+}
+```
+
+#### Config Names
+
+Every config has a name, which identifies it in the Admin UI and can't be changed. A name must:
+
+- be 1 to 100 characters long, not counting leading and trailing spaces, which are removed
+- start with a letter or digit, and contain only letters, digits, spaces, `-`, `_` and `.`
+- be unique among the stored configs, ignoring case. The name of a deleted config can be used again.
+
+URL-encode the name in the request, for example `?name=nightly%20crawl`. Runs record the name as `configName`, and keep it if the config is deleted.
 
 **Note:** Uploaded configs cannot resolve / use environment variables or `include` other files.
 
@@ -188,8 +209,8 @@ Every error response is JSON in one shape, the same one Dropwizard uses for unkn
 
 | Endpoint | Status | Meaning |
 |---|---|---|
-| `POST /v1/config` | 400 | The config does not parse, uses an `include` or environment variable, or fails validation. |
-| | 409 | The config store is full (10,000 configs). |
+| `POST /v1/config` | 400 | The name is missing or invalid, or the config does not parse, uses an `include` or environment variable, or fails validation. |
+| | 409 | A config with that name already exists, or the config store is full (10,000 configs). |
 | `GET`, `DELETE /v1/config/{configId}` | 404 | No config has that ID. |
 | `POST /v1/run` | 400 | The request body or `configId` is missing. |
 | | 404 | No config has that `configId`. |
@@ -203,12 +224,12 @@ Every error response is JSON in one shape, the same one Dropwizard uses for unkn
 
 ## Typical Workflow
 
-1. `POST /v1/config` with your config — receive a `configId`.
+1. `POST /v1/config?name=<name>` with your config — receive a `configId`.
 2. `POST /v1/run` with `{"configId": "<uuid>"}` — receive a `runId`.
 3. `GET /v1/run/{runId}` — poll for run status until complete.
 
 ```bash
-curl -u admin:<password> -X POST http://localhost:8080/v1/config -H "Content-Type: application/hocon" --data-binary @my-config.conf
+curl -u admin:<password> -X POST "http://localhost:8080/v1/config?name=my-config" -H "Content-Type: application/hocon" --data-binary @my-config.conf
 curl -u admin:<password> -X POST http://localhost:8080/v1/run -H "Content-Type: application/json" -d '{"configId": "<configId>"}'
 curl -u admin:<password> http://localhost:8080/v1/run/<runId>
 ```
@@ -234,7 +255,9 @@ presetConfig:
 ```
 
 The provided path **must** be a directory. Only `.conf`, `.json`, and `.hocon` files in this directory will be considered. Instead of a UUID,
-configs loaded this way are keyed by their filename, including their file extension (e.g. `config1.conf`).
+configs loaded this way are keyed by their filename, including their file extension (e.g. `config1.conf`). The filename is also the
+config's name, and `createdAt` is when the API loaded it. Filenames can contain characters that other config names can't, but must
+still be unique ignoring case: the API does not start if the directory contains, for example, both `prod.conf` and `Prod.conf`.
 
 Preset configs can use environment variables / `include` other configs as normal. It may be good practice to place these "included"
 configs in another directory so they are not loaded by the Lucille API as their own preset configs.
