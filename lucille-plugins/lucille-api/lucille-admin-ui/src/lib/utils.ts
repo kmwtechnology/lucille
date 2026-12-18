@@ -7,13 +7,6 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
-const MAX_ERROR_MESSAGE_LENGTH = 300
-
-function truncate(text: string): string {
-  if (text.length <= MAX_ERROR_MESSAGE_LENGTH) return text
-  return `${text.slice(0, MAX_ERROR_MESSAGE_LENGTH - 1)}…`
-}
-
 function tryParseJson(text: string): { ok: true; value: unknown } | { ok: false } {
   try {
     return { ok: true, value: JSON.parse(text) }
@@ -31,10 +24,10 @@ export async function errorMessageFrom(res: Response): Promise<string> {
   const parsed = tryParseJson(body)
   if (parsed.ok) {
     const message = (parsed.value as Record<string, unknown> | null)?.message
-    return typeof message === "string" ? truncate(message) : statusLine
+    return typeof message === "string" ? message : statusLine
   }
 
-  return truncate(body)
+  return body
 }
 
 export function formatBytes(bytes: number): string {
