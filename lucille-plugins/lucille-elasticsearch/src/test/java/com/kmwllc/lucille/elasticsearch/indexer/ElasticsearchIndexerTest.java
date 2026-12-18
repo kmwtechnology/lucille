@@ -1038,6 +1038,48 @@ public class ElasticsearchIndexerTest {
     assertNull(updateRequest.versionType());
   }
 
+  // A delete by id carries the delete document's routingField value, as an upload does, so it reaches the shard that
+  // holds the document. A delete document without the field is sent without routing.
+  @Test
+  public void testDeleteByIdRouting() throws Exception {
+    Config config = ConfigFactory.load("ElasticsearchIndexerTest/routing.conf")
+        .withValue("indexer.deletionMarker.field", ConfigValueFactory.fromAnyRef("deleted"))
+        .withValue("indexer.deletionMarker.value", ConfigValueFactory.fromAnyRef("true"))
+        .withValue("indexer.batchSize", ConfigValueFactory.fromAnyRef(2));
+    ElasticsearchIndexer indexer = new ElasticsearchIndexer(config.getConfig("indexer"), new IndexerContext(new TestMessenger(), false, "testing", null), mockClient);
+
+    Document routed = Document.create("doc1");
+    routed.setField("routing", "parent1");
+    routed.setField("deleted", "true");
+    Document unrouted = Document.create("doc2");
+    unrouted.setField("deleted", "true");
+    assertTrue(indexer.sendToIndex(PendingSend.of(List.of(routed, unrouted))).isEmpty());
+
+    ArgumentCaptor<BulkRequest> captor = ArgumentCaptor.forClass(BulkRequest.class);
+    verify(mockClient, times(1)).bulk(captor.capture());
+    List<BulkOperation> operations = captor.getValue().operations();
+    assertEquals(2, operations.size());
+    assertEquals("doc1", operations.get(0).delete().id());
+    assertEquals("parent1", operations.get(0).delete().routing());
+    assertEquals("doc2", operations.get(1).delete().id());
+    assertNull(operations.get(1).delete().routing());
+  }
+
+  // Without routingField, a delete by id is sent without routing even if the document has a field named routing.
+  @Test
+  public void testDeleteByIdNoRoutingField() throws Exception {
+    ElasticsearchIndexer indexer = new ElasticsearchIndexer(versionedDeleteConfig().getConfig("indexer"), new IndexerContext(new TestMessenger(), false, "testing", null), mockClient);
+
+    Document doc = Document.create("doc1");
+    doc.setField("routing", "parent1");
+    doc.setField("deleted", "true");
+    assertTrue(indexer.sendToIndex(PendingSend.of(List.of(doc))).isEmpty());
+
+    ArgumentCaptor<BulkRequest> captor = ArgumentCaptor.forClass(BulkRequest.class);
+    verify(mockClient, times(1)).bulk(captor.capture());
+    assertNull(captor.getValue().operations().get(0).delete().routing());
+  }
+
   private static Config versionedDeleteConfig() {
     return ConfigFactory.load("ElasticsearchIndexerTest/versioning.conf")
         .withValue("indexer.elasticsearch.versionField", ConfigValueFactory.fromAnyRef("my_version_field"))

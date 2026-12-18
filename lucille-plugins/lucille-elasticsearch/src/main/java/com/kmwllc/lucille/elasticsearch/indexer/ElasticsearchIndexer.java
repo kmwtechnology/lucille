@@ -67,7 +67,8 @@ import java.util.Map;
  *   <li>childDocumentsField (String, Optional) : Field name to place attached child documents in the
  *   indexed document. If not set, child documents are not indexed. For child queries to work correctly, this field should be mapped
  *   as type "nested" in the index mapping.</li>
- *   <li>routingField (String, Optional) : Document field that supplies the routing key.</li>
+ *   <li>routingField (String, Optional) : Document field that supplies the routing key, sent with uploads and with
+ *   deletes by id. A delete document must carry the value its document was indexed with, or the delete can miss it.</li>
  *   <li>versionType (String, Optional) : Versioning type when using external versions. With External or ExternalGte,
  *   an upload carries the document's versionField value, or else its Kafka offset.</li>
  *   <li>versionField (String, Optional) : Document field holding the external version. Requires
@@ -153,6 +154,18 @@ public class ElasticsearchIndexer extends Indexer {
       return kafkaDoc.getOffset();
     }
     return null;
+  }
+
+  // The routing to send with a delete by id: the delete document's routingField value, or null to send none.
+  private String getDeleteRouting(Document doc) {
+    if (routingField == null) {
+      return null;
+    }
+    String routing = doc.getString(routingField);
+    if (routing == null) {
+      log.debug("Delete of id: {} has no {} value, so it is sent without routing", doc.getId(), routingField);
+    }
+    return routing;
   }
 
   // The version to send with a delete by id, or null for an unversioned delete. Unlike getVersionNum, this never falls
@@ -291,9 +304,15 @@ public class ElasticsearchIndexer extends Indexer {
       String id = entry.getKey();
       Long versionNum = getDeleteVersionNum(entry.getValue());
       versioned.add(versionNum != null);
+      // a document written with custom routing lives on the shard its routing picks, so a delete by id without the same
+      // routing can look on another shard, find nothing, and still be reported as successful
+      String routing = getDeleteRouting(entry.getValue());
       br.operations(op -> op
           .delete(d -> {
             d.index(index).id(id);
+            if (routing != null) {
+              d.routing(routing);
+            }
             // a versioned delete is rejected (409) when the index holds a newer version, and leaves a tombstone that
             // rejects an older upload arriving after it, for as long as the index keeps tombstones (index.gc_deletes)
             if (versionNum != null) {

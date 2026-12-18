@@ -79,7 +79,7 @@ The join field is added to the request sent to Elasticsearch, not to the Lucille
 
 If a document already has a field named `joinFieldName`, the indexer throws and the whole batch fails without being retried.
 
-The join settings do not set routing. Elasticsearch requires a child to be on the same shard as its parent, so set `routingField` to the same field as `parentDocumentIdSource`.
+The join settings do not set routing. Elasticsearch requires a child to be on the same shard as its parent, so set `routingField` to the same field as `parentDocumentIdSource`. A delete document for a child must carry that field as well, or the delete can miss the child (see [Routing and Versioning](#routing-and-versioning)).
 
 ---
 
@@ -87,7 +87,7 @@ The join settings do not set routing. Elasticsearch requires a child to be on th
 
 These go in the `elasticsearch` block:
 
-- `routingField`: the value of this document field (first value, if multi-valued) is sent as the `_routing` parameter. A document without the field is sent without routing. Routing is not sent with deletes by ID or delete-by-query.
+- `routingField`: the value of this document field (first value, if multi-valued) is sent as the `_routing` parameter. A document without the field is sent without routing. A delete by ID is sent with the delete document's value of this field too, so the delete document must carry the same value the document was indexed with. Otherwise the delete can look on another shard, find nothing, and still be reported as succeeded, leaving the document in the index. Delete-by-query searches every shard and is sent without routing.
 - `versionType`: an Elasticsearch `VersionType`, as the constant name (`External`, `ExternalGte`, `Internal`, `Force`) or the JSON spelling (`external`, `external_gte`, `internal`, `force`), case-insensitive. Any other value fails at startup. Only `External` and `ExternalGte` send a version; `Internal` and `Force` send none. An upload that Elasticsearch rejects for its version (409) is reported as succeeded, because the index already holds that version or a newer one: either a newer write superseded it, or a retry resent an upload that was already applied. A 409 on an upload sent without a version is a concurrent-modification conflict, and that document fails.
 - `versionField`: with `External` or `ExternalGte`, the version is this field's value (first value, if multi-valued) read as a Long when it is set and present on the document; a value that is not numeric is read as `0`. Otherwise the Kafka offset is used for a document read from Kafka (distributed mode), and a document with neither is indexed without a version. A delete by ID is sent with this field's value too, but never with the Kafka offset, which is not comparable to it; a delete document without the field is sent without a version. A delete that Elasticsearch rejects for its version (409) is reported as succeeded, because the index already holds that version or a newer one: either a newer document superseded the delete, or a retry of the batch resent a delete that was already applied. For as long as the index keeps deleted versions (`index.gc_deletes`, 60 seconds by default), Elasticsearch also rejects an upload with an older version than the delete. Delete-by-query is never versioned. Setting `versionField` without `versionType` fails at startup.
 

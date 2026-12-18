@@ -59,7 +59,7 @@ The indexer supports `indexer.maxConcurrentBatches` greater than 1. All sends sh
 
 ## Routing
 
-When `routingField` is set, the value of that field on each document (first value, if multi-valued) is used as the `_routing` parameter in the bulk request. A document without the field is sent without routing. Routing is not sent with deletes by ID or delete-by-query. This controls which shard receives the document. Use this when your OpenSearch index has custom shard routing configured.
+When `routingField` is set, the value of that field on each document (first value, if multi-valued) is used as the `_routing` parameter in the bulk request. A document without the field is sent without routing. A delete by ID is sent with the delete document's value of this field too, so the delete document must carry the same value the document was indexed with. Otherwise the delete can look on another shard, find nothing, and still be reported as succeeded, leaving the document in the index. Delete-by-query searches every shard and is sent without routing. This controls which shard receives the document. Use this when your OpenSearch index has custom shard routing configured.
 
 ---
 
