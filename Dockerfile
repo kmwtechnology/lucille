@@ -6,6 +6,10 @@
 # Run `mvn clean install` first so each stage's target/lib exists. The `core` stage is intentionally
 # the LAST stage in this file so that a plain `docker build .` (no --target) produces the minimal core
 # image; building the larger all-plugins image is an explicit opt-in via `--target all`.
+# For lucille-all, build with `mvn clean install -DskipTests -Djavacpp.platform=linux-x86_64` (or linux-arm64).
+# Without the platform flag, the video and OCR plugins bring JavaCPP natives for every OS and architecture
+# (~180 MB of jars the image can't load). -DskipTests is required whenever the chosen platform is not the build
+# machine's: the video and OCR tests load those natives and fail with UnsatisfiedLinkError.
 
 # ---------------------------------------------------------------------------------------------------
 # Shared base: everything the two images have in common (JRE, working dir, config dir, user, env,
@@ -18,8 +22,8 @@ LABEL maintainer="kmwtechnology"
 # Create a standard working directory
 WORKDIR /lucille
 
-# remove pebble due to CVE with go. unused.
-RUN apt-get update && apt-get upgrade -y && rm -f /usr/bin/pebble /bin/pebble
+# remove pebble due to CVE with go. unused. Clear the apt lists in the same layer or they ship in the image.
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/* && rm -f /usr/bin/pebble /bin/pebble
 
 # Default config directory — downstream consumers mount or COPY configs here
 RUN mkdir -p /lucille/conf
@@ -62,7 +66,8 @@ ENTRYPOINT ["/lucille/docker-entrypoint.sh"]
 # Parquet, Tika, OCR, Jlama, entity-extraction, video) + PostgreSQL, MySQL, MariaDB and SQL Server
 # JDBC drivers.
 #
-# Note: this image is large (lucille-video bundles native ffmpeg/OpenCV for every platform) and is
+# Note: this image is large (lucille-video and lucille-ocr bundle native FFmpeg and Tesseract libraries, for the
+# platform -Djavacpp.platform names or for every platform when it is unset) and is
 # tied to one CPU architecture, because lucille-jlama resolves its native library to the architecture
 # this image is BUILT on. Build it on (or cross-build it for) the architecture you will run it on, or
 # the Jlama stage will fail to load its native code.

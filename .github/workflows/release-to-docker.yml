@@ -45,9 +45,11 @@ jobs:
           distribution: temurin
           cache: maven
 
-      # -Pshaded-plugin-jars builds the shaded lucille-api-plugin.jar; -Padmin-ui adds the UI jar
+      # -Pshaded-plugin-jars builds the shaded lucille-api-plugin.jar; -Padmin-ui adds the UI jar.
+      # -Djavacpp.platform keeps only the linux-x86_64 JavaCPP natives (FFmpeg, Tesseract, Leptonica) in lucille-all;
+      # the images are amd64-only. Change it if the images are ever built for another architecture.
       - name: Build with Maven (No Tests)
-        run: mvn -B package --file pom.xml -DskipTests -Pshaded-plugin-jars -Padmin-ui
+        run: mvn -B package --file pom.xml -DskipTests -Pshaded-plugin-jars -Padmin-ui -Djavacpp.platform=linux-x86_64
 
       - name: Verify the admin UI jar
         run: |
