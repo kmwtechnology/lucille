@@ -54,7 +54,8 @@ import java.util.Map;
  *   <li>index (String, Required) : Target Elasticsearch index name.</li>
  *   <li>url (String or List&lt;String&gt;, Required) : Elasticsearch HTTP endpoint (e.g., https://localhost:9200), or a list of
  *   endpoints for the same cluster. With a list, the client round-robins requests across the hosts and fails over between them.</li>
- *   <li>update (Boolean, Optional) : Use partial update API instead of index/replace, creating the document if it does not exist. Defaults to false.</li>
+ *   <li>update (Boolean, Optional) : Use partial update API instead of index/replace, creating the document if it does not exist.
+ *   Can't be combined with versionType External or ExternalGte, which fails at startup. Defaults to false.</li>
  *   <li>acceptInvalidCert (Boolean, Optional) : Allow invalid TLS certificates. Defaults to false.</li>
  *   <li>useCompression (Boolean, Optional) : Whether to use compression in the underlying Elasticsearch HTTP client. Defaults to false.</li>
  *   <li>connectTimeoutMs (Long, Optional) : Maximum time to establish a connection. Defaults to 5000.</li>
@@ -119,6 +120,11 @@ public class ElasticsearchIndexer extends Indexer {
     this.versionField = ConfigUtils.getStringOrDefault(config, "elasticsearch.versionField", null);
     if (this.versionField != null && this.versionType == null) {
       throw new IllegalArgumentException("elasticsearch.versionType must be set if elasticsearch.versionField is set");
+    }
+    // the engine rejects a version on a bulk update action with a 400, so a versioned partial update can never succeed
+    if (this.update && (this.versionType == VersionType.External || this.versionType == VersionType.ExternalGte)) {
+      throw new IllegalArgumentException("elasticsearch.update cannot be used with elasticsearch.versionType " + this.versionType
+          + ": partial updates don't accept a version. Use versionType Internal or Force, or set update to false.");
     }
     this.childDocumentsField = ConfigUtils.getStringOrDefault(config, "elasticsearch.childDocumentsField", null);
   }
@@ -450,9 +456,6 @@ public class ElasticsearchIndexer extends Indexer {
 
               if (routingField != null) {
                 updateBuilder.routing(doc.getString(routingField));
-              }
-              if (versionNum != null) {
-                updateBuilder.versionType(versionType).version(versionNum);
               }
 
               return updateBuilder

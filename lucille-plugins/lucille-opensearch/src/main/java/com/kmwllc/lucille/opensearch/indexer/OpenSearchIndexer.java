@@ -59,7 +59,8 @@ import org.slf4j.LoggerFactory;
  *   <li>index (String, Required) : Target OpenSearch index name.</li>
  *   <li>url (String or List&lt;String&gt;, Required) : OpenSearch HTTP endpoint (e.g., https://localhost:9200), or a list of
  *   endpoints for the same cluster. With a list, the client round-robins requests across the hosts and fails over between them.</li>
- *   <li>update (Boolean, Optional) : Use partial update API instead of index/replace, creating the document if it does not exist. Defaults to false.</li>
+ *   <li>update (Boolean, Optional) : Use partial update API instead of index/replace, creating the document if it does not exist.
+ *   Can't be combined with versionType External or ExternalGte, which fails at startup. Defaults to false.</li>
  *   <li>acceptInvalidCert (Boolean, Optional) : Allow invalid TLS certificates. Defaults to false.</li>
  *   <li>useCompression (Boolean, Optional) : Whether to use compression in the underlying OpenSearch HTTP client. Defaults to false.</li>
  *   <li>connectTimeoutMs (Long, Optional) : Maximum time to establish a connection. Defaults to 5000.</li>
@@ -147,6 +148,11 @@ public class OpenSearchIndexer extends Indexer {
     // validate config opensearch.versionType that must be set if config opensearch.versionField is set
     if (this.versionField != null && this.versionType == null) {
       throw new IllegalArgumentException("opensearch.versionType must be set if opensearch.versionField is set");
+    }
+    // the engine rejects a version on a bulk update action with a 400, so a versioned partial update can never succeed
+    if (this.update && (this.versionType == VersionType.External || this.versionType == VersionType.ExternalGte)) {
+      throw new IllegalArgumentException("opensearch.update cannot be used with opensearch.versionType " + this.versionType
+          + ": partial updates don't accept a version. Use versionType Internal or Force, or set update to false.");
     }
   }
 
@@ -660,9 +666,6 @@ public class OpenSearchIndexer extends Indexer {
               up.index(indexToSend).id(docId);
               if (routingField != null) {
                 up.routing(doc.getString(routingField));
-              }
-              if (versionNum != null) {
-                up.versionType(versionType).version(versionNum);
               }
               // doc_as_upsert: an update to an id not yet in the index creates it instead of failing with
               // document_missing_exception

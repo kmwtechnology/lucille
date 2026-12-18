@@ -22,7 +22,7 @@ Config block: `indexer.elasticsearch { ... }`. The block selects the indexer whe
 |---|---|---|---|
 | `url` | String or List\<String\> | Yes | Elasticsearch endpoint URL, or a list of endpoints for the same cluster; with a list, requests are spread across the hosts. Credentials in the URL (`https://user:password@host:9200`) are used for basic auth for that host. Only the scheme, host, and port are used; a path in the URL is ignored. |
 | `index` | String | Yes | Target index name. |
-| `update` | Boolean | No | Send partial update operations instead of full index operations; a document missing from the index is created. Default: `false`. |
+| `update` | Boolean | No | Send partial update operations instead of full index operations; a document missing from the index is created. Fails at startup with `versionType` `External` or `ExternalGte`. Default: `false`. |
 | `acceptInvalidCert` | Boolean | No | Accept invalid TLS certificates and skip hostname verification. Default: `false`. |
 | `useCompression` | Boolean | No | Enable request compression in the HTTP client. Default: `false`. |
 | `connectTimeoutMs` | Long | No | Maximum time to establish a connection, including the TLS handshake, in ms. Must be at least 1. Default: `5000`. |
@@ -96,6 +96,8 @@ These go in the `elasticsearch` block:
 ## Partial Update Mode
 
 When `update: true`, each document is sent as a bulk `update` operation with the document's fields as the partial doc, instead of an `index` operation. The update is sent with `doc_as_upsert`, so a document whose ID is not in the index is created from its fields.
+
+`update: true` can't be combined with `versionType` `External` or `ExternalGte`: Elasticsearch rejects a version on a partial update with HTTP 400, so the indexer fails at startup. `Internal` and `Force` send no version and are allowed.
 
 ---
 

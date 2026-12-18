@@ -24,7 +24,7 @@ The block selects the indexer once `lucille-opensearch` is on the classpath.
 |---|---|---|---|
 | `url` | String or List\<String\> | Yes | OpenSearch endpoint URL, or a list of endpoints for the same cluster; with a list, requests are spread across the hosts. Credentials in the URL (e.g., `https://admin:password@localhost:9200`) are used for basic auth for that host. Only the scheme, host, and port are used; a path in the URL is ignored. |
 | `index` | String | Yes | Target index name. |
-| `update` | Boolean | No | Send partial update operations instead of full index operations; a document missing from the index is created. Default: `false`. |
+| `update` | Boolean | No | Send partial update operations instead of full index operations; a document missing from the index is created. Fails at startup with `versionType` `External` or `ExternalGte`. Default: `false`. |
 | `acceptInvalidCert` | Boolean | No | Accept invalid TLS certificates and skip hostname verification. Default: `false`. |
 | `useCompression` | Boolean | No | Enable request compression in the HTTP client. Default: `false`. |
 | `childDocumentsField` | String | No | Field in the indexed document that holds attached child documents. If not set, attached children are not indexed. |
@@ -112,6 +112,8 @@ indexer {
   }
 }
 ```
+
+`update: true` can't be combined with `versionType` `External` or `ExternalGte`: OpenSearch rejects a version on a partial update with HTTP 400, so the indexer fails at startup. `Internal` and `Force` send no version and are allowed.
 
 ---
 
