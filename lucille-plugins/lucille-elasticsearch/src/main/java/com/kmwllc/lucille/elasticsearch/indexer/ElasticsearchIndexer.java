@@ -79,6 +79,9 @@ import java.util.Map;
  *   <li>elasticsearch.join.parentDocumentIdSource (String, Optional) : Source field for the parent document id when isChild is true.</li>
  *   <li>elasticsearch.join.parentName (String, Optional) : Parent relation name when isChild is false.</li>
  * </ul>
+ * <p>
+ * With versionType External or ExternalGte, a 409 on an upload or delete by id sent with a version is a success: the
+ * index already holds that version or a newer one.
  */
 @AutoService(Indexer.class)
 @IndexerType("Elasticsearch")
@@ -419,6 +422,8 @@ public class ElasticsearchIndexer extends Indexer {
 
     // building a map so we can quickly retrieve documents later on, if they fail during indexing.
     Map<String, Document> documentsUploaded = new LinkedHashMap<>();
+    // whether each operation, in request order, was sent with an external version
+    List<Boolean> versioned = new ArrayList<>();
     BulkRequest.Builder br = new BulkRequest.Builder();
 
     for (Document doc : documentsToUpload) {
@@ -449,6 +454,7 @@ public class ElasticsearchIndexer extends Indexer {
       Long versionNum = (versionType == VersionType.External || versionType == VersionType.ExternalGte)
           ? getVersionNum(doc)
           : null;
+      versioned.add(versionNum != null);
 
       if (update) {
         br.operations(op -> op
@@ -502,11 +508,21 @@ public class ElasticsearchIndexer extends Indexer {
     }
 
     if (response != null) {
-      for (BulkResponseItem item : response.items()) {
+      // the bulk API returns one item per operation, in request order
+      List<BulkResponseItem> items = response.items();
+      for (int i = 0; i < items.size(); i++) {
+        BulkResponseItem item = items.get(i);
         if (item.error() != null) {
           // For the error - if the id is a document's id, then it failed, and we add it to the set.
           // If not, we don't know what the error is, and opt to throw an actual IndexerException instead.
           if (documentsUploaded.containsKey(item.id())) {
+            // a 409 on an upload sent with an external version means the index already holds that version or a newer
+            // one: a newer write superseded this one, or this upload was applied by an earlier request whose response
+            // was lost
+            if (item.status() == 409 && i < versioned.size() && versioned.get(i)) {
+              log.info("Versioned upload of id: {} already applied or superseded: {}", item.id(), item.error().reason());
+              continue;
+            }
             Document failedDoc = documentsUploaded.get(item.id());
             // item.status() is always an HTTP status code. The Elasticsearch bulk API defines the per-item
             // status field as the HTTP status of that individual operation (e.g. 200, 201, 400, 409, 429,
