@@ -202,6 +202,25 @@
         </dependency>
       </dependencies>
     </profile>
+    <!-- target/lib for the linux/arm64 image. jlama publishes no linux-aarch_64 jlama-native, so leave it out: jlama
+         falls back to its pure-Java (Panama) backend. Pair with -Djavacpp.platform=linux-arm64 and
+         -Djavafx.platform=linux-aarch64, which must be -D flags because they activate profiles in dependency poms. -->
+    <profile>
+      <id>linux-arm64</id>
+      <dependencies>
+        <dependency>
+          <groupId>com.kmwllc</groupId>
+          <artifactId>lucille-jlama</artifactId>
+          <version>${project.version}</version>
+          <exclusions>
+            <exclusion>
+              <groupId>com.github.tjake</groupId>
+              <artifactId>jlama-native</artifactId>
+            </exclusion>
+          </exclusions>
+        </dependency>
+      </dependencies>
+    </profile>
   </profiles>
 
   <build>
