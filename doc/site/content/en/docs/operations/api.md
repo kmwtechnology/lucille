@@ -28,7 +28,7 @@ The API uses a Dropwizard YAML configuration file. An example config is provided
 With Docker:
 
 ```bash
-docker run --env LUCILLE_API_PASSWORD=<password> -p 8080:8080 kmwtechnology/lucille-api:VERSION.0
+docker run --env LUCILLE_API_PASSWORD=<password> -p 8080:8080 kmwtechnology/lucille-slim:VERSION.0
 ```
 
 From source, build the shaded API JAR, then run it from the `lucille-api` module:
@@ -44,7 +44,7 @@ The server listens on port `8080` by default, over plain HTTP. For HTTPS, see [W
 
 ### Logging
 
-The API logs through Log4j2 with Lucille's default configuration, the same as the CLI and the `lucille` Docker image: console output plus files under `./log/`, relative to the directory the API was started in. Pipelines started through the API log the same way. To use your own configuration, pass `-Dlog4j2.configurationFile=/path/to/log4j2.xml`; in the `lucille-api` Docker image, edit `/lucille-api/conf/log4j2.xml` or set `LUCILLE_LOG4J_CONF`. See [Logging Setup]({{< relref "docs/operations/logging" >}}).
+The API logs through Log4j2 with Lucille's default configuration, the same as the CLI and the `lucille` Docker image: console output plus files under `./log/`, relative to the directory the API was started in. Pipelines started through the API log the same way. To use your own configuration, pass `-Dlog4j2.configurationFile=/path/to/log4j2.xml`; in the `lucille-slim` and `lucille-all` Docker images, edit `/lucille/conf/log4j2.xml` or set `LUCILLE_LOG4J_CONF`. See [Logging Setup]({{< relref "docs/operations/logging" >}}).
 
 ### Using a Plugin
 
@@ -75,7 +75,7 @@ java -cp 'lucille-all/target/lib/*' \
   com.kmwllc.lucille.api.APIApplication server lucille-plugins/lucille-api/conf/api.yml
 ```
 
-The `lucille-all` Docker image runs the API the same way when started with `LUCILLE_ROLE=api`. See [UI]({{< relref "docs/operations/deployment/ui#choosing-which-components-are-available" >}}).
+The `lucille-all` Docker image runs the API the same way when started with `LUCILLE_ROLE=api`. The `lucille-slim` image starts the API by default, with the Solr, OpenSearch and Elasticsearch plugins. See [UI]({{< relref "docs/operations/deployment/ui#choosing-which-components-are-available" >}}).
 ---
 
 ## Admin UI (optional)
@@ -94,7 +94,7 @@ java -cp 'lucille-plugins/lucille-api/target/lucille-api-plugin.jar:lucille-plug
   com.kmwllc.lucille.api.APIApplication server lucille-plugins/lucille-api/conf/api.yml
 ```
 
-The released `lucille-api` Docker image includes both jars, so the UI is available out of the box. The `lucille-all` image also includes them, along with every plugin, when started with `LUCILLE_ROLE=api`.
+The released `lucille-slim` Docker image includes both jars, so the UI is available out of the box. The `lucille-all` image also includes them, along with every plugin, when started with `LUCILLE_ROLE=api`.
 Maven users can add the `com.kmwllc:lucille-admin-ui` dependency (version managed by `lucille-bom`) alongside `lucille-api`.
 To work on the UI, run the API on its own and start the UI with `npm run dev`.
 

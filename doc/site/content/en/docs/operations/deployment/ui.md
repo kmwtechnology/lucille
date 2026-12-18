@@ -14,12 +14,12 @@ The Lucille Admin UI is a browser console for the [Lucille REST API]({{< relref 
 ### Quick Start
 
 ```bash
-docker run --env LUCILLE_API_PASSWORD=<password> -p 8080:8080 kmwtechnology/lucille-api:VERSION.0
+docker run --env LUCILLE_API_PASSWORD=<password> -p 8080:8080 kmwtechnology/lucille-slim:VERSION.0
 ```
 
 Open `http://localhost:8080/admin` and sign in with `<password>`. For `VERSION.0`, use an image tag for Lucille 1.0 or later (see [With Docker](#with-docker)).
 
-The `lucille-api` image only has `lucille-core`'s components. To use plugin components such as the Solr, Elasticsearch or OpenSearch indexers from the UI, run the `lucille-all` image in API mode instead:
+The `lucille-slim` image has `lucille-core` and the Solr, OpenSearch and Elasticsearch plugins. To use other plugin components from the UI, such as Pinecone or Tika, run the `lucille-all` image in API mode instead:
 
 ```bash
 docker run --env LUCILLE_ROLE=api --env LUCILLE_API_PASSWORD=<password> -p 8080:8080 kmwtechnology/lucille-all:VERSION.0
@@ -32,7 +32,7 @@ See [Choosing Which Components Are Available](#choosing-which-components-are-ava
 To run the Admin UI you need:
 
 1. **A way to run the API** — Docker, or Java 21 and Maven to build and run it from source.
-2. **A build that includes the UI** — the `lucille-api` Docker image (1.0 or later), or both JARs built from source. See [Getting a Build with the UI](#getting-a-build-with-the-ui).
+2. **A build that includes the UI** — the `lucille-slim` Docker image, or both JARs built from source. See [Getting a Build with the UI](#getting-a-build-with-the-ui).
 3. **An admin password** — the default API config requires one. See [Step 1: Determine the Admin Password](#step-1-determine-the-admin-password).
 
 The UI runs on port `8080` by default.
@@ -43,7 +43,7 @@ The UI runs on port `8080` by default.
 
 | Source | Includes the UI? |
 |---|---|
-| `kmwtechnology/lucille-api` Docker image, 1.0 or later | Yes — both JARs are in the image |
+| `kmwtechnology/lucille-slim` Docker image | Yes — the API, the UI, and the Solr, OpenSearch and Elasticsearch plugins |
 | `kmwtechnology/lucille-all` Docker image, with `LUCILLE_ROLE=api` | Yes — the API, the UI and every plugin |
 | Source build with `-Padmin-ui` | Yes — builds `lucille-admin-ui.jar` next to the API JAR, and adds it to `lucille-all/target/lib` |
 | Source build without `-Padmin-ui` | No — API only |
@@ -77,27 +77,28 @@ For local experimentation only, you can turn authentication off. The API then ne
 
 ### With Docker
 
-Start a container from the `lucille-api` image. It includes the UI and starts the API with the default `conf/api.yml`:
+Start a container from the `lucille-slim` image. It includes the UI, and starts the API with the default `/lucille/conf/api.yml`:
 
 ```bash
 docker run \
   --env LUCILLE_API_PASSWORD=<password> \
   -p 8080:8080 \
-  kmwtechnology/lucille-api:VERSION.0
+  kmwtechnology/lucille-slim:VERSION.0
 ```
 
 - `<password>` — the admin password you will sign in with.
-- `VERSION.0` — an image tag for Lucille 1.0 or later. Tags are the Lucille release version followed by an image revision number, so `1.0.0-alpha.0` is the first image for release 1.0.0-alpha. See the [available tags](https://hub.docker.com/r/kmwtechnology/lucille-api/tags) on Docker Hub.
+- `VERSION.0` — an image tag. Tags are the Lucille release version followed by an image revision number, so `1.0.0-alpha.0` is the first image for release 1.0.0-alpha. See the [available tags](https://hub.docker.com/r/kmwtechnology/lucille-slim/tags) on Docker Hub.
 
-**Building the image yourself.** To run an image built from source instead, build both JARs, then build the image from the `lucille-api` module:
+Unlike the other Lucille images, `lucille-slim` starts the API by default (`LUCILLE_ROLE=api`). Set `LUCILLE_ROLE=runner` to run a pipeline from a config file instead; see [Docker]({{< relref "docs/getting-started/running-lucille" >}}).
+
+**Building the image yourself.** To run an image built from source instead, build the repository (the `lucille-slim` module assembles the jars the image needs), then build the `slim` target from the repository root:
 
 ```bash
-mvn clean install -DskipTests -Pshaded-plugin-jars -Padmin-ui
-cd lucille-plugins/lucille-api
-docker build -t lucille-api .
+mvn clean install -DskipTests -Padmin-ui
+docker build --target slim -t lucille-slim .
 ```
 
-Then use `lucille-api` in place of `kmwtechnology/lucille-api:VERSION.0` in the `docker run` commands on this page.
+Then use `lucille-slim` in place of `kmwtechnology/lucille-slim:VERSION.0` in the `docker run` commands on this page.
 
 **With every plugin.** The `lucille-all` image also runs the API and UI when you set `LUCILLE_ROLE=api`, and then every plugin component is available:
 
@@ -163,11 +164,12 @@ Configs you create and run through the UI run inside the API's process, so they 
 
 | Option | Components your configs can use |
 |---|---|
-| `lucille-api` image, or `lucille-api` + `lucille-admin-ui` from source or Maven | `lucille-core` only |
+| `lucille-api` + `lucille-admin-ui` from source or Maven | `lucille-core` only |
+| `lucille-slim` image, or `lucille-slim/target/lib` from source | `lucille-core` plus the Solr, OpenSearch and Elasticsearch plugins |
 | Any of the above plus specific plugin JARs on the classpath | `lucille-core` plus those plugins |
 | `lucille-all` image with `LUCILLE_ROLE=api`, or `lucille-all/target/lib` from source | `lucille-core` plus every plugin |
 
-To add one plugin to the `lucille-api` image, put the plugin's shaded JAR (built with `-Pshaded-plugin-jars`) in the image's `/lucille-api/lib/`; the image's classpath is `lib/*`. See [Using a Plugin]({{< relref "docs/operations/api#using-a-plugin" >}}).
+To add one more plugin to the `lucille-slim` image, put the plugin's shaded JAR (built with `-Pshaded-plugin-jars`) in the image's `/lucille/lib/`; the image's classpath is `/lucille/lib/*`. See [Using a Plugin]({{< relref "docs/operations/api#using-a-plugin" >}}).
 
 ## Step 3: Open the UI
 
@@ -191,7 +193,7 @@ To change API settings, such as turning authentication off, edit a copy of the d
 
   ```bash
   mkdir -p conf
-  docker run --rm --entrypoint cat kmwtechnology/lucille-api:VERSION.0 conf/api.yml > conf/api.yml
+  docker run --rm --entrypoint cat kmwtechnology/lucille-slim:VERSION.0 /lucille/conf/api.yml > conf/api.yml
   ```
 
   ```bash
@@ -200,7 +202,7 @@ To change API settings, such as turning authentication off, edit a copy of the d
     --env DROPWIZARD_CONF=/mnt/conf/api.yml \
     --env LUCILLE_API_PASSWORD=<password> \
     -p 8080:8080 \
-    kmwtechnology/lucille-api:VERSION.0
+    kmwtechnology/lucille-slim:VERSION.0
   ```
 
   Run both commands from the directory that contains `conf/`. If your copy turns authentication off, you can drop `--env LUCILLE_API_PASSWORD`.

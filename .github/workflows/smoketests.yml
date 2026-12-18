@@ -5,7 +5,7 @@ name: Smoke Tests
 #
 #   azurite               AzureStorageClientIT against a live Azurite (Azure Blob emulator). Guards against a
 #                         reactor-netty / Netty version split reintroducing NoClassDefFoundError: MultiThreadIoEventLoopGroup.
-#   api-docker            The Lucille API Docker image, driven by the API example's compose stack.
+#   api-docker            The lucille-slim Docker image running the API, driven by the API example's compose stack.
 #   distributed-mode      Kafka and Solr in Docker Compose, with Lucille in distributed mode.
 #   state-db              FileConnectorStateManagerDatabaseIT against PostgreSQL and MySQL, and
 #                         DatabaseConnectorPostgresIT against PostgreSQL.
@@ -70,9 +70,9 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
           cache: 'maven'
-      # -Pshaded-plugin-jars builds the shaded lucille-api-plugin.jar that the lucille-api image runs
+      # -Padmin-ui adds the UI jar to the lucille-slim image
       - name: Build with Maven
-        run: mvn -B package -DskipTests -Pshaded-plugin-jars -Padmin-ui --file pom.xml
+        run: mvn -B package -DskipTests -Padmin-ui --file pom.xml
       - name: Run Lucille API Example
         run: ./lucille-examples/lucille-api-example/scripts/run-nightly.sh
 

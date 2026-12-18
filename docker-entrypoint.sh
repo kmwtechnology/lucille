@@ -3,11 +3,11 @@ set -e
 
 # LUCILLE_ROLE selects which component this container runs. Every component main installs the shutdown hook that
 # handles SIGTERM and SIGINT:
-#   runner  (default)  - com.kmwllc.lucille.core.Runner ${LUCILLE_OPTS}        (e.g. -distributed, -external)
+#   runner  (default, except lucille-slim) - com.kmwllc.lucille.core.Runner ${LUCILLE_OPTS}        (e.g. -distributed, -external)
 #   worker             - com.kmwllc.lucille.core.Worker ${LUCILLE_PIPELINE}    requires LUCILLE_PIPELINE
 #   indexer            - com.kmwllc.lucille.core.Indexer ${LUCILLE_PIPELINE}   requires LUCILLE_PIPELINE
 #   worker-indexer     - com.kmwllc.lucille.core.WorkerIndexer ${LUCILLE_PIPELINE}   requires LUCILLE_PIPELINE
-#   api                - com.kmwllc.lucille.api.APIApplication server ${DROPWIZARD_CONF}   lucille-all image only.
+#   api                - com.kmwllc.lucille.api.APIApplication server ${DROPWIZARD_CONF}   lucille-slim and lucille-all images only.
 #                        Runs the Admin API (and UI at /admin). Lucille configs are POSTed to it, so LUCILLE_CONF is unused.
 LUCILLE_ROLE_NORMALIZED=$(echo "${LUCILLE_ROLE:-runner}" | tr '[:upper:]' '[:lower:]')
 
@@ -22,7 +22,7 @@ if [ "$LUCILLE_ROLE_NORMALIZED" = "api" ]; then
     exit 1
   fi
   if ! ls /lucille/lib/lucille-api-*.jar > /dev/null 2>&1; then
-    echo "ERROR: LUCILLE_ROLE=api needs the Admin API on the classpath. Use the lucille-all image."
+    echo "ERROR: LUCILLE_ROLE=api needs the Admin API on the classpath. Use the lucille-slim or lucille-all image."
     exit 1
   fi
 else

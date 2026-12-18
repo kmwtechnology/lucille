@@ -14,7 +14,7 @@ Lucille's `lucille-examples` module contains several runnable examples:
 |---|---|
 | [lucille-simple-csv-solr-example](https://github.com/kmwtechnology/lucille/tree/main/lucille-examples/lucille-simple-csv-solr-example) | Ingest a CSV file into Solr in local mode. A good first example. |
 | [lucille-distributed-example](https://github.com/kmwtechnology/lucille/tree/main/lucille-examples/lucille-distributed-example) | Full distributed mode with Runner, Worker, Indexer, Kafka, ZooKeeper, and Solr each running in their own Docker container via Docker Compose. Includes an integration test that verifies the ingest result. Run with `mvn verify -Pnightly` from that directory. |
-| [lucille-api-example](https://github.com/kmwtechnology/lucille/tree/main/lucille-examples/lucille-api-example) | Runs the Lucille API Docker image via Docker Compose, then uploads two configs and runs them concurrently through the API. Includes an integration test that verifies both runs' output. Build with `mvn clean install -DskipTests -Pshaded-plugin-jars` from the top level, then run with `mvn verify -Pnightly` from that directory. |
+| [lucille-api-example](https://github.com/kmwtechnology/lucille/tree/main/lucille-examples/lucille-api-example) | Runs the `lucille-slim` Docker image (as the API) via Docker Compose, then uploads two configs and runs them concurrently through the API. Includes an integration test that verifies both runs' output. Build with `mvn clean install -DskipTests -Padmin-ui` from the top level, then run with `mvn verify -Pnightly` from that directory. |
 
 To run the simple CSV example, start an instance of Apache Solr on port 8983 and create a collection called `quickstart`. Then from `lucille-examples/lucille-simple-csv-solr-example`, run:
 
@@ -56,7 +56,7 @@ java \
 
 If your config uses only components in lucille-core, a smaller classpath is enough: `'lucille-core/target/lucille.jar:lucille-core/target/lib/*:lucille-logging/target/lucille-logging.jar:lucille-logging/target/lib/*'`. Leaving out `lucille-logging` gives `No SLF4J providers were found` and no log output.
 
-Alternatively, run the published Docker image. `kmwtechnology/lucille-all` contains every plugin; `kmwtechnology/lucille` contains only core and logging:
+Alternatively, run the published Docker image. `kmwtechnology/lucille-all` contains every plugin; `kmwtechnology/lucille-slim` contains the Admin API and UI plus the Solr, OpenSearch and Elasticsearch plugins; `kmwtechnology/lucille` contains only core and logging. `lucille-slim` starts the API by default, so add `-e LUCILLE_ROLE=runner` to run a config with it:
 
 ```bash
 docker run --rm -v "$PWD":/lucille/work -w /lucille/work \
