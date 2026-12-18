@@ -359,6 +359,26 @@ public class EventTest {
     assertTrue(EventFieldConfig.fromConfig(emptyList).isDisabled());
   }
 
+  @Test
+  public void testInstantSerializesAsIso8601() throws Exception {
+    Event event = new Event("id1", "runId1", "test message", Event.Type.FINISH);
+
+    String json = event.toString();
+
+    assertTrue(json, json.contains("\"instant\":\"" + event.getInstant() + "\""));
+    assertEquals(event, Event.fromJsonString(json));
+  }
+
+  // events written by an earlier version carry the instant as decimal epoch seconds
+  @Test
+  public void testDeserializesEpochSecondInstant() throws Exception {
+    String json = "{\"documentId\":\"id1\",\"runId\":\"runId1\",\"type\":\"FINISH\",\"instant\":1779139586.541141000}";
+
+    Event event = Event.fromJsonString(json);
+
+    assertEquals(Instant.ofEpochSecond(1779139586L, 541141000L), event.getInstant());
+  }
+
   private static EventFieldConfig fieldConfigFor(List<String> fields, Integer maxValues) {
     Map<String, Object> map = new HashMap<>();
     map.put("kafka.event.includeFields", fields);
