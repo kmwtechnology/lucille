@@ -66,8 +66,9 @@ ENTRYPOINT ["/lucille/docker-entrypoint.sh"]
 # tied to one CPU architecture, because lucille-jlama resolves its native library to the architecture
 # this image is BUILT on. Build it on (or cross-build it for) the architecture you will run it on, or
 # the Jlama stage will fail to load its native code. For linux/arm64 (e.g. on Apple Silicon), build with
-# -Plinux-arm64 -Djavacpp.platform=linux-arm64 -Djavafx.platform=linux-aarch64; jlama has no linux arm64 native
-# library, so Jlama runs without it there. release-to-docker.yml builds each architecture this way.
+# -DskipTests -Plinux-arm64 -Djavacpp.platform=linux-arm64 -Djavafx.platform=linux-aarch64; those flags resolve
+# the linux/arm64 natives rather than the host's, so the video and OCR tests must be skipped. jlama has no linux
+# arm64 native library, so Jlama runs without it there. release-to-docker.yml builds each architecture this way.
 #
 # lucille-all's copy-dependencies build places lucille-core, every plugin jar, and all of their
 # transitive runtime dependencies into target/lib. Keeping each jar separate (rather than shading)

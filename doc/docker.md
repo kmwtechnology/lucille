@@ -14,7 +14,13 @@ Lucille publishes a few images for different needs:
 
 `lucille-all` is a large image. The published images (`lucille`, `lucille-all` and `lucille-api`) run natively on both amd64 and arm64 (Apple Silicon), so `docker pull` picks the right one. On arm64, Jlama runs without native acceleration, because Jlama publishes no Linux arm64 native library.
 
-If you build `lucille-all` yourself, Maven picks Jlama's native library for the machine it runs on. To build a linux/arm64 image on Apple Silicon, run `mvn install -Plinux-arm64 -Djavacpp.platform=linux-arm64 -Djavafx.platform=linux-aarch64` first.
+If you build `lucille-all` yourself, Maven picks Jlama's native library for the machine it runs on. To build a linux/arm64 image on Apple Silicon, run this first:
+
+```bash
+mvn install -DskipTests -Plinux-arm64 -Djavacpp.platform=linux-arm64 -Djavafx.platform=linux-aarch64
+```
+
+These flags resolve the linux/arm64 natives rather than the host's, so `-DskipTests` is required: the video and OCR tests would otherwise fail with `UnsatisfiedLinkError`.
 
 If you only need one or two components, the smaller `lucille` (core) image plus just those plugin jars is much leaner. See [Adding a Plugin to the Core Image](#adding-a-plugin-to-the-core-image) below.
 
