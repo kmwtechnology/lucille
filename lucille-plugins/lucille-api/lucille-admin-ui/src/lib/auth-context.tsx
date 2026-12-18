@@ -13,6 +13,8 @@ interface AuthContextValue {
   status: AuthStatus
   /** Whether the API requires authentication (null while still checking). */
   authRequired: boolean | null
+  /** True after the API rejected the stored token; the UI shows a notice before logging out. */
+  sessionExpired: boolean
   /** Logs in via the API and stores the token; throws on a bad password. */
   login: (password: string) => Promise<void>
   /** Clears the token, returning the user to the login screen. */
@@ -23,15 +25,20 @@ const AuthContext = createContext<AuthContextValue | null>(null)
 
 /**
  * Provides authentication state. On load it asks the API whether auth is required: when it is not,
- * the app is usable with no login; when it is, a stored token authenticates and a 401 logs out.
+ * the app is usable with no login; when it is, a stored token authenticates and a 401 prompts the user to log in again.
  */
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [token, setTokenState] = useState<string | null>(() => getToken())
   const [authRequired, setAuthRequired] = useState<boolean | null>(null)
 
+  const [sessionExpired, setSessionExpired] = useState(false)
   const logout = useCallback(() => {
     clearToken()
     setTokenState(null)
+    setSessionExpired(false)
+  }, [])
+  const expireSession = useCallback(() => {
+    if (getToken() !== null) setSessionExpired(true)
   }, [])
 
   const login = useCallback(async (password: string) => {
@@ -41,9 +48,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   useEffect(() => {
-    setUnauthorizedHandler(logout)
+    setUnauthorizedHandler(expireSession)
     return () => setUnauthorizedHandler(null)
-  }, [logout])
+  }, [expireSession])
 
   useEffect(() => {
     let cancelled = false
@@ -68,8 +75,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           : "unauthenticated"
 
   const value = useMemo<AuthContextValue>(
-    () => ({ status, authRequired, login, logout }),
-    [status, authRequired, login, logout],
+    () => ({ status, authRequired, sessionExpired, login, logout }),
+    [status, authRequired, sessionExpired, login, logout],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

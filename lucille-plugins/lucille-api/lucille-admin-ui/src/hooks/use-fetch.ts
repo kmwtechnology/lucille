@@ -43,7 +43,10 @@ export function useFetch<T>(path: string, options: UseFetchOptions<T> = {}): Fet
           throw new PossibleOutageError(err instanceof Error ? err.message : "Network error")
         }
         if (controller.signal.aborted) return
-        if (res.status === 401) notifyUnauthorized()
+        if (res.status === 401) {
+          notifyUnauthorized()
+          return
+        }
         if (!res.ok) {
           const message = await errorMessageFrom(res)
           // 5xx includes the Vite dev proxy's 500 when the API isn't running.
