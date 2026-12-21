@@ -14,8 +14,8 @@ describe("Runs page", () => {
           {
             runId: "run-1",
             configId: "cfg-1",
-            startTime: 1_700_000_000,
-            endTime: 1_700_000_012.345,
+            startTime: "2023-11-14T22:13:20Z",
+            endTime: "2023-11-14T22:13:32.345Z",
             runResult: {
               status: true,
               connectorResults: [
@@ -44,8 +44,8 @@ describe("Runs page", () => {
           {
             runId: "run-3",
             configId: "cfg-1",
-            startTime: 1_700_000_000,
-            endTime: 1_700_000_001,
+            startTime: "2023-11-14T22:13:20Z",
+            endTime: "2023-11-14T22:13:21Z",
             runResult: { status: false, connectorResults: [], message: "", runId: "run-3" },
             runType: "LOCAL",
             done: true,
@@ -67,7 +67,7 @@ describe("Runs page", () => {
           {
             runId: "run-4",
             configId: "cfg-1",
-            startTime: 1_700_000_000,
+            startTime: "2023-11-14T22:13:20Z",
             endTime: null,
             runResult: null,
             runType: null,
@@ -90,7 +90,7 @@ describe("Runs page", () => {
           {
             runId: "run-2",
             configId: "cfg-1",
-            startTime: 1_700_000_000,
+            startTime: "2023-11-14T22:13:20Z",
             endTime: null,
             runResult: null,
             runType: null,

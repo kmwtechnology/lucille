@@ -1,7 +1,7 @@
 import { type ClassValue, clsx } from "clsx"
 import { twMerge } from "tailwind-merge"
 
-export type ApiInstant = string | number | null | undefined
+export type ApiInstant = string | null | undefined
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -49,10 +49,8 @@ export function formatBytes(bytes: number): string {
  */
 export function toEpochMs(value: ApiInstant): number {
   if (value === null || value === undefined || value === "") return Number.NaN
-  if (typeof value === "number") return value * 1000
-  const asNumber = Number(value)
-  if (!Number.isNaN(asNumber) && value.trim() !== "") return asNumber * 1000
-  return new Date(value).getTime()
+  // JavaScript only requires 3 fraction digits, Java writes up to 9. Cut the rest so that parsing does not depend on the browser.
+  return new Date(value.replace(/(\.\d{3})\d+/, "$1")).getTime()
 }
 
 /** Format an API instant as a locale date-time string, or a dash when absent. */
