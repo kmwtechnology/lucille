@@ -634,4 +634,80 @@ public class XmlFileHandlerTest {
       assertEquals(expected.get(i), docs.get(i).getString("xml"));
     }
   }
+
+  @Test
+  public void testXml11IsRejected() throws Exception {
+    Map<String, Object> config = Map.of("xmlRootPath", "/Company/staff", "xmlIdPath", "/Company/staff/id", "xmlField", "xml");
+
+    // XML 1.1 also ends lines at U+0085 and U+2028, which the recorder does not count, so it is rejected rather than misread
+    String xml11 = "<?xml version=\"1.1\"?><Company><staff><id>1</id></staff></Company>";
+    FileHandlerException e = assertThrows(FileHandlerException.class, () -> publishXml(config, xml11));
+    assertTrue(e.getMessage().contains("XML 1.1"));
+
+    // an explicit XML 1.0 declaration is still read
+    String xml10 = "<?xml version=\"1.0\"?><Company><staff><id>1</id></staff></Company>";
+    assertEquals(List.of("1"), publishXml(config, xml10).stream().map(Document::getId).toList());
+  }
+
+  @Test
+  public void testRecordFromEntityExpansionFails() throws Exception {
+    Map<String, Object> config = Map.of("xmlRootPath", "/Company/staff", "xmlIdPath", "/Company/staff/id", "xmlField", "xml",
+        "allowDoctype", true);
+
+    // the whole record is an entity: its start tag is in the entity's text, not the file
+    String wholeRecord = "<!DOCTYPE Company [<!ENTITY rec \"<staff><id>1</id></staff>\">]><Company>&rec;</Company>";
+    FileHandlerException e = assertThrows(FileHandlerException.class, () -> publishXml(config, wholeRecord));
+    assertTrue(e.getMessage().contains("DOCTYPE"));
+
+    // a record that ends inside an entity
+    String endInEntity = "<!DOCTYPE Company [<!ENTITY close \"</staff>\">]><Company><staff><id>1</id>&close;</Company>";
+    assertThrows(FileHandlerException.class, () -> publishXml(config, endInEntity));
+
+    // a record from an entity after a normal record: the normal record is published, then the file fails
+    String afterNormal = "<!DOCTYPE Company [<!ENTITY rec \"<staff><id>2</id></staff>\">]>"
+        + "<Company><staff><id>0</id></staff>&rec;</Company>";
+    TestMessenger messenger = new TestMessenger();
+    Publisher publisher = new PublisherImpl(ConfigFactory.parseMap(Map.of("xml", config)), messenger, "run1", "pipeline1");
+    FileHandler handler = FileHandler.create("xml", ConfigFactory.parseMap(Map.of("xml", config)));
+    assertThrows(FileHandlerException.class, () -> handler.processFileAndPublish(publisher,
+        new ByteArrayInputStream(afterNormal.getBytes(StandardCharsets.UTF_8)), "test.xml"));
+    assertEquals(List.of("0"), messenger.getDocsSentForProcessing().stream().map(Document::getId).toList());
+  }
+
+  @Test
+  public void testEntityInsideRecordStillWorks() throws Exception {
+    // an entity that expands to elements inside a record is not a record, so the record is read as usual
+    String xml = "<!DOCTYPE Company [<!ENTITY wrap \"<b>x</b>\">]>"
+        + "<Company><staff><id>1</id><v>&wrap;</v></staff><staff><id>2</id></staff></Company>";
+    Map<String, Object> config = Map.of("xmlRootPath", "/Company/staff", "xmlIdPath", "/Company/staff/id", "xmlField", "xml",
+        "allowDoctype", true);
+    assertEquals(List.of("1", "2"), publishXml(config, xml).stream().map(Document::getId).toList());
+  }
+
+  @Test
+  public void testRecordsAreFoundAfterLotsOfContentOutsideThem() throws Exception {
+    // many elements before, between and after the records, with CRLF line endings, so the content outside records is dropped
+    // as the file is read; the records must still be cut exactly
+    StringBuilder xml = new StringBuilder("<Company>\r\n");
+    for (int i = 0; i < 2000; i++) {
+      xml.append("<notes>").append("n".repeat(100)).append("</notes>\r\n");
+    }
+    for (int i = 1; i <= 3; i++) {
+      xml.append("<staff>\r\n  <id>").append(i).append("</id>\r\n</staff>\r\n");
+      for (int j = 0; j < 500; j++) {
+        xml.append("<notes>x</notes>\n");
+      }
+    }
+    xml.append("</Company>");
+
+    Config config = recordConfig("/Company/staff", null);
+    TestMessenger messenger = new TestMessenger();
+    Publisher publisher = new PublisherImpl(config, messenger, "run1", "pipeline1");
+    FileHandler.create("xml", config).processFileAndPublish(publisher,
+        new ByteArrayInputStream(xml.toString().getBytes(StandardCharsets.UTF_8)), "test.xml");
+
+    List<Document> docs = messenger.getDocsSentForProcessing();
+    assertEquals(List.of("1", "2", "3"), docs.stream().map(Document::getId).toList());
+    assertEquals("<staff>\r\n  <id>2</id>\r\n</staff>", docs.get(1).getString("xml"));
+  }
 }

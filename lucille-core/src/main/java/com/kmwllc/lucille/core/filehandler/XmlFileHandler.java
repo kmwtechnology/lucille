@@ -35,7 +35,7 @@ import org.xml.sax.XMLReader;
  * <ul>
  *   <li><code>xmlRootPath</code> (String): The path to the root of the XML Element(s) you want to publish Documents for. For example, in a file
  *   that contains "&lt;Company&gt;" and, inside it, multiple "&lt;Staff&gt;", each of which you want to publish a Document for, your
- *   path should be <code>/Company/Staff</code>.</li>
+ *   path should be <code>/Company/Staff</code>. XML 1.1 documents are not supported and fail the file; use XML 1.0.</li>
  *   <li><code>xmlIdPath</code> (String): The <i>absolute</i> path to the XML element you want to use as the Document ID. For example, <code>/Company/Staff/id</code>.</li>
  *   <li><code>xpathIdPath</code> (String): An xpath expression, <i>relative</i> to <code>xmlRootPath</code>, specifying the XML element
  *   or attribute that will be used to create Document IDs. This path can be a qualifier - be sure to enable <code>skipEmptyId</code>, if so!</li>
@@ -46,11 +46,13 @@ import org.xml.sax.XMLReader;
  *   <li><code>maxRecordBytes</code> (Integer, Optional): The maximum number of bytes the handler may hold in memory while
  *   reading a single record at <code>xmlRootPath</code>. If exceeded, processing of the file stops with an error; documents
  *   from earlier records will already have been published. The limit is approximate, since bytes read ahead by the parser
- *   are counted too, and it also applies to any content before the first record (so a file where <code>xmlRootPath</code>
- *   never matches will hit it). No limit by default.</li>
+ *   are counted too. Only bytes read while a record is in progress count; content before, between and after records does
+ *   not, so a file where <code>xmlRootPath</code> never matches is not limited. No limit by default.</li>
  *   <li><code>allowDoctype</code> (Boolean, Optional): Whether files may contain a DOCTYPE. Even when allowed, external DTDs
  *   and external entities are never loaded. A record that uses an entity declared in the DOCTYPE is published
- *   with a DOCTYPE declaring just those entities, so it parses on its own. Defaults to false, so a file with a DOCTYPE fails to parse.</li>
+ *   with a DOCTYPE declaring just those entities, so it parses on its own. A record whose start or end tag comes from an entity
+ *   expansion (such as an entity that holds a whole record) fails the file, with records before it still published. Defaults to
+ *   false, so a file with a DOCTYPE fails to parse.</li>
  * </ul>
  *
  * <b>Note:</b> You cannot specify both an <code>xmlIdPath</code> and an <code>xpathIdPath</code>. <code>xmlIdPath</code> runs
@@ -141,6 +143,14 @@ public class XmlFileHandler extends BaseFileHandler {
       if (ExceptionUtils.indexOfType(e, RecordingReader.BufferLimitExceededException.class) != -1) {
         throw new FileHandlerException(String.format("XML record exceeds maxRecordBytes of %d bytes. (%s)", maxRecordBytes, path), e);
       }
+      ChunkingXMLHandler.UnsupportedXmlException unsupported =
+          ExceptionUtils.throwableOfType(e, ChunkingXMLHandler.UnsupportedXmlException.class);
+      if (unsupported != null) {
+        throw new FileHandlerException(String.format("%s (%s)", unsupported.getMessage(), path), e);
+      }
+      throw new FileHandlerException(String.format("Unable to parse. (%s)", path), e);
+    } catch (RuntimeException e) {
+      // a failure in the recorder or the handler must fail this file, not escape the file handler unwrapped
       throw new FileHandlerException(String.format("Unable to parse. (%s)", path), e);
     }
   }
@@ -186,6 +196,8 @@ public class XmlFileHandler extends BaseFileHandler {
       xmlHandler = new ChunkingXMLHandler();
       if (allowDoctype) {
         xmlReader.setProperty("http://xml.org/sax/properties/declaration-handler", xmlHandler);
+        // reports where entity expansions start and end, so that a record produced by one can be failed
+        xmlReader.setProperty("http://xml.org/sax/properties/lexical-handler", xmlHandler);
       }
     } catch (Exception e) {
       throw new FileHandlerException(String.format("Error setting up ChunkingXMLHandler. (%s)", path), e);

@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.Reader;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 import org.apache.commons.io.input.CountingInputStream;
 
 /**
@@ -26,6 +27,8 @@ import org.apache.commons.io.input.CountingInputStream;
 class RecordingReader extends Reader {
 
   private static final char BYTE_ORDER_MARK = '﻿';
+
+  private static final Pattern XML_11_DECLARATION = Pattern.compile("<\\?xml\\s+version\\s*=\\s*[\"']1\\.1[\"']");
 
   private final Reader in;
   private final CountingInputStream bytes;
@@ -126,8 +129,35 @@ class RecordingReader extends Reader {
     window.append(c);
   }
 
-  private long position() {
+  /** The position just after the last character read from the file. */
+  long position() {
     return windowStart + window.length();
+  }
+
+  /**
+   * Drops the characters before the given position, when no record is in progress. The handler calls this at each
+   * element outside a record, with the position of that element, since no later record can start before it. Nothing is
+   * dropped while a record is being read, because the record's text is still needed.
+   *
+   * @param position a position from {@link #offsetOf(int, int)} that is not after the current read position
+   */
+  void discardContentBefore(long position) {
+    if (recordStart < 0) {
+      trimTo(position);
+    }
+  }
+
+  /**
+   * Whether the XML declaration at the start of the file declares version 1.1. Only meaningful once the parser has read the
+   * declaration, which is before the handler's startDocument.
+   */
+  boolean declaresXmlVersion11() {
+    return XML_11_DECLARATION.matcher(window).lookingAt();
+  }
+
+  /** The number of characters the reader is holding in memory. For tests. */
+  int bufferedCharacters() {
+    return window.length();
   }
 
   /**

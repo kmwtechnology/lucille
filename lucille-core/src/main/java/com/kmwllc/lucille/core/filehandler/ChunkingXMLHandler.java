@@ -29,11 +29,12 @@ import org.xml.sax.InputSource;
 import org.xml.sax.Locator;
 import org.xml.sax.SAXException;
 import org.xml.sax.ext.DeclHandler;
+import org.xml.sax.ext.LexicalHandler;
 
 import java.io.IOException;
 import java.util.Stack;
 
-class ChunkingXMLHandler implements ContentHandler, DeclHandler {
+class ChunkingXMLHandler implements ContentHandler, DeclHandler, LexicalHandler {
 
   private static final Logger log = LoggerFactory.getLogger(ChunkingXMLHandler.class);
 
@@ -66,6 +67,19 @@ class ChunkingXMLHandler implements ContentHandler, DeclHandler {
   // the file's internal general entities, name to replacement text; only collected when a DOCTYPE is allowed
   private final Map<String, String> entities = new LinkedHashMap<>();
 
+  // how many entity expansions the parser is inside. Positions reported inside one are in the entity's text, not the file's
+  private int entityDepth = 0;
+
+  /**
+   * Thrown for a file that cannot be read with exact record boundaries: an XML 1.1 document, or a record that the parser
+   * produced by expanding an entity. XmlFileHandler reports it as a FileHandlerException.
+   */
+  static class UnsupportedXmlException extends SAXException {
+    UnsupportedXmlException(String message) {
+      super(message);
+    }
+  }
+
   public ChunkingXMLHandler() throws Exception {
     XPathFactory xpathFactory = XPathFactory.newInstance();
     this.xpath = xpathFactory.newXPath();
@@ -79,6 +93,11 @@ class ChunkingXMLHandler implements ContentHandler, DeclHandler {
 
   @Override
   public void startDocument() throws SAXException {
+    // XML 1.1 also ends lines at U+0085 and U+2028, which the recorder does not count, so record positions would be wrong.
+    // The version is read from the declaration, since the parser's Locator does not report it.
+    if (recorder != null && recorder.declaresXmlVersion11()) {
+      throw new UnsupportedXmlException("XML 1.1 documents are not supported.");
+    }
   }
 
   @Override
@@ -101,12 +120,15 @@ class ChunkingXMLHandler implements ContentHandler, DeclHandler {
     String path = "/" + StringUtils.join(currentPath.toArray(), "/");
 
     if (documentRootPath.equals(path)) {
+      rejectRecordFromEntity();
       if (docIdPathStr != null) {
         // this is the start of our page.
         docIdBuilder = new StringBuilder();
       }
 
       recorder.beginRecord(positionOfEvent());
+    } else {
+      discardContentBeforeEvent();
     }
 
     if (path.equals(docIdPathStr)) {
@@ -119,6 +141,7 @@ class ChunkingXMLHandler implements ContentHandler, DeclHandler {
     // we just finished a path. see if it's the doc root that we're looking for.
     String path = "/" + StringUtils.join(currentPath.toArray(), "/");
     if (documentRootPath.equals(path)) {
+      rejectRecordFromEntity();
       String xml = "Malformed";
       String id = null;
 
@@ -159,11 +182,32 @@ class ChunkingXMLHandler implements ContentHandler, DeclHandler {
       }
     }
 
+    if (!documentRootPath.equals(path)) {
+      discardContentBeforeEvent();
+    }
+
     if (path.equals(docIdPathStr)) {
       inDocIdPath = false;
     }
 
     currentPath.pop();
+  }
+
+  // a record's start or end tag that the parser reports inside an entity expansion is in the entity's text, which is not in
+  // the file, so the record has no place in the file to be cut from
+  private void rejectRecordFromEntity() throws UnsupportedXmlException {
+    if (entityDepth > 0) {
+      throw new UnsupportedXmlException("A record at " + documentRootPath + " comes from an entity reference declared in the "
+          + "DOCTYPE, which is not supported.");
+    }
+  }
+
+  // outside a record, nothing before the current event is needed for any record, so the recorder can drop it. Positions
+  // inside an entity expansion are not in the file, so nothing is dropped there.
+  private void discardContentBeforeEvent() {
+    if (entityDepth == 0) {
+      recorder.discardContentBefore(positionOfEvent());
+    }
   }
 
   // a record is cut from the raw bytes, so its entity references are unexpanded and its DOCTYPE is left behind; prefix the
@@ -212,6 +256,36 @@ class ChunkingXMLHandler implements ContentHandler, DeclHandler {
 
   @Override
   public void externalEntityDecl(String name, String publicId, String systemId) {
+  }
+
+  @Override
+  public void startEntity(String name) {
+    entityDepth++;
+  }
+
+  @Override
+  public void endEntity(String name) {
+    entityDepth--;
+  }
+
+  @Override
+  public void startDTD(String name, String publicId, String systemId) {
+  }
+
+  @Override
+  public void endDTD() {
+  }
+
+  @Override
+  public void startCDATA() {
+  }
+
+  @Override
+  public void endCDATA() {
+  }
+
+  @Override
+  public void comment(char[] ch, int start, int length) {
   }
 
   @Override
