@@ -1181,6 +1181,48 @@ public class ElasticsearchIndexerTest {
     assertTrue(indexer.sendToIndex(PendingSend.of(List.of(doc))).isEmpty());
   }
 
+  // A bulk request can be applied even though its response is lost. Under External the retry has the same version as the
+  // upload it repeats, so Elasticsearch rejects it (409); that must not fail the document.
+  @Test
+  public void testRetriedVersionedUploadConflictSucceeds() throws Exception {
+    BulkResponse conflict = Mockito.mock(BulkResponse.class);
+    BulkResponseItem item = Mockito.mock(BulkResponseItem.class);
+    when(item.id()).thenReturn("doc1");
+    when(item.status()).thenReturn(409);
+    when(item.error()).thenReturn(new ErrorCause.Builder().reason("version conflict").type("version_conflict_engine_exception").build());
+    when(conflict.errors()).thenReturn(true);
+    when(conflict.items()).thenReturn(List.of(item));
+    when(mockClient.bulk(any(BulkRequest.class)))
+        .thenThrow(new IOException("Connection reset"))
+        .thenReturn(conflict);
+
+    TestMessenger messenger = new TestMessenger();
+    Config config = ConfigFactory.load("ElasticsearchIndexerTest/versioning.conf")
+        .withValue("indexer.elasticsearch.versionType", ConfigValueFactory.fromAnyRef("External"))
+        .withValue("indexer.maxRetries", ConfigValueFactory.fromAnyRef(1))
+        .withValue("indexer.retryWaitDurationMs", ConfigValueFactory.fromAnyRef(1));
+    ElasticsearchIndexer indexer = new ElasticsearchIndexer(config.getConfig("indexer"), new IndexerContext(messenger, false, "testing", null), mockClient);
+
+    KafkaDocument doc = new KafkaDocument(new ObjectMapper().createObjectNode().put("id", "doc1").put("run_id", "test_run"));
+    doc.setKafkaMetadata("testing", 0, 100, null);
+    messenger.sendForIndexing(doc);
+    indexer.run(1);
+
+    ArgumentCaptor<BulkRequest> captor = ArgumentCaptor.forClass(BulkRequest.class);
+    verify(mockClient, times(2)).bulk(captor.capture());
+    for (BulkRequest request : captor.getAllValues()) {
+      IndexOperation<?> upload = request.operations().get(0).index();
+      assertEquals("doc1", upload.id());
+      assertEquals(Long.valueOf(100L), upload.version());
+      assertEquals(VersionType.External, upload.versionType());
+    }
+
+    List<Event> events = messenger.getSentEvents();
+    assertEquals(1, events.size());
+    assertEquals("doc1", events.get(0).getDocumentId());
+    assertEquals(Event.Type.FINISH, events.get(0).getType());
+  }
+
   // A 409 counts as success only for an upload sent with a version.
   @Test
   public void testUnversionedUploadConflictFails() throws Exception {

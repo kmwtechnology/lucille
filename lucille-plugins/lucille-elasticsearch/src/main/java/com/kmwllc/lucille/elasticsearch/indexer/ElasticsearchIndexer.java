@@ -70,7 +70,10 @@ import java.util.Map;
  *   <li>routingField (String, Optional) : Document field that supplies the routing key, sent with uploads and with
  *   deletes by id. A delete document must carry the value its document was indexed with, or the delete can miss it.</li>
  *   <li>versionType (String, Optional) : Versioning type when using external versions. With External or ExternalGte,
- *   an upload carries the document's versionField value, or else its Kafka offset.</li>
+ *   an upload carries the document's versionField value, or else its Kafka offset. Offsets are only comparable within
+ *   one partition of one topic; if the partition count can change, the topic can be recreated, or idOverride maps
+ *   different documents to one destination id, set versionField, since a newer write with a lower offset is rejected
+ *   with a 409 and reported as succeeded.</li>
  *   <li>versionField (String, Optional) : Document field holding the external version. Requires
  *   versionType. With External or ExternalGte, a delete by id carries this field's value too; a delete without it
  *   is unversioned, and never uses the Kafka offset.</li>
