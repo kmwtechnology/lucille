@@ -29,11 +29,39 @@
       <artifactId>slf4j-api</artifactId>
     </dependency>
 
-    <!-- parquet -->
+    <!-- parquet. Also a CVE floor: 1.15.2's parquet-jackson bundles a relocated jackson 2.18.1 (8 high, 9
+         moderate), which only moves with parquet. Clean as of 1.18.2. -->
     <dependency>
       <groupId>org.apache.parquet</groupId>
       <artifactId>parquet-avro</artifactId>
-      <version>1.15.2</version>
+      <version>1.18.2</version>
+    </dependency>
+    <!-- CVE floor: hadoop-common pulls hadoop-shaded-guava 1.5.0, which bundles a relocated guava 33.4.8-jre
+         (GHSA-xxph-c9ww-hj94). Fixed in 1.6.0. -->
+    <dependency>
+      <groupId>org.apache.hadoop.thirdparty</groupId>
+      <artifactId>hadoop-shaded-guava</artifactId>
+      <version>1.6.0</version>
+    </dependency>
+
+    <!-- CVE floor: parquet-hadoop pulls aircompressor 2.0.2 (GHSA-vx9q-rhv9-3jvg), fixed in 2.0.3. -->
+    <dependency>
+      <groupId>io.airlift</groupId>
+      <artifactId>aircompressor</artifactId>
+      <version>2.0.3</version>
+    </dependency>
+    <!-- CVE floor: hadoop-common pulls commons-configuration2 2.10.1 (GHSA-337m-mw94-2v6g), fixed in 2.15.0. -->
+    <dependency>
+      <groupId>org.apache.commons</groupId>
+      <artifactId>commons-configuration2</artifactId>
+      <version>2.15.1</version>
+    </dependency>
+    <!-- CVE floor: hadoop-aws pulls bundle 2.35.4, which bundles a relocated Netty 4.1.126 (1 critical, ~30
+         more). Not the v1 aws-java-sdk-bundle excluded below. -->
+    <dependency>
+      <groupId>software.amazon.awssdk</groupId>
+      <artifactId>bundle</artifactId>
+      <version>${aws-sdk.version}</version>
     </dependency>
     <dependency>
       <groupId>org.apache.hadoop</groupId>
@@ -59,6 +87,12 @@
         <exclusion>
           <groupId>jakarta.ws.rs</groupId>
           <artifactId>jakarta.ws.rs-api</artifactId>
+        </exclusion>
+        <!-- Jetty, used only by Hadoop's embedded web servers (HttpServer2), which parquet reading doesn't
+             start, same as Jersey above. -->
+        <exclusion>
+          <groupId>org.eclipse.jetty</groupId>
+          <artifactId>*</artifactId>
         </exclusion>
       </exclusions>
     </dependency>
@@ -87,6 +121,20 @@
         <exclusion>
           <groupId>jakarta.ws.rs</groupId>
           <artifactId>jakarta.ws.rs-api</artifactId>
+        </exclusion>
+        <!-- Jetty via hadoop-yarn-client's websocket-client, see hadoop-common above. -->
+        <exclusion>
+          <groupId>org.eclipse.jetty</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+        <exclusion>
+          <groupId>org.eclipse.jetty.websocket</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+        <!-- jline, hadoop-yarn-client's terminal for that same container shell. -->
+        <exclusion>
+          <groupId>org.jline</groupId>
+          <artifactId>jline</artifactId>
         </exclusion>
       </exclusions>
     </dependency>
