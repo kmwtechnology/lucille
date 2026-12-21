@@ -3,6 +3,7 @@ package com.kmwllc.lucille.stage;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.IntNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.TextNode;
 import com.kmwllc.lucille.core.Document;
 import com.kmwllc.lucille.core.Stage;
@@ -465,5 +466,31 @@ public class ApplyJavaScriptTest {
     Document d3 = Document.create("d3");
     stage.processDocument(d3);
     assertEquals("EMPTY", d3.getString("processed"));
+  }
+
+  @Test
+  public void testNestedNullReadsAsNull() throws StageException {
+    Stage stage = stageWithInlineScript("""
+      doc.isNull = doc.a.b === null;
+    """);
+
+    Document d = Document.create("doc1");
+    d.setField("a", JsonNodeFactory.instance.objectNode().putNull("b"));
+    stage.processDocument(d);
+
+    assertTrue(d.getBoolean("isNull"));
+  }
+
+  @Test
+  public void testNullInArrayReadsAsNull() throws StageException {
+    Stage stage = stageWithInlineScript("""
+      doc.isNull = doc.a[1] === null;
+    """);
+
+    Document d = Document.create("doc1");
+    d.setField("a", JsonNodeFactory.instance.arrayNode().add(1).addNull());
+    stage.processDocument(d);
+
+    assertTrue(d.getBoolean("isNull"));
   }
 }
