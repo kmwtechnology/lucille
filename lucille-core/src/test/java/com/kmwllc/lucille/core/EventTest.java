@@ -369,6 +369,17 @@ public class EventTest {
     assertEquals(event, Event.fromJsonString(json));
   }
 
+  // Instant.toString() writes nine fraction digits when the clock has nanosecond precision
+  @Test
+  public void testNanosecondInstantRoundTrips() throws Exception {
+    Event event = Event.fromJsonString(
+        "{\"documentId\":\"id1\",\"runId\":\"runId1\",\"type\":\"FINISH\",\"instant\":\"2026-11-18T14:48:00.123456789Z\"}");
+
+    assertEquals(Instant.parse("2026-11-18T14:48:00.123456789Z"), event.getInstant());
+    assertTrue(event.toString().contains("\"instant\":\"2026-11-18T14:48:00.123456789Z\""));
+    assertEquals(event, Event.fromJsonString(event.toString()));
+  }
+
   // events written by an earlier version carry the instant as decimal epoch seconds
   @Test
   public void testDeserializesEpochSecondInstant() throws Exception {

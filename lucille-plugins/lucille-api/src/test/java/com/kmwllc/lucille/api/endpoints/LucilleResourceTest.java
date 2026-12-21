@@ -338,6 +338,16 @@ public class LucilleResourceTest {
   }
 
   @Test
+  public void testRunDetailsJsonKeepsNanosecondPrecision() {
+    RunDetails details = mock(RunDetails.class);
+    when(details.getStartTime()).thenReturn(Instant.parse("2026-11-18T14:48:00.123456789Z"));
+
+    JsonNode json = Jackson.newObjectMapper().valueToTree(RunDetailsResponse.from(details));
+
+    assertEquals("2026-11-18T14:48:00.123456789Z", json.get("startTime").asText());
+  }
+
+  @Test
   public void testRunDetailsJsonUnfinishedRunHasNullEndTime() {
     RunDetails details = mock(RunDetails.class);
     when(details.getStartTime()).thenReturn(Instant.parse("2026-11-18T14:48:00Z"));

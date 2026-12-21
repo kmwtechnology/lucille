@@ -43,6 +43,19 @@ describe("toEpochMs", () => {
     expect(toEpochMs("2024-01-01T00:00:00.123456Z")).toBe(Date.parse("2024-01-01T00:00:00.123Z"))
   })
 
+  // Instant.toString() writes nanoseconds on some platforms. The extra digits are cut, not rounded.
+  it("parses an ISO string with nanoseconds", () => {
+    expect(toEpochMs("2024-01-01T00:00:00.999999999Z")).toBe(Date.parse("2024-01-01T00:00:00.999Z"))
+  })
+
+  it("parses an ISO string with a UTC offset and nanoseconds", () => {
+    expect(toEpochMs("2024-01-01T01:00:00.123456789+01:00")).toBe(Date.parse("2024-01-01T00:00:00.123Z"))
+  })
+
+  it("parses an ISO string with no fraction", () => {
+    expect(toEpochMs("2024-01-01T00:00:00Z")).toBe(Date.parse("2024-01-01T00:00:00Z"))
+  })
+
   // Garbage that is not a date is NaN.
   it("returns NaN for an unparseable string", () => {
     expect(toEpochMs("not-a-date")).toBeNaN()

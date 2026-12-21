@@ -49,7 +49,8 @@ export function formatBytes(bytes: number): string {
  */
 export function toEpochMs(value: ApiInstant): number {
   if (value === null || value === undefined || value === "") return Number.NaN
-  return new Date(value).getTime()
+  // JavaScript only requires 3 fraction digits, Java writes up to 9. Cut the rest so that parsing does not depend on the browser.
+  return new Date(value.replace(/(\.\d{3})\d+/, "$1")).getTime()
 }
 
 /** Format an API instant as a locale date-time string, or a dash when absent. */
