@@ -57,6 +57,14 @@
         <artifactId>tika-parsers-standard-package</artifactId>
         <version>${tika.version}</version>
       </dependency>
+
+      <!-- CVE floor: tika-parser-pkg-module pulls junrar 7.6.0 (GHSA-h9h9-2rmf-rvhp, GHSA-89m4-43j5-vhhx),
+           fixed in 7.6.1. -->
+      <dependency>
+        <groupId>com.github.junrar</groupId>
+        <artifactId>junrar</artifactId>
+        <version>7.6.1</version>
+      </dependency>
     </dependencies>
 
     <build>
