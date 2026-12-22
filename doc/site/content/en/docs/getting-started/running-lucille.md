@@ -141,9 +141,9 @@ See the [troubleshooting guide]({{< relref "docs/operations/troubleshooting" >}}
 Lucille logs throughput and latency metrics periodically:
 
 ```
-25/10/31 13:40:21 INFO WorkerPool: 27017 docs processed. One minute rate: 1787.10 docs/sec. Mean pipeline latency: 10.63 ms/doc.
-25/10/31 13:40:22 INFO PublisherImpl: 37029 docs published. One minute rate: 3225.69 docs/sec. Waiting on 21014 docs.
-25/10/31 13:40:22 INFO Indexer: 17016 docs indexed. One minute rate: 455.07 docs/sec. Mean backend latency: 6.90 ms/doc.
+2025-10-31T13:40:21Z INFO WorkerPool: 27017 docs processed. One minute rate: 1787.10 docs/sec. Mean pipeline latency: 10.63 ms/doc.
+2025-10-31T13:40:22Z INFO PublisherImpl: 37029 docs published. One minute rate: 3225.69 docs/sec. Waiting on 21014 docs.
+2025-10-31T13:40:22Z INFO Indexer: 17016 docs indexed. One minute rate: 455.07 docs/sec. Mean backend latency: 6.90 ms/doc.
 ```
 
 ### At Completion
@@ -151,12 +151,12 @@ Lucille logs throughput and latency metrics periodically:
 At the end of every run, Lucille prints a stage-by-stage performance summary followed by a final run result:
 
 ```
-25/10/31 13:46:47 INFO Stage: Stage rename-title metrics. Docs processed: 200000. Mean latency: 0.0003 ms/doc. Children: 0. Errors: 0.
-25/10/31 13:46:47 INFO Stage: Stage add-source-tag metrics. Docs processed: 200000. Mean latency: 0.3532 ms/doc. Children: 0. Errors: 0.
-25/10/31 13:46:47 INFO Runner:
+2025-10-31T13:46:47Z INFO Stage: Stage rename-title metrics. Docs processed: 200000. Mean latency: 0.0003 ms/doc. Children: 0. Errors: 0.
+2025-10-31T13:46:47Z INFO Stage: Stage add-source-tag metrics. Docs processed: 200000. Mean latency: 0.3532 ms/doc. Children: 0. Errors: 0.
+2025-10-31T13:46:47Z INFO Runner:
 RUN SUMMARY: Success. 1/1 connectors complete. All published docs succeeded.
 connector1: complete. 200000 docs succeeded. 0 docs failed. 0 docs dropped. Time: 416.47 secs.
-25/10/31 13:46:47 INFO Runner: Run took 417.46 secs.
+2025-10-31T13:46:47Z INFO Runner: Run took 417.46 secs.
 ```
 
 ### Check Your Search Backend
