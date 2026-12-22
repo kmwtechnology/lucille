@@ -17,6 +17,25 @@ public abstract class ExtractEntitiesTest {
 
   // United States,North America
   @Test
+  public void testFetcherClassLoadsDictionaries() throws Exception {
+    // the dictionary is not on disk: only the custom fetcher can read it, and FakeFileContentFetcher returns "Test." for any path
+    String config = """
+        {
+          source = ["input1"]
+          dest = ["output"]
+          dictionaries = ["does/not/exist.dict"]
+          fetcherClass = "com.kmwllc.lucille.util.FakeFileContentFetcher"
+        }
+        """;
+    Stage stage = newStage(config);
+
+    Document doc = Document.create("doc1");
+    doc.setField("input1", "Test. is here");
+    stage.processDocument(doc);
+    assertEquals(List.of("Test."), doc.getStringList("output"));
+  }
+
+  @Test
   public void testStartOfStringBoundary() throws Exception {
     String config = """
         {

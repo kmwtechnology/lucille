@@ -9,6 +9,7 @@ import com.kmwllc.lucille.util.XMLUtils;
 import com.typesafe.config.Config;
 import java.io.IOException;
 import org.apache.commons.io.input.CloseShieldInputStream;
+import org.apache.commons.io.input.CountingInputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.UnsupportedEncodingException;
@@ -34,22 +35,24 @@ import org.xml.sax.XMLReader;
  * <ul>
  *   <li><code>xmlRootPath</code> (String): The path to the root of the XML Element(s) you want to publish Documents for. For example, in a file
  *   that contains "&lt;Company&gt;" and, inside it, multiple "&lt;Staff&gt;", each of which you want to publish a Document for, your
- *   path should be <code>/Company/Staff</code>.</li>
+ *   path should be <code>/Company/Staff</code>. XML 1.1 documents are not supported and fail the file; use XML 1.0.</li>
  *   <li><code>xmlIdPath</code> (String): The <i>absolute</i> path to the XML element you want to use as the Document ID. For example, <code>/Company/Staff/id</code>.</li>
  *   <li><code>xpathIdPath</code> (String): An xpath expression, <i>relative</i> to <code>xmlRootPath</code>, specifying the XML element
  *   or attribute that will be used to create Document IDs. This path can be a qualifier - be sure to enable <code>skipEmptyId</code>, if so!</li>
- *   <li><code>encoding</code> (String, Optional): The encoding the xml files use. Defaults to utf-8.</li>
+ *   <li><code>encoding</code> (String, Optional): The encoding the xml files use. Defaults to utf-8. A leading byte order mark is removed.</li>
  *   <li><code>xmlField</code> (String, Optional): The field that holds each element's raw XML, including its own tags. Defaults to "xml".</li>
  *   <li><code>skipEmptyId</code> (Boolean, Optional): Whether you want to skip a document when your <code>xmlIdPath</code> or <code>xpathIdPath</code>
  *   evaluates to an empty or null String. You should enable if using an <code>xpathIdPath</code> that is a qualifier. Defaults to false.</li>
  *   <li><code>maxRecordBytes</code> (Integer, Optional): The maximum number of bytes the handler may hold in memory while
  *   reading a single record at <code>xmlRootPath</code>. If exceeded, processing of the file stops with an error; documents
  *   from earlier records will already have been published. The limit is approximate, since bytes read ahead by the parser
- *   are counted too, and it also applies to any content before the first record (so a file where <code>xmlRootPath</code>
- *   never matches will hit it). No limit by default.</li>
+ *   are counted too. Only bytes read while a record is in progress count; content before, between and after records does
+ *   not, so a file where <code>xmlRootPath</code> never matches is not limited. No limit by default.</li>
  *   <li><code>allowDoctype</code> (Boolean, Optional): Whether files may contain a DOCTYPE. Even when allowed, external DTDs
  *   and external entities are never loaded. A record that uses an entity declared in the DOCTYPE is published
- *   with a DOCTYPE declaring just those entities, so it parses on its own. Defaults to false, so a file with a DOCTYPE fails to parse.</li>
+ *   with a DOCTYPE declaring just those entities, so it parses on its own. A record whose start or end tag comes from an entity
+ *   expansion (such as an entity that holds a whole record) fails the file, with records before it still published. Defaults to
+ *   false, so a file with a DOCTYPE fails to parse.</li>
  * </ul>
  *
  * <b>Note:</b> You cannot specify both an <code>xmlIdPath</code> and an <code>xpathIdPath</code>. <code>xmlIdPath</code> runs
@@ -118,28 +121,36 @@ public class XmlFileHandler extends BaseFileHandler {
       ChunkingXMLHandler xmlHandler = setUpParserReaderAndHandlerIfNeeded(publisher, pathStr);
 
       // the parser closes its input at the end of the document; shielded, so that the stream is closed only below
-      RecordingInputStream ris = new RecordingInputStream(CloseShieldInputStream.wrap(inputStream), maxRecordBytes);
+      CountingInputStream bytes = new CountingInputStream(CloseShieldInputStream.wrap(inputStream));
 
-      setEncodingAndParse(xmlHandler, ris, pathStr);
+      setEncodingAndParse(xmlHandler, bytes, pathStr);
     } finally {
       FileHandlerUtils.closeStream(inputStream, pathStr);
     }
   }
 
-  private void setEncodingAndParse(ChunkingXMLHandler xmlHandler, RecordingInputStream ris, String path) throws FileHandlerException {
-    ris.setEncoding(encoding);
-    // the reader is not closed here: it holds nothing but the stream, which processFileAndPublish closes
+  private void setEncodingAndParse(ChunkingXMLHandler xmlHandler, CountingInputStream bytes, String path)
+      throws FileHandlerException {
+    // the readers are not closed here: they hold nothing but the stream, which processFileAndPublish closes
     try {
-      InputSource xmlSource = new InputSource(new InputStreamReader(ris, encoding));
-      xmlHandler.setRis(ris);
-      xmlReader.parse(xmlSource);
+      RecordingReader recorder = new RecordingReader(new InputStreamReader(bytes, encoding), bytes, maxRecordBytes);
+      xmlHandler.setRecorder(recorder);
+      xmlReader.parse(new InputSource(recorder));
     } catch (UnsupportedEncodingException e) {
       throw new FileHandlerException(String.format("%s is not supported as an encoding. (%s)", encoding, path), e);
     } catch (SAXException | IOException e) {
-      // the parser may wrap the IOException thrown by the RecordingInputStream
-      if (ExceptionUtils.indexOfType(e, RecordingInputStream.BufferLimitExceededException.class) != -1) {
+      // the parser may wrap the IOException thrown by the RecordingReader
+      if (ExceptionUtils.indexOfType(e, RecordingReader.BufferLimitExceededException.class) != -1) {
         throw new FileHandlerException(String.format("XML record exceeds maxRecordBytes of %d bytes. (%s)", maxRecordBytes, path), e);
       }
+      ChunkingXMLHandler.UnsupportedXmlException unsupported =
+          ExceptionUtils.throwableOfType(e, ChunkingXMLHandler.UnsupportedXmlException.class);
+      if (unsupported != null) {
+        throw new FileHandlerException(String.format("%s (%s)", unsupported.getMessage(), path), e);
+      }
+      throw new FileHandlerException(String.format("Unable to parse. (%s)", path), e);
+    } catch (RuntimeException e) {
+      // a failure in the recorder or the handler must fail this file, not escape the file handler unwrapped
       throw new FileHandlerException(String.format("Unable to parse. (%s)", path), e);
     }
   }
@@ -185,6 +196,8 @@ public class XmlFileHandler extends BaseFileHandler {
       xmlHandler = new ChunkingXMLHandler();
       if (allowDoctype) {
         xmlReader.setProperty("http://xml.org/sax/properties/declaration-handler", xmlHandler);
+        // reports where entity expansions start and end, so that a record produced by one can be failed
+        xmlReader.setProperty("http://xml.org/sax/properties/lexical-handler", xmlHandler);
       }
     } catch (Exception e) {
       throw new FileHandlerException(String.format("Error setting up ChunkingXMLHandler. (%s)", path), e);

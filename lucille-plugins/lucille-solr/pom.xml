@@ -27,7 +27,7 @@
            lack DoubleGauge. Moved here from lucille-parent once Solr became the only consumer of the pin
            (elasticsearch-java, the other former consumer, now lives in lucille-elasticsearch).
            Not ${opentelemetry.version}: Solr 10's embedded test server needs the 1.56 SDK (test deps below),
-           which breaks on API 1.67. -->
+           which breaks on API 1.67. SolrIndexerIT and SolrUtilsSslIT cover this, under `mvn verify` only. -->
       <dependency>
         <groupId>io.opentelemetry</groupId>
         <artifactId>opentelemetry-api</artifactId>
@@ -37,6 +37,15 @@
         <groupId>io.opentelemetry</groupId>
         <artifactId>opentelemetry-context</artifactId>
         <version>1.56.0</version>
+      </dependency>
+      <!-- Holds sdk-common, sdk-trace and sdk-logs at 1.56 to match the SDK below. Overrides lucille-parent's
+           BOM; the two pins above are declared directly, so they still win over this import. -->
+      <dependency>
+        <groupId>io.opentelemetry</groupId>
+        <artifactId>opentelemetry-bom</artifactId>
+        <version>1.56.0</version>
+        <type>pom</type>
+        <scope>import</scope>
       </dependency>
     </dependencies>
   </dependencyManagement>

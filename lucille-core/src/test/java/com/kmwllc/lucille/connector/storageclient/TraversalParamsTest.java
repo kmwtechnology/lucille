@@ -307,4 +307,20 @@ public class TraversalParamsTest {
     assertEquals(List.of(expected), params.getPathsToSkip());
     assertTrue(params.getPathsToSkip().get(0).isAbsolute());
   }
+
+  @Test
+  public void testIsPathExcluded() {
+    TraversalParams params = paramsWithFilterOptions(Map.of("excludes", List.of("archive/.*", ".*\\.tmp"),
+        "includes", List.of(".*\\.json")));
+
+    assertTrue(params.isPathExcluded("archive/"));
+    assertTrue(params.isPathExcluded("archive/a.json"));
+    assertTrue(params.isPathExcluded("folder/a.tmp"));
+    // the whole path has to match, not just part of it
+    assertFalse(params.isPathExcluded("old/archive/"));
+    assertFalse(params.isPathExcluded("folder/a.tmp.json"));
+    // includes aren't applied, so a path they don't match isn't excluded
+    assertFalse(params.isPathExcluded("folder/a.csv"));
+    assertFalse(emptyParams().isPathExcluded("archive/"));
+  }
 }

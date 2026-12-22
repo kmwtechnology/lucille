@@ -49,7 +49,7 @@ To add just one plugin instead, put its shaded jar (`-Pshaded-plugin-jars`) on t
 ## Available Endpoints
 
 All requests are served from `localhost:8080` (or `localhost:8443` if HTTPS is enabled). When auth is enabled, every endpoint in 
-the table requires Basic Auth credentials, except the liveness and readiness probes and the Dropwizard admin port.
+the table requires Basic Auth credentials, except the liveness and readiness probes. The Dropwizard admin port (8081) is separate. It listens on `127.0.0.1` unless `bindHost` is set on the admin connector (see the "Admin port" section of the API operations docs, `doc/site/content/en/docs/operations/api.md`).
 
 | Method | Path | Description | Body |
 |--------|------|-------------|------|
@@ -87,7 +87,7 @@ Details on how can be found [here](https://www.dropwizard.io/en/stable/manual/co
 
 ### Auth Configuration
 
-Authentication is configured under the `auth` block. When `enabled: true`, every endpoint in the table above (except the Dropwizard admin port, which is separate) requires authentication.
+Authentication is configured under the `auth` block. When `enabled: true`, every endpoint in the table above (the Dropwizard admin port is separate and listens on localhost by default) requires authentication.
 
 When enabled, a request may authenticate with **either** of two schemes, interchangeably:
 
