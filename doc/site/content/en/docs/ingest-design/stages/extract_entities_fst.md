@@ -30,6 +30,7 @@ Dictionaries are CSV files read as UTF-8. Each row is `term` or `term, payload`;
 | `azure` | Object | No | Azure credentials for reading dictionaries from Azure: `connectionString`, `accountName`, `accountKey`, `maxResultsPerPage`. See [Cloud Storage Configuration]({{< relref "docs/ingest-design/connectors/file_connector#cloud-storage-configuration" >}}). |
 | `gcp` | Object | No | Google Cloud credentials for reading dictionaries from GCS: `serviceKeyPath` (required within `gcp`), `maxResultsPerPage`. See [Cloud Storage Configuration]({{< relref "docs/ingest-design/connectors/file_connector#cloud-storage-configuration" >}}). |
 | `storageClients` | Object | No | Custom StorageClients, keyed by URI scheme, for reading dictionaries from other storage systems, or in place of a built-in client. See [Custom Storage Clients]({{< relref "docs/ingest-design/connectors/file_connector#custom-storage-clients" >}}). |
+| `fetcherClass` | String | No | Class name of a custom `FileContentFetcher` used to read the dictionaries. It must have a public constructor that takes a `Config`. Default: Lucille's built-in fetcher. |
 
 ```hocon
 {

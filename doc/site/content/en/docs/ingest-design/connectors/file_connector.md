@@ -317,15 +317,15 @@ Streams an XML file and publishes one Document per element found at `xmlRootPath
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `xmlRootPath` | String | Yes | Slash-separated path from the document root to the elements to publish, e.g. `/Company/Staff`. Matched exactly against qualified element names (including any namespace prefix); this is not an XPath expression. |
+| `xmlRootPath` | String | Yes | Slash-separated path from the document root to the elements to publish, e.g. `/Company/Staff`. Matched exactly against qualified element names (including any namespace prefix); this is not an XPath expression. XML 1.1 documents are rejected, so the file fails; use XML 1.0. |
 | `xmlIdPath` | String | No | Absolute slash-separated path to the element whose text becomes the Document ID, e.g. `/Company/Staff/id`. |
 | `xpathIdPath` | String | No | XPath expression, evaluated against each element, that produces the Document ID (e.g. an attribute such as `@id`). Slower than `xmlIdPath`, but more flexible. |
 | `xmlField` | String | No | Field for the element's XML. Default: `xml`. |
-| `encoding` | String | No | Character encoding of the files. Default: `utf-8`. |
+| `encoding` | String | No | Character encoding of the files. Default: `utf-8`. A leading byte order mark is removed. |
 | `skipEmptyId` | Boolean | No | Skip an element whose ID is empty or blank. When `false`, such an element gets a random UUID as its ID. Default: `false`. |
 | `docIdPrefix` | String | No | Prefix prepended to every Document ID. |
-| `maxRecordBytes` | Integer | No | Maximum number of bytes held in memory while reading a single record. Must be positive. If exceeded, processing of the file stops with an error; records before it are still published. The limit is approximate (bytes read ahead by the parser count too) and also applies to content before the first record. No limit by default. |
-| `allowDoctype` | Boolean | No | Accept files that contain a DOCTYPE. External DTDs and external entities are never loaded, even when allowed. A record that uses an entity declared in the DOCTYPE is published with a DOCTYPE declaring just those entities, so it still parses on its own; ApplyXPath then needs its own `allowDoctype`. Default: `false`, so a file with a DOCTYPE fails to parse. |
+| `maxRecordBytes` | Integer | No | Maximum number of bytes held in memory while reading a single record. Must be positive. If exceeded, processing of the file stops with an error; records before it are still published. The limit is approximate (bytes read ahead by the parser count too). Only bytes read while a record is in progress count; content before, between and after records does not. No limit by default. |
+| `allowDoctype` | Boolean | No | Accept files that contain a DOCTYPE. External DTDs and external entities are never loaded, even when allowed. A record that uses an entity declared in the DOCTYPE is published with a DOCTYPE declaring just those entities, so it still parses on its own; ApplyXPath then needs its own `allowDoctype`. A record whose start or end tag comes from an entity expansion (for example, an entity that holds a whole record) fails the file, with records before it still published. Default: `false`, so a file with a DOCTYPE fails to parse. |
 
 Exactly one of `xmlIdPath` and `xpathIdPath` must be set. Each Document holds only its ID and `xmlField`; no source file field is added. A parse error partway through a file fails that file, but Documents already published from it are not withdrawn.
 

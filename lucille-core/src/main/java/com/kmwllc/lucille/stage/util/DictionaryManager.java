@@ -58,6 +58,9 @@ public class DictionaryManager {
    * the first instance will be returned and a second instance will not be created. Note that the config does not
    * affect the key / path used - it can only affect whether the file (particularly, if it is held on cloud storage)
    * CAN be retrieved successfully in the first place!
+   * <p>
+   * The exception is a config with a custom fetcherClass. A custom fetcher can resolve the same path to different content,
+   * so its dictionary is built on every call and is not cached or shared.
    *
    * Each Stage instance that needs to acquire a dictionary should call this method once inside start().
    * Because Stage instances will not be calling this method more than once at startup time, we use a coarse-grained
@@ -75,13 +78,20 @@ public class DictionaryManager {
    *
    */
   public static synchronized Map<String, List<String>> getDictionary(String path, boolean ignoreCase, boolean setOnly, Config config) throws StageException {
+    // A custom fetcher can resolve the same path to different content, and its config is not part of the cache key.
+    // So a dictionary that uses a custom fetcher is never shared: it is built for each stage that asks for it.
+    boolean customFetcher = config != null && config.hasPath("fetcherClass");
     String key = path + "_IGNORECASE=" + ignoreCase + "_SETONLY=" + setOnly;
-    if (dictionaries.containsKey(key)) {
+    if (!customFetcher && dictionaries.containsKey(key)) {
       return dictionaries.get(key);
     }
 
     try {
       Map<String, List<String>> dictionary = buildHashMap(path, ignoreCase, setOnly, config);
+      Map<String, List<String>> unmodifiableDictionary = Collections.unmodifiableMap(dictionary);
+      if (customFetcher) {
+        return unmodifiableDictionary;
+      }
 
       // We create an unmodifiable view of the dictionary, which is represented as a HashMap;
       // This unmodifiable Map may be shared across Stage instances running in different threads;
@@ -92,7 +102,6 @@ public class DictionaryManager {
       // Since our map is never be modified, we assume the need for synchronization does not apply.
       // Instead of returning an unmodifiable Map, we could create a ConcurrentHashMap here, but that seems to be
       // overkill given that the desired behavior is read-only.
-      Map<String, List<String>> unmodifiableDictionary = Collections.unmodifiableMap(dictionary);
       dictionaries.put(key, unmodifiableDictionary);
       return unmodifiableDictionary;
     } catch (IOException e) {

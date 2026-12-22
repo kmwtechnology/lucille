@@ -30,6 +30,7 @@ With `setOnly: true`, the stage writes a Boolean to `dest` instead of payloads: 
 | `azure` | Object | No | Azure credentials for reading the dictionary from Azure: `connectionString`, `accountName`, `accountKey`, `maxResultsPerPage`. See [Cloud Storage Configuration]({{< relref "docs/ingest-design/connectors/file_connector#cloud-storage-configuration" >}}). |
 | `gcp` | Object | No | Google Cloud credentials for reading the dictionary from GCS: `serviceKeyPath` (required within `gcp`), `maxResultsPerPage`. See [Cloud Storage Configuration]({{< relref "docs/ingest-design/connectors/file_connector#cloud-storage-configuration" >}}). |
 | `storageClients` | Object | No | Custom StorageClients, keyed by URI scheme, for reading the dictionary from other storage systems, or in place of a built-in client. See [Custom Storage Clients]({{< relref "docs/ingest-design/connectors/file_connector#custom-storage-clients" >}}). |
+| `fetcherClass` | String | No | Class name of a custom `FileContentFetcher` used to read the dictionary at `dictionaryPath`. It must have a public constructor that takes a `Config`. Default: Lucille's built-in fetcher. |
 
 ```hocon
 {
