@@ -6,7 +6,7 @@ package com.kmwllc.lucille.core;
  */
 public class ConnectorResult {
 
-  private final String name;
+  private final String connectorName;
   // true indicates success, false indicates failure
   private final boolean status;
 
@@ -23,7 +23,7 @@ public class ConnectorResult {
 
   public ConnectorResult(Connector connector, PublisherImpl publisher,
       boolean status, String errMsg, Double durationSecs) {
-    this.name = connector.getName();
+    this.connectorName = connector.getName();
     this.status = status;
     if (publisher != null) {
       this.numFailed = publisher.numFailed();
@@ -37,8 +37,8 @@ public class ConnectorResult {
     this.message = formatMessage(connector, publisher != null, status, errMsg, durationSecs);
   }
 
-  public String getName() {
-    return name;
+  public String getConnectorName() {
+    return connectorName;
   }
 
   public boolean getStatus() {

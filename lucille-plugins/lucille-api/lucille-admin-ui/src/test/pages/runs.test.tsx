@@ -19,8 +19,8 @@ describe("Runs page", () => {
             runResult: {
               status: true,
               connectorResults: [
-                { name: "c1", status: true, numSucceeded: 5, numFailed: 0, numDropped: 1 },
-                { name: "c2", status: true, numSucceeded: 3, numFailed: 2, numDropped: 4 },
+                { connectorName: "c1", status: true, numSucceeded: 5, numFailed: 0, numDropped: 1 },
+                { connectorName: "c2", status: true, numSucceeded: 3, numFailed: 2, numDropped: 4 },
               ],
               message: "",
               runId: "run-1",

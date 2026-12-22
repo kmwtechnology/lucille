@@ -74,7 +74,7 @@ public class RunResultTest {
     when(publisher.numFailed()).thenReturn(2L);
     when(publisher.numDropped()).thenReturn(5L);
     ConnectorResult result = new ConnectorResult(connector, publisher, true, null);
-    assertEquals("c1", result.getName());
+    assertEquals("c1", result.getConnectorName());
     assertEquals(8, result.getNumSucceeded());
     assertEquals(2, result.getNumFailed());
     assertEquals(5, result.getNumDropped());
