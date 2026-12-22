@@ -233,7 +233,7 @@ For full pipeline integration tests, see [Testing Pipelines]({{< relref "docs/de
 
 Several built-in stages (`ApplyFileHandlers`, `FetchFileContent`, `ExtractText`, `ExtractEntities`) need to read file content from a path stored on a document. They do this through a `FileContentFetcher` — an interface that resolves a path string to an `InputStream`. The default implementation handles local files, classpath resources, and cloud storage (S3, Azure, GCS) transparently.
 
-If you need custom path resolution logic — for example, looking up a path in a database, fetching content from a proprietary CMS API, or interpreting paths relative to a document's metadata — you can provide a custom `FileContentFetcher` implementation.
+If you need custom path resolution logic — for example, looking up a path in a database or fetching content from a proprietary CMS API — you can provide a custom `FileContentFetcher` implementation.
 
 ### How it works
 
@@ -244,13 +244,11 @@ Any stage that uses `FileContentFetcher.create(config)` supports the `fetcherCla
   class: "ApplyFileHandlers"
   filePathField: "file_path"
   fetcherClass: "com.mycompany.lucille.fetcher.CmsFetcher"
-  cmsUrl: "https://cms.example.com/api"
-  cmsToken: ${CMS_TOKEN}
   fileHandlers: { pdf: {} }
 }
 ```
 
-The entire stage config is passed to your fetcher's constructor, so you can read any additional properties you need (like `cmsUrl` and `cmsToken` above).
+The entire stage config is passed to your fetcher's constructor. The stage validates its config against its own SPEC, though, and rejects any property the SPEC does not declare. A fetcher can therefore read only the properties that the stage accepts, such as `s3` or `storageClients`. Settings your fetcher needs of its own, such as `cmsUrl`, are rejected until the stage declares them (see [Stages that support fetcherClass](#stages-that-support-fetcherclass) below).
 
 ### The interface
 
@@ -263,23 +261,13 @@ public interface FileContentFetcher {
 
   InputStream getInputStream(String path) throws IOException;
 
-  InputStream getInputStream(String path, Document doc) throws IOException;
-
   BufferedReader getReader(String path) throws IOException;
-
-  BufferedReader getReader(String path, Document doc) throws IOException;
 
   BufferedReader getReader(String path, String encoding) throws IOException;
 
-  BufferedReader getReader(String path, String encoding, Document doc) throws IOException;
-
   int countLines(String path) throws IOException;
-
-  int countLines(String path, Document doc) throws IOException;
 }
 ```
-
-The `Document`-accepting overloads allow your fetcher to make decisions based on document metadata — for example, using a field on the document to determine which storage system to query.
 
 ### Lifecycle
 
@@ -289,10 +277,11 @@ The `Document`-accepting overloads allow your fetcher to make decisions based on
 
 ### Skeleton
 
+This sample reads `cmsUrl` and `cmsToken`. A stage rejects properties its SPEC does not declare, so these settings work only with a stage whose SPEC accepts them.
+
 ```java
 package com.mycompany.lucille.fetcher;
 
-import com.kmwllc.lucille.core.Document;
 import com.kmwllc.lucille.util.FileContentFetcher;
 import com.typesafe.config.Config;
 import java.io.BufferedReader;
@@ -334,19 +323,8 @@ public class CmsFetcher implements FileContentFetcher {
   }
 
   @Override
-  public InputStream getInputStream(String path, Document doc) throws IOException {
-    // Could use doc metadata to determine the CMS tenant, version, etc.
-    return getInputStream(path);
-  }
-
-  @Override
   public BufferedReader getReader(String path) throws IOException {
     return new BufferedReader(new InputStreamReader(getInputStream(path), "utf-8"));
-  }
-
-  @Override
-  public BufferedReader getReader(String path, Document doc) throws IOException {
-    return new BufferedReader(new InputStreamReader(getInputStream(path, doc), "utf-8"));
   }
 
   @Override
@@ -355,22 +333,8 @@ public class CmsFetcher implements FileContentFetcher {
   }
 
   @Override
-  public BufferedReader getReader(String path, String encoding, Document doc) throws IOException {
-    return new BufferedReader(new InputStreamReader(getInputStream(path, doc), encoding));
-  }
-
-  @Override
   public int countLines(String path) throws IOException {
     try (BufferedReader reader = getReader(path)) {
-      int lines = 0;
-      while (reader.readLine() != null) lines++;
-      return lines;
-    }
-  }
-
-  @Override
-  public int countLines(String path, Document doc) throws IOException {
-    try (BufferedReader reader = getReader(path, doc)) {
       int lines = 0;
       while (reader.readLine() != null) lines++;
       return lines;
@@ -387,6 +351,7 @@ Any stage that calls `FileContentFetcher.create(config)` in its constructor supp
 - `FetchFileContent` — fetches raw file content into a document field
 - `ExtractText` (lucille-tika plugin) — extracts text from binary files
 - `ExtractEntities` — loads entity dictionaries from file paths
+- `DictionaryLookup` — loads its dictionary through `DictionaryManager`, which builds the fetcher from the stage's config
 
 ### What's in `config`
 

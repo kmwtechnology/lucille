@@ -12,7 +12,15 @@ Lucille publishes these images for different needs:
 | `kmwtechnology/lucille-all` | `lucille-core` **plus every component plugin** (Solr, OpenSearch, Elasticsearch, Pinecone, Weaviate, Parquet, Tika, OCR, Jlama, entity-extraction, video), **plus the Admin API and UI**. Built from the same `Dockerfile` with `--target all`. | You want everything available out of the box and are willing to accept a larger image. Lowest barrier to entry. Run with `LUCILLE_ROLE=api` to use the Admin UI with every component (see [Running the Admin API and UI](#running-the-admin-api-and-ui-lucille-all)). |
 | `kmwtechnology/lucille-slim` | `lucille-core`, the Admin API and UI, and the Solr, OpenSearch and Elasticsearch plugins. Built from the same `Dockerfile` with `--target slim`. | You want to drive and monitor Lucille over the REST Admin API or the UI, and index to Solr, OpenSearch or Elasticsearch, without the size of `lucille-all`. Starts the API by default; set `LUCILLE_ROLE=runner` to run a config file (see [Running the Admin API and UI](#running-the-admin-api-and-ui-lucille-slim-and-lucille-all)). |
 
-`lucille-all` is a large image. It is also tied to one CPU architecture: `lucille-jlama` resolves its native library to the architecture the image is **built** on (e.g. `osx-aarch_64`), so build `lucille-all` on — or cross-build it for — the architecture you will run it on, or the Jlama stage will fail to load its native code.
+`lucille-all` is a large image. The published images (`lucille`, `lucille-all` and `lucille-api`) run natively on both amd64 and arm64 (Apple Silicon), so `docker pull` picks the right one. On arm64, Jlama runs without native acceleration, because Jlama publishes no Linux arm64 native library.
+
+If you build `lucille-all` yourself, Maven picks Jlama's native library for the machine it runs on. To build a linux/arm64 image on Apple Silicon, run this first:
+
+```bash
+mvn install -DskipTests -Plinux-arm64 -Djavacpp.platform=linux-arm64 -Djavafx.platform=linux-aarch64
+```
+
+These flags resolve the linux/arm64 natives rather than the host's, so `-DskipTests` is required: the video and OCR tests would otherwise fail with `UnsatisfiedLinkError`.
 
 If you only need one or two components, the smaller `lucille` (core) image plus just those plugin jars is much leaner. See [Adding a Plugin to the Core Image](#adding-a-plugin-to-the-core-image) below.
 

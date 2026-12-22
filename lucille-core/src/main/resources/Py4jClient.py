@@ -191,3 +191,8 @@ if __name__ == "__main__":
     print(f"[Py4jClient] Started client successfully with script_name: {args.script_name}, "
           f"script_dir: {args.script_dir}, port: {args.port}, callback_port: {client.callback_port}")
     # client.stop()
+    # Returning from the __main__ function begins (but does not complete) interpreter shutdown. This means no new work
+    # is accepted, which breaks user scripts using thread pools (eg Docling). This loop keeps the main thread alive
+    # until stop() is called on the Py4JRuntime, which issues a SIGTERM to the Python process.
+    while True:
+        time.sleep(1)

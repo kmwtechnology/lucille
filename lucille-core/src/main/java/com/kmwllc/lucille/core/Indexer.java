@@ -462,6 +462,9 @@ public abstract class Indexer implements Runnable {
    * <p> If the destination applied a write but the response was lost (for example, a timeout), the write is not known to
    * have been applied and is sent again.
    *
+   * <p> An Indexer that delegates only part of a send to another sendToIndex uses
+   * {@link PendingSend#withDocuments(List)}, not {@link PendingSend#of(List)}; see there for why.
+   *
    * <p> Not called in bypass mode.
    *
    * @param send The documents to send to the destination, and which attempt this is.

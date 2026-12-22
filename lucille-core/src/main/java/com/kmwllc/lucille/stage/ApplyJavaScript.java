@@ -374,6 +374,11 @@ public class ApplyJavaScript extends Stage {
 
     // Document -> JS (JSON): convert JSON scalar node to a JS compatible Java value
     private static Object jsonNodeToJsValue(JsonNode node) {
+      // NullNode would otherwise fall through to toString() and reach JS as the string "null"
+      if (node == null || node.isNull()) {
+        return null;
+      }
+
       if (node.isBoolean()) {
         return node.booleanValue();
       }
