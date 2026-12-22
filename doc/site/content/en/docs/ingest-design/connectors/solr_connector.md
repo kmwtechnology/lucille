@@ -104,7 +104,7 @@ If you set `fl`, it must contain `*`, or the connector will not start (see `fl` 
 connectors: [
   {
     name: "solr-source"
-    class: "com.kmwllc.lucille.solr.connector.SolrConnector"
+    class: "SolrConnector"
     pipeline: "my-pipeline"
     solr {
       url: ["http://localhost:8983/solr"]
