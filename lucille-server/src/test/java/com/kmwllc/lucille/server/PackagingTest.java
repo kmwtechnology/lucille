@@ -1,4 +1,4 @@
-package com.kmwllc.lucille.slim;
+package com.kmwllc.lucille.server;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
@@ -13,9 +13,9 @@ import java.util.Map;
 import org.junit.Test;
 
 /**
- * Packaging sanity check for the lucille-slim bundle.
+ * Packaging sanity check for the lucille-server bundle.
  *
- * <p>lucille-slim puts lucille-core, the Admin API and the Solr, OpenSearch and Elasticsearch plugins on a single
+ * <p>lucille-server puts lucille-core, the Admin API and the Solr, OpenSearch and Elasticsearch plugins on a single
  * classpath. Bundling them together can break in ways that no single module's build would catch:
  * <ul>
  *   <li>Each plugin ships its own {@code META-INF/services/com.kmwllc.lucille.core.Indexer}; if these are not merged

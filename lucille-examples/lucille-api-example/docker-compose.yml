@@ -9,14 +9,14 @@ services:
     volumes:
       - output:/output
 
-  # Built from the same Dockerfile stage that release-to-docker.yml publishes as kmwtechnology/lucille-slim.
-  # Requires lucille-slim/target/lib, built with `mvn clean install -Padmin-ui` (the UI jar is part of it).
+  # Built from the same Dockerfile stage that release-to-docker.yml publishes as kmwtechnology/lucille-server.
+  # Requires lucille-server/target/lib, built with `mvn clean install -Padmin-ui` (the UI jar is part of it).
   api:
     build:
       context: ../..
       dockerfile: Dockerfile
-      target: slim
-    image: lucille-slim:api-example
+      target: server
+    image: lucille-server:api-example
     depends_on:
       output-init:
         condition: service_completed_successfully

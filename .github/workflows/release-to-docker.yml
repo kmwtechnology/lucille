@@ -1,4 +1,4 @@
-# This workflow builds Lucille and then pushes new "lucille", "lucille-slim" and "lucille-all" images to Docker Hub.
+# This workflow builds Lucille and then pushes new "lucille", "lucille-server" and "lucille-all" images to Docker Hub.
 # It is triggered on a successful run of release-to-sonatype.
 name: Release to Docker
 on:
@@ -45,14 +45,14 @@ jobs:
           distribution: temurin
           cache: maven
 
-      # -Padmin-ui adds the UI jar to the lucille-slim and lucille-all libs
+      # -Padmin-ui adds the UI jar to the lucille-server and lucille-all libs
       - name: Build with Maven (No Tests)
         run: mvn -B install --file pom.xml -DskipTests -Padmin-ui
 
       - name: Verify the admin UI jar
         run: |
           unzip -l lucille-plugins/lucille-api/lucille-admin-ui/target/lucille-admin-ui.jar | grep -q 'admin/index.html'
-          for lib in lucille-slim/target/lib lucille-all/target/lib; do
+          for lib in lucille-server/target/lib lucille-all/target/lib; do
             ls "$lib"/lucille-admin-ui-*.jar > /dev/null || { echo "$lib is missing the admin UI jar"; exit 1; }
           done
 
@@ -113,14 +113,14 @@ jobs:
             kmwtechnology/lucille-all@${{ steps.all-amd64.outputs.digest }} \
             kmwtechnology/lucille-all@${{ steps.all-arm64.outputs.digest }}
 
-      # lucille-slim image: lucille-core, the Admin API/UI and the Solr, OpenSearch and Elasticsearch plugins, assembled
-      # by lucille-slim's copy-dependencies into lucille-slim/target/lib (produced by the package build above).
-      - name: Build and push (lucille-slim)
+      # lucille-server image: lucille-core, the Admin API/UI and the Solr, OpenSearch and Elasticsearch plugins, assembled
+      # by lucille-server's copy-dependencies into lucille-server/target/lib (produced by the package build above).
+      - name: Build and push (lucille-server)
         uses: docker/build-push-action@v6
         with:
           context: .
           file: Dockerfile
-          target: slim
+          target: server
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: kmwtechnology/lucille-slim:${{ env.release }}
+          tags: kmwtechnology/lucille-server:${{ env.release }}

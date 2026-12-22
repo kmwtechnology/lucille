@@ -12,13 +12,13 @@
     <relativePath>../lucille-parent/pom.xml</relativePath>
   </parent>
 
-  <artifactId>lucille-slim</artifactId>
+  <artifactId>lucille-server</artifactId>
   <packaging>jar</packaging>
-  <name>Lucille: Slim</name>
+  <name>Lucille: Server</name>
   <description>
     Aggregator module that bundles lucille-core with the Admin API (and, with the admin-ui profile, the Admin UI) and
     the Solr, OpenSearch and Elasticsearch plugins. It produces no sources of its own as its purpose is to assemble a
-    single runtime classpath (target/lib) for the "lucille-slim" Docker image. See lucille-all for the same idea with
+    single runtime classpath (target/lib) for the "lucille-server" Docker image. See lucille-all for the same idea with
     every plugin.
 
     Each plugin jar is kept separate (not shaded together), so that per-jar
