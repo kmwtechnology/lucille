@@ -12,6 +12,10 @@
   @apply bg-teal-100 text-teal-800;
 }
 
+.warning {
+  @apply bg-amber-100 text-amber-800;
+}
+
 .failure {
   @apply bg-red-100 text-red-800;
 }

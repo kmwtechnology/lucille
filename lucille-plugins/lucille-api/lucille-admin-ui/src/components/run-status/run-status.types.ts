@@ -1,4 +1,4 @@
-export type RunTone = "running" | "success" | "failure"
+export type RunTone = "running" | "success" | "failure" | "warning"
 
 export interface RunStatus {
   label: string
