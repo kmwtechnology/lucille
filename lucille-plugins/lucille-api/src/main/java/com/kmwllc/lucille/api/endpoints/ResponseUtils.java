@@ -1,7 +1,7 @@
 package com.kmwllc.lucille.api.endpoints;
 
-import java.util.HashMap;
-import java.util.Map;
+import io.dropwizard.jersey.errors.ErrorMessage;
+import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 
 /**
@@ -17,18 +17,15 @@ public class ResponseUtils {
   private ResponseUtils() {}
 
   /**
-   * Builds a standardized JSON error response for the API.
+   * Builds the API's error response: Dropwizard's {@link ErrorMessage}, {@code {"code": 404, "message": "..."}}. This is the
+   * same shape Dropwizard's own exception mappers produce (unknown path, malformed JSON), so clients parse one format.
    *
    * @param status the HTTP response status
    * @param message the error message to include in the response
    * @return a Response object with the error details and status
    */
   public static Response buildErrorResponse(Response.Status status, String message) {
-    Map<String, Object> errorBody = new HashMap<>();
-    errorBody.put("status", status.getStatusCode());
-    errorBody.put("error", status.getReasonPhrase());
-    errorBody.put("message", message);
-
-    return Response.status(status).entity(errorBody).type("application/json").build();
+    return Response.status(status).entity(new ErrorMessage(status.getStatusCode(), message))
+        .type(MediaType.APPLICATION_JSON).build();
   }
 }

@@ -141,9 +141,9 @@ The event topic carries FINISH, FAIL, and DROP events from Workers and the Index
 
 This isolation is what makes concurrent runs possible. Worker and Indexer processes are long-running — they stay up between runs and are not restarted by the Runner. Multiple Runner invocations can be active at the same time, all served by the same Worker and Indexer pool. Documents from different runs are interleaved on the Kafka source topic; each document carries its `run_id`, and Workers and Indexers use that `run_id` to route lifecycle events to the correct per-run event topic. Each Runner only consumes its own event topic, so completion accounting stays completely separate across concurrent runs. See [Long-Running Workers and Indexers]({{< relref "docs/operations/deployment" >}}) and [Events]({{< relref "docs/architecture/components/events" >}}).
 
-**Can a WorkerIndexer consume from multiple Kafka topics at once?**
+**Can a Worker or WorkerIndexer consume from multiple Kafka topics at once?**
 
-Yes, when running in streaming mode. `WorkerIndexer` interprets `kafka.sourceTopic` as a Java regex pattern, so setting it to a pattern like `"orders_.*_source"` causes the process to consume from all matching topics simultaneously. Kafka's consumer group protocol handles partition assignment across all matched topics and rebalances automatically as new matching topics appear. Note that standalone `Worker` processes subscribe to a single exact topic name and do not support pattern matching. See [Streaming Mode]({{< relref "docs/operations/deployment" >}}).
+Yes, when running in streaming mode. Set `kafka.sourceTopicPattern` to a Java regex such as `"orders_.*_source"`, and each `Worker` or `WorkerIndexer` process consumes from all matching topics simultaneously. Kafka's consumer group protocol handles partition assignment across all matched topics and rebalances automatically as new matching topics appear. `kafka.sourceTopic` is a separate setting and is always the literal name of one topic, in which `.` is a literal dot; a regex placed there is rejected at startup. See [Streaming Mode]({{< relref "docs/operations/deployment" >}}).
 
 **Can I use Lucille in streaming mode without a Runner?**
 
@@ -201,7 +201,7 @@ Put initialization in `start()`, not in `processDocument()`. `start()` is called
 
 **Lucille is running out of memory.**
 
-Set `-Xmx` explicitly — Lucille will otherwise use all available JVM heap. In local mode, set `publisher.queueCapacity` to bound the number of in-flight documents. In distributed mode, set `publisher.maxPendingDocs`. See [Memory Sizing]({{< relref "docs/operations/deployment" >}}).
+Set `-Xmx` explicitly — Lucille will otherwise use all available JVM heap. In local mode, lower `publisher.queueCapacity` to bound the number of in-flight documents; `publisher.maxPendingDocs` is not needed there. For a `WorkerIndexer`, lower `worker.indexerQueueCapacity`. In Kafka modes with a Runner, set `publisher.maxPendingDocs` to keep the Connector from getting far ahead of the Workers. See [Backpressure and Queue Sizing]({{< relref "docs/operations/deployment/production-operations#backpressure-and-queue-sizing" >}}).
 
 **How do I report a bug or request a feature?**
 

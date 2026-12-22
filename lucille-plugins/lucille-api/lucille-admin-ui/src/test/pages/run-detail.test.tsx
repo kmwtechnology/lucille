@@ -29,8 +29,8 @@ describe("RunDetail page", () => {
         json: {
           runId: "run-42",
           configId: "cfg-1",
-          startTime: 1_700_000_000,
-          endTime: 1_700_000_030,
+          startTime: "2023-11-14T22:13:20Z",
+          endTime: "2023-11-14T22:13:50Z",
           runResult: { status: true, message: "all good", runId: "run-42" },
           runType: "FULL",
           done: true,
@@ -46,6 +46,25 @@ describe("RunDetail page", () => {
     expect(screen.getByText("all good")).toBeInTheDocument()
   })
 
+  // A sub-second run shows its fractional duration instead of rounding to 0s.
+  it("shows the duration in fractional seconds", async () => {
+    mockFetch({
+      "/v1/run/": {
+        json: {
+          runId: "run-7",
+          configId: "cfg-1",
+          startTime: "2023-11-14T22:13:20Z",
+          endTime: "2023-11-14T22:13:20.250Z",
+          runResult: { status: true, connectorResults: [], message: "ok", runId: "run-7" },
+          runType: "LOCAL",
+          done: true,
+        },
+      },
+    })
+    renderAt("run-7")
+    expect(await screen.findByText("0.250s")).toBeInTheDocument()
+  })
+
   // An in-progress run (not done, no result) shows the Running badge.
   it("shows a Running badge for an in-progress run", async () => {
     mockFetch({
@@ -53,7 +72,7 @@ describe("RunDetail page", () => {
         json: {
           runId: "run-99",
           configId: "cfg-1",
-          startTime: 1_700_000_000,
+          startTime: "2023-11-14T22:13:20Z",
           endTime: null,
           runResult: null,
           runType: null,

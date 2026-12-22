@@ -213,13 +213,13 @@ When multiple connectors feed documents into the same index, their IDs might col
 connectors: [
   {
     name: "database"
-    class: "com.kmwllc.lucille.connector.jdbc.DatabaseConnector"
+    class: "DatabaseConnector"
     docIdPrefix: "db-"
     # produces IDs like "db-1", "db-2", ...
   },
   {
     name: "files"
-    class: "com.kmwllc.lucille.connector.FileConnector"
+    class: "FileConnector"
     docIdPrefix: "file-"
     # produces IDs like "file-/path/to/doc.pdf", ...
   }

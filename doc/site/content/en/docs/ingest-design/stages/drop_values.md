@@ -22,7 +22,7 @@ Removes every value of the `source` fields that exactly matches one of `values`.
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.DropValues"
+  class: "DropValues"
   source: ["tags"]
   values: ["n/a", "unknown"]
 }

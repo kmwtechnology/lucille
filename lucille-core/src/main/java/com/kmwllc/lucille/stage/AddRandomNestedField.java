@@ -3,6 +3,7 @@ package com.kmwllc.lucille.stage;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.ConfigUtils;
 import com.kmwllc.lucille.core.Document;
 import com.kmwllc.lucille.core.Stage;
@@ -55,6 +56,7 @@ import static org.apache.commons.lang3.StringUtils.isBlank;
  *   </li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class AddRandomNestedField extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

@@ -1,6 +1,7 @@
 package com.kmwllc.lucille.stage;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.spec.SpecBuilder;
 import java.util.Iterator;
@@ -22,6 +23,7 @@ import com.typesafe.config.Config;
  *   <li>dropChildren (Boolean) : Whether you want to drop the children Documents from their parents after processing.</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class CollapseChildren extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

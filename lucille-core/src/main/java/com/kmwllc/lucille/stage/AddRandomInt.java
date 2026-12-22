@@ -1,5 +1,6 @@
 package com.kmwllc.lucille.stage;
 
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.ConfigUtils;
 import com.kmwllc.lucille.core.Document;
@@ -20,6 +21,7 @@ import java.util.concurrent.ThreadLocalRandom;
  *   <li>rangeEnd (Integer, Optional) : Integer representing the end of the range for generating random ints. Defaults to 1M (1000000).</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class AddRandomInt extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

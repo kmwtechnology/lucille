@@ -25,7 +25,9 @@ public static String getDestTopicName(String pipelineName) {
     return pipelineName + "_dest";
 }
 
-public static String getFailTopicName(String pipelineName) {
+public static String getFailTopicName(Config config, String pipelineName) {
+    // Override: kafka.failTopic
+    // Default: {pipelineName}_fail
     return pipelineName + "_fail";
 }
 
@@ -40,12 +42,12 @@ public static String getEventTopicName(Config config, String pipelineName, Strin
 |-------|---------|-----------|-----------|
 | `{pipeline}_source` | Documents waiting to be processed | Publisher | Workers |
 | `{pipeline}_dest` | Processed documents waiting to be indexed | Workers | Indexers |
-| `{pipeline}_fail` | Poison-pill documents (dead letter queue) | Workers | External monitoring |
+| `{pipeline}_fail` | Failed documents (dead letter queue) | Workers, Indexers | External monitoring |
 | `{pipeline}_event_{runId}` | Lifecycle events back to Publisher | Workers, Indexers | Publisher |
 
 The event topic is **per-run** (includes the runId) because each run needs its own isolated event stream. The source, dest, and fail topics are per-pipeline and persist across runs.
 
-The source topic name is validated to contain only safe characters (`[A-Za-z\d._-]+`) since it may be used as a regex pattern for consumer subscription.
+The default source topic name is built from the pipeline name, which is validated to contain only safe characters (`[A-Za-z\d._-]+`). A name set with `kafka.sourceTopic` is validated the same way, and for length (at most 249 characters): it is always the literal name of one topic, and `.` in it is a literal dot. A Worker or `WorkerIndexer` subscribes to it by name, unless `kafka.sourceTopicPattern` is set, in which case it subscribes by that pattern (a Java regex) instead. When both are set, the pattern must match the topic `kafka.sourceTopic` names. A Runner's publisher (`KafkaPublisherMessenger`) writes only to the named topic, and fails at startup when `kafka.sourceTopicPattern` is set and does not match that topic, since Workers and WorkerIndexers sharing its config would never read what it publishes. It also fails at startup when the topic name is invalid. A standalone Worker fails at startup when the pattern matches `{pipeline}_dest`, the topic it writes to, since it would read its own output.
 
 ## KafkaDocument: Carrying Kafka Metadata
 
@@ -253,6 +255,7 @@ The named fields appear in a nested `documentFields` object, with the same JSON 
   "documentId": "doc-123",
   "runId": "c1d9413a-8191-4f4a-92bb-0fc42b5499e3",
   "message": "SUCCEEDED",
+  "instant": "2026-11-18T14:48:00.123456Z",
   "documentFields": {
     "source": "s3://bucket/key",
     "deleted": true
@@ -295,11 +298,15 @@ See [Streaming Mode Configuration]({{< relref "docs/operations/deployment" >}}) 
 
 ## The Fail Topic (Dead Letter Queue)
 
-The fail topic (`{pipeline}_fail`) acts as a dead letter queue. Documents here can be inspected, fixed, and replayed. Documents are sent to it in three cases:
+The fail topic (`{pipeline}_fail`, or the name set with `kafka.failTopic`) acts as a dead letter queue. Documents here can be inspected, fixed, and replayed. Documents are sent to it in three cases:
 
 - A Worker sends a document whose retry count (tracked in ZooKeeper) exceeds `worker.maxRetries`.
 - With `worker.sendFailedDocsToTopic`, a Worker copies a document that fails during pipeline processing.
 - With `indexer.sendFailedDocsToTopic`, an Indexer copies a document that fails to index.
+
+Workers and Indexers resolve the topic name the same way, once at startup, so with the same config they always write to the same topic. `kafka.failTopic` must be a literal topic name (letters, digits, `.`, `_` and `-`, at most 249 characters); any other value fails at startup.
+
+A messenger for which the fail topic is enabled checks at construction that the topic exists (`KafkaUtils.requireFailTopic`, which asks the producer for the topic's partitions), so a missing topic stops a Worker or Indexer at startup instead of when its first document fails. Lucille does not create the fail topic; on a broker that auto-creates topics, the check creates it.
 
 Each send waits for the broker to acknowledge the record. See [The Fail Topic]({{< relref "docs/architecture/internals/error-handling#the-fail-topic-dead-letter-queue" >}}) for the failure metadata stamped on each document and for what happens when the fail topic can't take one.
 
@@ -317,7 +324,9 @@ All Kafka settings live under the `kafka` config prefix:
 | `kafka.maxRequestSize` | Max message size in bytes | Yes |
 | `kafka.metadataMaxAgeMs` | Metadata cache TTL | No (default: 30000) |
 | `kafka.sourceTopic` | Override source topic name | No |
+| `kafka.sourceTopicPattern` | Java regex of the source topics a Worker or `WorkerIndexer` reads, in place of `kafka.sourceTopic` | No |
 | `kafka.eventTopic` | Override event topic name | No |
+| `kafka.failTopic` | Override fail topic name, for Workers and Indexers | No (default: `{pipeline}_fail`) |
 | `kafka.eventTopicReplicationFactor` | Replication factor of the event topic Lucille creates | No (default: the broker's default) |
 | `kafka.eventTopicMinInsyncReplicas` | `min.insync.replicas` of the event topic Lucille creates | No (default: the broker's default) |
 | `kafka.events` | Enable/disable event production | No (default: true) |
@@ -326,7 +335,7 @@ All Kafka settings live under the `kafka` config prefix:
 | `kafka.event.maxValueLength` | Max length in characters of any copied string value (at least 1); fields with longer values are skipped | No (default: 1024) |
 | `kafka.documentSerializer` | Custom serializer class | No |
 | `kafka.documentDeserializer` | Custom deserializer class. It must return `KafkaDocument` instances and accept Lucille's native Document JSON, the format Workers publish to the destination topic. Extend `KafkaDocumentDeserializer` or wrap its result | No |
-| `kafka.consumerPropertiesPath` | Path to external consumer properties. Must set `enable.auto.commit=false`, and leave `max.poll.records` unset or `1` | No |
+| `kafka.consumerPropertiesPath` | Path to external consumer properties. Must set `enable.auto.commit=false`, and leave `max.poll.records` unset or `1`. `auto.offset.reset` defaults to `earliest` when the file leaves it unset | No |
 | `kafka.producerPropertiesPath` | Path to external producer properties | No |
 | `kafka.adminPropertiesPath` | Path to external admin properties | No |
 | `kafka.consumer` | Arbitrary properties for consumer | No |
@@ -399,7 +408,7 @@ kafka.producerPropertiesPath = "/path/to/producer.properties"
 kafka.adminPropertiesPath = "/path/to/admin.properties"
 ```
 
-When a property file is specified, it completely replaces the programmatic configuration (except for `CLIENT_ID_CONFIG` which is always set). In a consumer properties file, `max.poll.records` must be unset or `1`: Workers, Indexers and the Runner's event consumer handle one record per poll, so Lucille sets it to `1` when it is unset and fails at startup on any other value. The file is loaded via `FileContentFetcher` which supports local files and cloud storage (S3, Azure, GCP).
+When a property file is specified, it completely replaces the programmatic configuration (except for `CLIENT_ID_CONFIG` which is always set). In a consumer properties file, `max.poll.records` must be unset or `1`: Workers, Indexers and the Runner's event consumer handle one record per poll, so Lucille sets it to `1` when it is unset and fails at startup on any other value. Lucille also sets `auto.offset.reset` to `earliest` when the file leaves it unset, as it does without a file, so a new consumer group starts at the beginning of its topic. This applies to every consumer built from the file, the Kafka connector's included. An explicit `latest` is kept; Workers and Indexers log it as a warning. `kafka.metadataMaxAgeMs` is not applied to a properties file: set `metadata.max.age.ms` in the file. The file is loaded via `FileContentFetcher` which supports local files and cloud storage (S3, Azure, GCP).
 
 ```java
 private static Properties loadExternalProps(String filename, Config config) {

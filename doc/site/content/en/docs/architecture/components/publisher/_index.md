@@ -40,18 +40,20 @@ The internal accounting ledger is a **Bag** (multiset), not a Set. This means a 
 
 The Publisher implements backpressure to prevent a fast Connector from overwhelming the system:
 
-- **In local mode:** `publisher.queueCapacity` bounds the in-memory source and destination queues. `publish()` blocks when the queue is full.
-- **In distributed mode:** `publisher.maxPendingDocs` blocks `publish()` when too many documents are in flight (pending completion).
+- **In local mode:** `publisher.queueCapacity` bounds the in-memory source and destination queues. `publish()` blocks when the source queue is full, and a Worker blocks when the destination queue is full, which also bounds the child documents it creates. Use this setting, and leave `maxPendingDocs` unset.
+- **In Kafka modes with a Runner** (external, distributed batch, and hybrid batch): `publisher.maxPendingDocs` blocks `publish()` when too many documents are in flight (pending completion). `queueCapacity` is ignored in these modes.
 
 ```hocon
 publisher {
-  # Local mode: max docs in each queue (source and destination queues share this limit)
+  # Local mode only: max docs in each queue (source and destination queues each hold up to this many)
   queueCapacity: 10000
 
-  # Distributed mode: block the Connector when this many docs are pending
+  # Kafka modes with a Runner: block the Connector when this many docs are pending
   maxPendingDocs: 80000
 }
 ```
+
+`maxPendingDocs` is a non-strict maximum: it can be exceeded by up to the number of threads calling `publish()` at once. In streaming deployments there is no Publisher, so neither setting applies. See [Backpressure and Queue Sizing]({{< relref "docs/operations/deployment/production-operations#backpressure-and-queue-sizing" >}}) for a table covering every deployment mode, including `worker.indexerQueueCapacity` for `WorkerIndexer` processes.
 
 ## Collapsing Mode
 

@@ -6,6 +6,7 @@ import co.elastic.clients.transport.endpoints.BooleanResponse;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.Document;
 import com.kmwllc.lucille.core.Stage;
@@ -41,6 +42,7 @@ import java.util.stream.StreamSupport;
  *   <li>updateMode (String, optional) : how to merge fetched values into the document. Defaults to OVERWRITE if not specified.</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class ElasticsearchLookup extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

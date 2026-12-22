@@ -1,6 +1,7 @@
 package com.kmwllc.lucille.stage;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.ConfigUtils;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.Document;
@@ -25,6 +26,7 @@ import org.apache.commons.lang3.StringUtils;
  *   supplied, the output field will not be set to anything. Defaults to "nonalpha".</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class ExtractFirstCharacter extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

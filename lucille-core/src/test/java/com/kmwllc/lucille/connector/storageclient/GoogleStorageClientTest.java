@@ -6,6 +6,7 @@ import static com.kmwllc.lucille.connector.FileConnector.FILE_PATH;
 import static com.kmwllc.lucille.connector.FileConnector.GET_FILE_CONTENT;
 import static com.kmwllc.lucille.connector.FileConnector.GOOGLE_SERVICE_KEY;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -15,14 +16,20 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
+import com.google.cloud.storage.Blob;
 import com.google.cloud.storage.BlobId;
 import com.google.cloud.storage.BlobInfo;
 import com.google.cloud.storage.Storage;
+import com.google.cloud.storage.CopyWriter;
 import com.google.cloud.storage.Storage.BlobListOption;
+import com.google.cloud.storage.Storage.CopyRequest;
 import com.google.cloud.storage.contrib.nio.testing.LocalStorageHelper;
 import com.kmwllc.lucille.core.Document;
 import com.kmwllc.lucille.core.Publisher;
@@ -50,6 +57,7 @@ import java.util.Set;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.MockedStatic;
 
 public class GoogleStorageClientTest {
@@ -604,6 +612,23 @@ public class GoogleStorageClientTest {
     }
   }
 
+  // the Console and gsutil create "folder/" objects; the SDK reports them as regular blobs, not directories
+  @Test
+  public void testFolderPlaceholderNotPublishedOrMoved() throws Exception {
+    for (String mode : List.of("hierarchical", "flat")) {
+      String bucket = "placeholder-" + mode;
+      storage.create(BlobInfo.newBuilder(BlobId.of(bucket, "data/")).build(), new byte[0]);
+      storage.create(BlobInfo.newBuilder(BlobId.of(bucket, "data/a.txt")).build(), "a".getBytes());
+
+      Map<String, Object> connectorConfig = Map.of("fileOptions", Map.of("moveToAfterProcessing", "gs://" + bucket + "/processed/"));
+
+      assertEquals(mode, Set.of("gs://" + bucket + "/data/a.txt"), publishedFromBucket("gs://" + bucket + "/", connectorConfig, Map.of("listingMode", mode)));
+      assertNotNull(mode, storage.get(BlobId.of(bucket, "data/")));
+      assertNull(mode, storage.get(BlobId.of(bucket, "processed/data/")));
+      assertNotNull(mode, storage.get(BlobId.of(bucket, "processed/data/a.txt")));
+    }
+  }
+
   @Test
   public void testMaxDocuments() throws Exception {
     createNestedBlobs();
@@ -708,6 +733,39 @@ public class GoogleStorageClientTest {
       assertTrue(objects.containsKey(name));
       assertEquals(objects.get(name), new String(googleStorageClient.getFileContentStream(published).readAllBytes()));
     }
+  }
+
+  @Test
+  public void testMoveFileDeletesSourceOnlyAfterCopyFinishes() throws Exception {
+    Storage mockStorage = mock(Storage.class);
+    CopyWriter copyWriter = mock(CopyWriter.class);
+    when(mockStorage.copy(any(CopyRequest.class))).thenReturn(copyWriter);
+    when(copyWriter.getResult()).thenReturn(mock(Blob.class));
+
+    GoogleStorageClient googleStorageClient = new GoogleStorageClient(ConfigFactory.parseMap(Map.of(GOOGLE_SERVICE_KEY, "validPath")));
+    googleStorageClient.setStorageForTesting(mockStorage);
+    googleStorageClient.initializeForTesting();
+
+    googleStorageClient.moveFile(URI.create("gs://moves/data/a.csv"), URI.create("gs://moves/processed/"));
+
+    InOrder inOrder = inOrder(copyWriter, mockStorage);
+    inOrder.verify(copyWriter).getResult();
+    inOrder.verify(mockStorage).delete(BlobId.of("moves", "data/a.csv"));
+  }
+
+  @Test
+  public void testMoveFileKeepsSourceWhenCopyReturnsNothing() throws Exception {
+    Storage mockStorage = mock(Storage.class);
+    CopyWriter copyWriter = mock(CopyWriter.class);
+    when(mockStorage.copy(any(CopyRequest.class))).thenReturn(copyWriter);
+    when(copyWriter.getResult()).thenReturn(null);
+
+    GoogleStorageClient googleStorageClient = new GoogleStorageClient(ConfigFactory.parseMap(Map.of(GOOGLE_SERVICE_KEY, "validPath")));
+    googleStorageClient.setStorageForTesting(mockStorage);
+    googleStorageClient.initializeForTesting();
+
+    assertThrows(IOException.class, () -> googleStorageClient.moveFile(URI.create("gs://moves/data/a.csv"), URI.create("gs://moves/processed/")));
+    verify(mockStorage, never()).delete(any(BlobId.class));
   }
 
   @Test

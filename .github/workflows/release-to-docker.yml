@@ -47,7 +47,7 @@ jobs:
 
       # -Pshaded-plugin-jars builds the shaded lucille-api-plugin.jar; -Padmin-ui adds the UI jar
       - name: Build with Maven (No Tests)
-        run: mvn -B package --file pom.xml -DskipTests -Pshaded-plugin-jars -Padmin-ui
+        run: mvn -B install --file pom.xml -DskipTests -Pshaded-plugin-jars -Padmin-ui
 
       - name: Verify the admin UI jar
         run: |
@@ -63,6 +63,12 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_IMAGE_TOKEN }}
 
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
       # Both images are built from the single multi-stage Dockerfile. The default (last) stage is
       # `core`; the all-plugins image is the explicit `all` target.
       - name: Build and push (lucille-core)
@@ -71,19 +77,42 @@ jobs:
           context: .
           file: Dockerfile
           target: core
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: kmwtechnology/lucille:${{ env.release }}
 
       # lucille-all image: lucille-core + every component plugin, assembled by lucille-all's
       # copy-dependencies into lucille-all/target/lib (produced by the package build above).
-      - name: Build and push (lucille-all)
+      - name: Build and push (lucille-all amd64)
+        id: all-amd64
         uses: docker/build-push-action@v6
         with:
           context: .
           file: Dockerfile
           target: all
-          push: true
-          tags: kmwtechnology/lucille-all:${{ env.release }}
+          platforms: linux/amd64
+          outputs: type=image,name=kmwtechnology/lucille-all,push-by-digest=true,push=true
+
+      - name: Build with Maven (lucille-all arm64)
+        run: |
+          rm -rf lucille-all/target/lib
+          mvn -B package --file pom.xml -pl lucille-all -DskipTests -Padmin-ui,linux-arm64 -Djavacpp.platform=linux-arm64 -Djavafx.platform=linux-aarch64
+
+      - name: Build and push (lucille-all arm64)
+        id: all-arm64
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          target: all
+          platforms: linux/arm64
+          outputs: type=image,name=kmwtechnology/lucille-all,push-by-digest=true,push=true
+
+      - name: Tag and push (lucille-all)
+        run: |
+          docker buildx imagetools create -t kmwtechnology/lucille-all:${{ env.release }} \
+            kmwtechnology/lucille-all@${{ steps.all-amd64.outputs.digest }} \
+            kmwtechnology/lucille-all@${{ steps.all-arm64.outputs.digest }}
 
       - name: Build and push (lucille-api)
         uses: docker/build-push-action@v6
@@ -91,5 +120,6 @@ jobs:
           # needs to be run in parent dir of the API plugin to get the jars
           context: lucille-plugins/lucille-api
           file: lucille-plugins/lucille-api/Dockerfile
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: kmwtechnology/lucille-api:${{ env.release }}

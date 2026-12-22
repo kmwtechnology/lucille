@@ -25,7 +25,7 @@
         <RollingFile name="file-json" createOnDemand="true" fileName="./log/com.kmwllc.lucille-json-${sys:surefire.forkNumber:-0}.log" filePattern="./log/com.kmwllc.lucille-json-${sys:surefire.forkNumber:-0}-%i.log">
             <JsonTemplateLayout eventTemplateUri="classpath:EcsLayout.json"/>
             <Policies>
-                <SizeBasedTriggeringPolicy size="10 KB" />
+                <SizeBasedTriggeringPolicy size="10 MB" />
             </Policies>
             <DefaultRolloverStrategy max="20" />
         </RollingFile>

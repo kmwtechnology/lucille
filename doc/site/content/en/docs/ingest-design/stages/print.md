@@ -20,7 +20,7 @@ Logs documents in JSON format at INFO level and/or writes them to a file. Place 
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.Print"
+  class: "Print"
   logDocuments: false
   outputPath: "/tmp/pipeline-output.jsonl"
 }
@@ -38,7 +38,7 @@ pipelines: [{
   stages: [
     # ... your enrichment stages ...
     {
-      class: "com.kmwllc.lucille.stage.Print"
+      class: "Print"
       logDocuments: false
       outputPath: "/tmp/captured.jsonl"
       appendThreadName: false
@@ -55,7 +55,7 @@ indexer { class: "com.kmwllc.lucille.indexer.NopIndexer" }
 ```hocon
 connectors: [{
   name: replay
-  class: "com.kmwllc.lucille.connector.FileConnector"
+  class: "FileConnector"
   pipeline: replay-pipeline
   paths: ["/tmp/captured.jsonl"]
   fileHandlers: { json: { idField: "id" } }

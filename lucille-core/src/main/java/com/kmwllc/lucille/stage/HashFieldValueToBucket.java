@@ -1,6 +1,7 @@
 package com.kmwllc.lucille.stage;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.spec.SpecBuilder;
 import java.util.Iterator;
@@ -25,6 +26,7 @@ import com.typesafe.config.Config;
  *   <li>buckets (List of String, Required) : list of buckets for the hash function.</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class HashFieldValueToBucket extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

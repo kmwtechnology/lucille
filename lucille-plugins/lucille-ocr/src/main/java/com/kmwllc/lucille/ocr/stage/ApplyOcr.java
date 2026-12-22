@@ -2,6 +2,7 @@ package com.kmwllc.lucille.ocr.stage;
 
 import static org.bytedeco.leptonica.global.leptonica.pixRead;
 
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.spec.SpecBuilder;
 import java.awt.image.BufferedImage;
@@ -87,6 +88,7 @@ import com.typesafe.config.ConfigBeanFactory;
  * from page numbers to template names. If a page appears in both the static and dynamic mapping, the dynamic one takes precedence.
  * </p>
  */
+@AutoService(Stage.class)
 public class ApplyOcr extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

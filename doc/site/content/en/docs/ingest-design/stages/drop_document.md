@@ -17,7 +17,7 @@ Typically used with `conditions` to selectively drop documents:
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.DropDocument"
+  class: "DropDocument"
   conditions: [
     { fields: ["status"], values: ["deleted"] }
   ]

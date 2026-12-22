@@ -17,5 +17,5 @@ Builds a value from `formatString` by replacing each `{field}` placeholder with 
 | `updateMode` | String | No | `overwrite`, `append`, or `skip`. Default: `overwrite`. |
 
 ```hocon
-{ class: "com.kmwllc.lucille.stage.Concatenate", dest: "location", formatString: "{city}, {state}", defaultInputs: { state: "Unknown" } }
+{ class: "Concatenate", dest: "location", formatString: "{city}, {state}", defaultInputs: { state: "Unknown" } }
 ```

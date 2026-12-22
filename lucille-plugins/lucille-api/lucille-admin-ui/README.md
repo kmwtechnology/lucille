@@ -19,10 +19,21 @@ required for that.
 
 Local development needs two things running: the API, then the UI dev server.
 
+> **Default settings.** By default the API serves
+> plain HTTP on port 8080. See what changes when HTTPS is configured:
+> [What changes when you run HTTPS](../README.md#what-changes-when-you-run-https).
+>
+> `conf/api.yml` also enables authentication by default and reads the password from
+> `LUCILLE_API_PASSWORD`. The API will not start without it, and it is the password you sign in
+> with. See
+> [Auth Configuration](../README.md#auth-configuration) for how authentication is configured, including
+> how to set the password and how to disable auth.
+
 1. Start the API (any build; it does not need to include the UI). From `lucille-plugins/lucille-api`,
    after building the jar as described in the [API README](../README.md#running-the-api):
 
 ```bash
+export LUCILLE_API_PASSWORD=<password>
 java -Dconfig.file=conf/simple-config.conf -jar target/lucille-api-plugin.jar server conf/api.yml
 ```
 
@@ -47,8 +58,15 @@ locally running Lucille API (see [`vite.config.ts`](./vite.config.ts)):
 So to exercise the UI against a live backend, start the Lucille API on port `8080` first, then run
 `npm run dev`. Without the API running, pages that fetch data will show errors — that is expected.
 
-If your API runs somewhere other than `http://localhost:8080`, update the `proxy` target in
-`vite.config.ts`.
+If your API runs somewhere else, set `VITE_API_TARGET`, for example
+`API_PROXY_INSECURE=true VITE_API_TARGET=https://localhost:8443 npm run dev` for an API running HTTPS
+with a self-signed certificate. `API_PROXY_INSECURE=true` skips certificate verification, so use it for
+local development only. See [What changes when you run HTTPS](../README.md#what-changes-when-you-run-https).
+The proxy logic is in [`config/api-proxy.ts`](./config/api-proxy.ts).
+
+The defaults for both variables are in [`.env`](./.env). To change them without a shell variable, put
+your values in `.env.local` in this directory, which is git-ignored. A value set in the shell overrides
+both files.
 
 ## Check the packaged UI (optional)
 
@@ -83,6 +101,8 @@ Then open:
 ```
 http://localhost:8080/admin
 ```
+
+With `conf/https_api.yml` it is `https://localhost:8443/admin`.
 
 Because the UI and API are now the same origin, the app's `/v1` calls hit the running API directly
 (no proxy involved). Deep links and refreshes such as `http://localhost:8080/admin/configs/<id>`
@@ -127,7 +147,8 @@ npm run test:coverage # with a coverage report
 Test files live under `src/test/`, mirroring the `src/` layout they cover (for example
 `src/lib/utils.ts` is tested by `src/test/lib/utils.test.ts`), as `*.test.ts` / `*.test.tsx`.
 Shared setup is in `src/test/setup.ts`; reusable helpers (a `renderWithRouter` wrapper and a
-`fetch` mock) live in `src/test/helpers/`.
+`fetch` mock) live in `src/test/helpers/`. The dev server proxy settings are tested next to their
+code, in `config/api-proxy.test.ts`.
 
 ## Build as part of Lucille
 

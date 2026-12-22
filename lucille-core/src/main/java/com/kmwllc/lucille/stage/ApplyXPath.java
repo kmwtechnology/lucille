@@ -1,6 +1,7 @@
 package com.kmwllc.lucille.stage;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.ConfigUtils;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.Document;
@@ -39,6 +40,7 @@ import java.util.Map;
  *   entities are never loaded. Defaults to false, so XML with a DOCTYPE is not extracted from.</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class ApplyXPath extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

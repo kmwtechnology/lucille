@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.node.LongNode;
 import com.fasterxml.jackson.databind.node.NullNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.ConfigUtils;
 import com.kmwllc.lucille.connector.FileConnector;
 import com.kmwllc.lucille.core.Document;
@@ -63,6 +64,7 @@ import java.util.Set;
  *   <li>storageClients (Map, Optional) : If your javascript file is held in storage with a custom StorageClient. See FileConnector for the appropriate arguments to provide.</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class ApplyJavaScript extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()
@@ -372,6 +374,11 @@ public class ApplyJavaScript extends Stage {
 
     // Document -> JS (JSON): convert JSON scalar node to a JS compatible Java value
     private static Object jsonNodeToJsValue(JsonNode node) {
+      // NullNode would otherwise fall through to toString() and reach JS as the string "null"
+      if (node == null || node.isNull()) {
+        return null;
+      }
+
       if (node.isBoolean()) {
         return node.booleanValue();
       }

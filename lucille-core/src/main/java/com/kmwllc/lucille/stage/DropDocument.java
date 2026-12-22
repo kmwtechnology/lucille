@@ -1,5 +1,6 @@
 package com.kmwllc.lucille.stage;
 
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.ConfigUtils;
 import com.kmwllc.lucille.core.Document;
 import com.kmwllc.lucille.core.Stage;
@@ -23,6 +24,7 @@ import java.util.concurrent.ThreadLocalRandom;
  *   each document is decided independently. Defaults to 100.</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class DropDocument extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

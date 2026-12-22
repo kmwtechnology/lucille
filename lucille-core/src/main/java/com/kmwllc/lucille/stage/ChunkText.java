@@ -1,5 +1,6 @@
 package com.kmwllc.lucille.stage;
 
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.ConfigUtils;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.spec.SpecBuilder;
@@ -70,14 +71,14 @@ import org.slf4j.LoggerFactory;
  *  e.g. of paragraph chunking configuration, with a minimum size of 50 characters per chunk, followed by emitting the children
  *       documents
  *  {
- *   class: "com.kmwllc.lucille.stage.ChunkText"
+ *   class: "ChunkText"
  *   source: "text"
  *   chunkingMethod: "paragraph"
  *   preMergeMinChunkLength: 50
  *   cleanChunks: true
  *  },
  *  {
- *    class: "com.kmwllc.lucille.stage.EmitNestedChildren"
+ *    class: "EmitNestedChildren"
  *    dropParent : true # drop parent document if you do not want it to be indexed
  *  }
  *
@@ -92,6 +93,7 @@ import org.slf4j.LoggerFactory;
  *  }
  */
 
+@AutoService(Stage.class)
 public class ChunkText extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

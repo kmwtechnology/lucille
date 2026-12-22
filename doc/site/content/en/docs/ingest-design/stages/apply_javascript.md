@@ -29,5 +29,5 @@ Field access through `doc`:
 Any error thrown by the script fails the document.
 
 ```hocon
-{ class: "com.kmwllc.lucille.stage.ApplyJavaScript", script: "doc.title = doc.title.toUpperCase();" }
+{ class: "ApplyJavaScript", script: "doc.title = doc.title.toUpperCase();" }
 ```

@@ -1,17 +1,10 @@
 import { type ClassValue, clsx } from "clsx"
 import { twMerge } from "tailwind-merge"
 
-export type ApiInstant = string | number | null | undefined
+export type ApiInstant = string | null | undefined
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
-}
-
-const MAX_ERROR_MESSAGE_LENGTH = 300
-
-function truncate(text: string): string {
-  if (text.length <= MAX_ERROR_MESSAGE_LENGTH) return text
-  return `${text.slice(0, MAX_ERROR_MESSAGE_LENGTH - 1)}…`
 }
 
 function tryParseJson(text: string): { ok: true; value: unknown } | { ok: false } {
@@ -31,10 +24,10 @@ export async function errorMessageFrom(res: Response): Promise<string> {
   const parsed = tryParseJson(body)
   if (parsed.ok) {
     const message = (parsed.value as Record<string, unknown> | null)?.message
-    return typeof message === "string" ? truncate(message) : statusLine
+    return typeof message === "string" ? message : statusLine
   }
 
-  return truncate(body)
+  return body
 }
 
 export function formatBytes(bytes: number): string {
@@ -49,10 +42,8 @@ export function formatBytes(bytes: number): string {
  */
 export function toEpochMs(value: ApiInstant): number {
   if (value === null || value === undefined || value === "") return Number.NaN
-  if (typeof value === "number") return value * 1000
-  const asNumber = Number(value)
-  if (!Number.isNaN(asNumber) && value.trim() !== "") return asNumber * 1000
-  return new Date(value).getTime()
+  // JavaScript only requires 3 fraction digits, Java writes up to 9. Cut the rest so that parsing does not depend on the browser.
+  return new Date(value.replace(/(\.\d{3})\d+/, "$1")).getTime()
 }
 
 /** Format an API instant as a locale date-time string, or a dash when absent. */
@@ -62,6 +53,7 @@ export function formatInstant(value: ApiInstant): string {
   return new Date(ms).toLocaleString()
 }
 
+/** Format the time between two API instants as hours, minutes and fractional seconds */
 export function formatDuration(
   start: ApiInstant,
   end: ApiInstant,
@@ -70,12 +62,11 @@ export function formatDuration(
   const startMs = toEpochMs(start)
   const endMs = end === null || end === undefined || end === "" ? Date.now() : toEpochMs(end)
   if (Number.isNaN(startMs) || Number.isNaN(endMs)) return "—"
-
-  const totalSeconds = Math.max(0, Math.round((endMs - startMs) / 1000))
-  if (totalSeconds < 60) return `${totalSeconds}s`
-  const minutes = Math.floor(totalSeconds / 60)
-  const seconds = totalSeconds % 60
-  if (minutes < 60) return `${minutes}m ${seconds}s`
-  const hours = Math.floor(minutes / 60)
-  return `${hours}h ${minutes % 60}m`
+  const totalMs = Math.max(0, Math.round(endMs - startMs))
+  const hours = Math.floor(totalMs / 3_600_000)
+  const minutes = Math.floor((totalMs % 3_600_000) / 60_000)
+  const seconds = ((totalMs % 60_000) / 1000).toFixed(3)
+  if (hours > 0) return `${hours}h ${minutes}m ${seconds}s`
+  if (minutes > 0) return `${minutes}m ${seconds}s`
+  return `${seconds}s`
 }

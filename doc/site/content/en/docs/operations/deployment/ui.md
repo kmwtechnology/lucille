@@ -7,7 +7,7 @@ description: Running the Lucille Admin UI, which the Lucille REST API serves at 
 
 ## Admin UI
 
-The Lucille Admin UI is a browser console for the [Lucille REST API]({{< relref "docs/operations/api" >}}). It ships as its own JAR, `lucille-admin-ui.jar`, and runs inside the API process. When that JAR is on the API's classpath, the API serves the UI at `http://<api-host>:8080/admin`. There is no separate server to start.
+The Lucille Admin UI is a browser console for the [Lucille REST API]({{< relref "docs/operations/api" >}}). It ships as its own JAR, `lucille-admin-ui.jar`, and runs inside the API process. When that JAR is on the API's classpath, the API serves the UI at `http://<api-host>:8080/admin` (`https://<api-host>:8443/admin` with an HTTPS connector, see [What changes when you run HTTPS](https://github.com/kmwtechnology/lucille/blob/main/lucille-plugins/lucille-api/README.md#what-changes-when-you-run-https)). There is no separate server to start.
 
 > **The API is a prerequisite:** The Admin UI has no backend of its own. Every page reads from or writes to the API's `/v1` endpoints. The UI is only available while the API that serves it is running.
 

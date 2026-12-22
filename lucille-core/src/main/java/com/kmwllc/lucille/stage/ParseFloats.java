@@ -2,6 +2,7 @@ package com.kmwllc.lucille.stage;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.ConfigUtils;
 import com.kmwllc.lucille.core.Document;
@@ -24,6 +25,7 @@ import org.slf4j.LoggerFactory;
  *   <li>dest (String, optional) : the name of the document field into which to write the floats.</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class ParseFloats extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

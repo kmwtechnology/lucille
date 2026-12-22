@@ -1,7 +1,7 @@
 {
   "connectors": [
     {
-      "class": "com.kmwllc.lucille.connector.SequenceConnector",
+      "class": "SequenceConnector",
       "name": "sequence_connector",
       "pipeline": "simple_pipeline",
       "numDocs": 500,
@@ -13,38 +13,38 @@
       "name": "simple_pipeline",
       "stages": [
         {
-          "class": "com.kmwllc.lucille.stage.SetStaticValues",
+          "class": "SetStaticValues",
           "staticValues": {
             "run": "b",
             "scratch": "to be deleted"
           }
         },
         {
-          "class": "com.kmwllc.lucille.stage.CopyFields",
+          "class": "CopyFields",
           "fieldMapping": {
             "id": "num"
           }
         },
         {
-          "class": "com.kmwllc.lucille.stage.ReplacePatterns",
+          "class": "ReplacePatterns",
           "source": ["num"],
           "dest": ["num"],
           "regex": ["^[a-z]+-"],
           "replacement": ""
         },
         {
-          "class": "com.kmwllc.lucille.stage.Concatenate",
+          "class": "Concatenate",
           "dest": "label",
           "formatString": "{run}:{id}"
         },
         {
-          "class": "com.kmwllc.lucille.stage.RenameFields",
+          "class": "RenameFields",
           "fieldMapping": {
             "label": "run_label"
           }
         },
         {
-          "class": "com.kmwllc.lucille.stage.DeleteFields",
+          "class": "DeleteFields",
           "fields": ["scratch"]
         }
       ]

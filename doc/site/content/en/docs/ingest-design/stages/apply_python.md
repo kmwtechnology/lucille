@@ -73,7 +73,7 @@ The script is read once at startup and run once per document. Each document gets
 ```hocon
 {
  name: "ApplyPython-Example"
- class: "com.kmwllc.lucille.stage.ApplyPython"
+ class: "ApplyPython"
 
  # Specify exactly one of scriptPath or script; setting both fails at startup.
  # scriptPath: "/path/to/my_script.py"

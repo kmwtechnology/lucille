@@ -29,6 +29,7 @@ public class KafkaPublisherMessenger implements PublisherMessenger {
   private Consumer<String, String> eventConsumer;
   private String runId;
   private String pipelineName;
+  private String sourceTopic;
 
   public KafkaPublisherMessenger(Config config) {
     this.config = config;
@@ -41,6 +42,11 @@ public class KafkaPublisherMessenger implements PublisherMessenger {
     }
     this.runId = runId;
     this.pipelineName = pipelineName;
+
+    // before anything is created: an invalid topic name would otherwise only be found by the first send, and a pattern
+    // that misses the published topic would leave the run waiting on Workers or WorkerIndexers that never read it
+    this.sourceTopic = KafkaUtils.getSourceTopicName(pipelineName, config);
+    KafkaUtils.requireSourceTopicPatternMatchesPublishedTopic(pipelineName, config);
 
     // create event topic explicitly with one partition
     try {
@@ -78,7 +84,7 @@ public class KafkaPublisherMessenger implements PublisherMessenger {
   public void sendForProcessing(Document document) throws MessengerException {
     checkException();
     kafkaProducer.send(
-        new ProducerRecord<>(KafkaUtils.getSourceTopicName(pipelineName, config), document.getId(), document),
+        new ProducerRecord<>(sourceTopic, document.getId(), document),
         (metadata, exception) -> {
           if (exception != null) {
             log.error("Kafka send failed for document: {}", document.getId(), exception);

@@ -2,6 +2,7 @@ package com.kmwllc.lucille.stage;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.ConfigUtils;
 import com.kmwllc.lucille.core.Document;
@@ -39,6 +40,7 @@ import java.util.concurrent.ThreadLocalRandom;
  * </ul>
  * <p> <b>Note:</b> <code>concatenate</code> and <code>outputObjects</code> cannot both be <code>true</code> in your Config.
  */
+@AutoService(Stage.class)
 public class AddRandomString extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

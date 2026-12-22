@@ -1,6 +1,9 @@
 package com.kmwllc.lucille.api.endpoints;
 
 import static org.junit.Assert.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
@@ -10,7 +13,9 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.kmwllc.lucille.api.objects.RunRequest;
+import com.kmwllc.lucille.core.ConfigConflictException;
 import io.dropwizard.jackson.Jackson;
+import io.dropwizard.jersey.errors.ErrorMessage;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.Response.Status;
 import com.typesafe.config.Config;
@@ -18,6 +23,7 @@ import com.typesafe.config.ConfigFactory;
 import com.kmwllc.lucille.core.CreateConfigResult;
 import java.io.File;
 import java.net.URL;
+import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +35,7 @@ import com.kmwllc.lucille.api.objects.RunDetailsResponse;
 import com.kmwllc.lucille.core.Connector;
 import com.kmwllc.lucille.core.ConnectorResult;
 import com.kmwllc.lucille.core.RunDetails;
+import com.kmwllc.lucille.core.PublisherImpl;
 import com.kmwllc.lucille.core.RunResult;
 import com.kmwllc.lucille.core.RunnerManager;
 
@@ -95,8 +102,8 @@ public class LucilleResourceTest {
   public void testCreateConfig_InvalidConfigRejected() {
     // RUN-06: the config is validated once, when it is created, and an invalid one is refused rather than stored
     Response response = lucilleResource.createConfig("pipeline = \"testPipeline\"");
-    assertEquals(Status.BAD_REQUEST.getStatusCode(), response.getStatus());
-    assertTrue(String.valueOf(response.getEntity()), String.valueOf(response.getEntity()).contains("connectors"));
+    assertErrorBody(response, Status.BAD_REQUEST);
+    assertTrue(errorMessage(response), errorMessage(response).contains("connectors"));
   }
 
   @Test
@@ -135,6 +142,7 @@ public class LucilleResourceTest {
     for (String configBody : configBodies) {
       Response response = lucilleResource.createConfig(configBody + validBody);
       assertEquals(configBody, Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+      assertErrorBody(response, Status.BAD_REQUEST);
     }
   }
 
@@ -167,12 +175,9 @@ public class LucilleResourceTest {
     // to prevent race conditions causing a failure here.
     Response runResponse1 = preventConcurrentResource.startRun(runRequest);
     assertEquals(Response.Status.OK.getStatusCode(), runResponse1.getStatus());
-
     Response runResponse2 = preventConcurrentResource.startRun(runRequest);
-    assertEquals(Status.BAD_REQUEST.getStatusCode(), runResponse2.getStatus());
-
-    String errorMessage = ((Map<String, String>) runResponse2.getEntity()).get("message");
-    assertTrue(errorMessage.contains("is locked, in use by run"));
+    assertErrorBody(runResponse2, Status.CONFLICT);
+    assertTrue(errorMessage(runResponse2).contains("is locked, in use by run"));
   }
 
   @Test
@@ -181,7 +186,66 @@ public class LucilleResourceTest {
     RunRequest runRequest = new RunRequest();
     runRequest.setConfigId("invalid-config-id");
     Response response = lucilleResource.startRun(runRequest);
-    assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+    assertErrorBody(response, Status.NOT_FOUND);
+  }
+
+  @Test
+  public void testStartRun_MissingBodyOrConfigId() {
+    assertErrorBody(lucilleResource.startRun(null), Status.BAD_REQUEST);
+    assertErrorBody(lucilleResource.startRun(new RunRequest()), Status.BAD_REQUEST);
+    RunRequest blank = new RunRequest();
+    blank.setConfigId("  ");
+    assertErrorBody(lucilleResource.startRun(blank), Status.BAD_REQUEST);
+  }
+
+  @Test
+  public void testStartRun_UnexpectedFailureIs500() throws Exception {
+    RunnerManager mockManager = mock(RunnerManager.class);
+    when(mockManager.runWithConfig(anyString(), anyString(), anyBoolean())).thenThrow(new RuntimeException("boom"));
+    RunRequest runRequest = new RunRequest();
+    runRequest.setConfigId("any");
+    Response response = new LucilleResource(mockManager).startRun(runRequest);
+    assertErrorBody(response, Status.INTERNAL_SERVER_ERROR);
+    // the internal message is logged, not returned
+    assertFalse(errorMessage(response).contains("boom"));
+  }
+
+  @Test
+  public void testGetConfig_UnexpectedFailureIs500() {
+    RunnerManager mockManager = mock(RunnerManager.class);
+    when(mockManager.getConfig(anyString())).thenThrow(new RuntimeException("boom"));
+    Response response = new LucilleResource(mockManager).getConfig("any");
+    assertErrorBody(response, Status.INTERNAL_SERVER_ERROR);
+    // the internal message is logged, not returned
+    assertFalse(errorMessage(response).contains("boom"));
+  }
+
+  @Test
+  public void testCreateConfig_AtCapacityIs409() throws Exception {
+    RunnerManager mockManager = mock(RunnerManager.class);
+    when(mockManager.createConfig(any())).thenThrow(new ConfigConflictException("RunnerManager has reached capacity"));
+    assertErrorBody(new LucilleResource(mockManager).createConfig(MINIMAL_HOCON), Status.CONFLICT);
+  }
+
+  @Test
+  public void testCreateConfig_UnparseableIs400() {
+    assertErrorBody(lucilleResource.createConfig("{ not valid"), Status.BAD_REQUEST);
+  }
+
+  // every error response is Dropwizard's ErrorMessage: {"code", "message"}, with code equal to the HTTP status
+  private static void assertErrorBody(Response response, Status expected) {
+    assertEquals(expected.getStatusCode(), response.getStatus());
+    assertEquals("application/json", response.getMediaType().toString());
+    assertTrue(response.getEntity() instanceof ErrorMessage);
+    ErrorMessage body = (ErrorMessage) response.getEntity();
+    assertEquals(expected.getStatusCode(), body.getCode().intValue());
+    assertNotNull(body.getMessage());
+    JsonNode json = Jackson.newObjectMapper().valueToTree(body);
+    assertEquals(Set.of("code", "message"), Set.copyOf(json.properties().stream().map(Map.Entry::getKey).toList()));
+  }
+
+  private static String errorMessage(Response response) {
+    return ((ErrorMessage) response.getEntity()).getMessage();
   }
 
   @Test
@@ -227,10 +291,11 @@ public class LucilleResourceTest {
     // a run whose connector had failing documents, so that hasFailingDocs() is true
     Connector connector = mock(Connector.class);
     when(connector.getName()).thenReturn("connector1");
-    ConnectorResult connectorResult = mock(ConnectorResult.class);
-    when(connectorResult.getStatus()).thenReturn(true);
-    when(connectorResult.hasFailingDocs()).thenReturn(true);
-    when(connectorResult.hasDocs()).thenReturn(true);
+    PublisherImpl publisher = mock(PublisherImpl.class);
+    when(publisher.numSucceeded()).thenReturn(7L);
+    when(publisher.numFailed()).thenReturn(2L);
+    when(publisher.numDropped()).thenReturn(1L);
+    ConnectorResult connectorResult = new ConnectorResult(connector, publisher, true, null);
     RunResult runResult = new RunResult(true, List.of(connector), List.of(connectorResult), "run1");
     assertTrue(runResult.hasFailingDocs());
 
@@ -244,11 +309,58 @@ public class LucilleResourceTest {
     JsonNode json = Jackson.newObjectMapper().valueToTree(RunDetailsResponse.from(details));
     Set<String> fields = new HashSet<>();
     json.get("runResult").fieldNames().forEachRemaining(fields::add);
-    assertEquals(Set.of("runId", "status", "hasFailingDocs", "message", "history"), fields);
+    assertEquals(Set.of("runId", "status", "hasFailingDocs", "connectorResults", "message", "history"), fields);
     assertEquals("run1", json.get("runResult").get("runId").asText());
     assertTrue(json.get("runResult").get("status").asBoolean());
     assertTrue(json.get("runResult").get("hasFailingDocs").asBoolean());
+    JsonNode connectorJson = json.get("runResult").get("connectorResults").get(0);
+    assertEquals(Set.of("name", "status", "numSucceeded", "numFailed", "numDropped"), fieldNames(connectorJson));
+    assertEquals("connector1", connectorJson.get("name").asText());
+    assertTrue(connectorJson.get("status").asBoolean());
+    assertEquals(7, connectorJson.get("numSucceeded").asLong());
+    assertEquals(2, connectorJson.get("numFailed").asLong());
+    assertEquals(1, connectorJson.get("numDropped").asLong());
     assertTrue(json.get("runResult").get("message").asText().contains("Partial success."));
+  }
+
+  @Test
+  public void testRunDetailsJsonTimesAreIso8601() {
+    RunDetails details = mock(RunDetails.class);
+    when(details.getStartTime()).thenReturn(Instant.parse("2026-11-18T14:48:00.123456Z"));
+    when(details.getEndTime()).thenReturn(Instant.parse("2026-11-18T15:48:00Z"));
+
+    JsonNode json = Jackson.newObjectMapper().valueToTree(RunDetailsResponse.from(details));
+
+    assertTrue(json.get("startTime").isTextual());
+    assertEquals("2026-11-18T14:48:00.123456Z", json.get("startTime").asText());
+    assertTrue(json.get("endTime").isTextual());
+    assertEquals("2026-11-18T15:48:00Z", json.get("endTime").asText());
+  }
+
+  @Test
+  public void testRunDetailsJsonKeepsNanosecondPrecision() {
+    RunDetails details = mock(RunDetails.class);
+    when(details.getStartTime()).thenReturn(Instant.parse("2026-11-18T14:48:00.123456789Z"));
+
+    JsonNode json = Jackson.newObjectMapper().valueToTree(RunDetailsResponse.from(details));
+
+    assertEquals("2026-11-18T14:48:00.123456789Z", json.get("startTime").asText());
+  }
+
+  @Test
+  public void testRunDetailsJsonUnfinishedRunHasNullEndTime() {
+    RunDetails details = mock(RunDetails.class);
+    when(details.getStartTime()).thenReturn(Instant.parse("2026-11-18T14:48:00Z"));
+
+    JsonNode json = Jackson.newObjectMapper().valueToTree(RunDetailsResponse.from(details));
+
+    assertTrue(json.get("endTime").isNull());
+  }
+
+  private static Set<String> fieldNames(JsonNode node) {
+    Set<String> fields = new HashSet<>();
+    node.fieldNames().forEachRemaining(fields::add);
+    return fields;
   }
 
   @Test
@@ -276,7 +388,7 @@ public class LucilleResourceTest {
   @Test
   public void testGetRunById_NotFound() {
     Response response = lucilleResource.getRunById("non-existent-run-id");
-    assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus());
+    assertErrorBody(response, Status.NOT_FOUND);
   }
 
   @Test

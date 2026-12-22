@@ -30,7 +30,7 @@ Connectors read data from a source and emit it as a sequence of individual Docum
 connectors: [
   {
     name: "my-connector"
-    class: "com.kmwllc.lucille.connector.FileConnector"
+    class: "FileConnector"
     pipeline: "my-pipeline"
     paths: ["/data/files"]
   }
@@ -50,12 +50,20 @@ pipelines: [
   {
     name: "my-pipeline"
     stages: [
-      { class: "com.kmwllc.lucille.stage.RenameFields", fieldMapping: { old_name: new_name } }
-      { class: "com.kmwllc.lucille.stage.TrimWhitespace", fields: ["title", "description"] }
+      { class: "RenameFields", fieldMapping: { old_name: new_name } }
+      { class: "TrimWhitespace", fields: ["title", "description"] }
     ]
   }
 ]
 ```
+
+A connector's or stage's `class` is usually its simple class name, as in these examples, and must match it exactly, including case. The fully qualified name works too:
+
+```hocon
+{ class: "com.kmwllc.lucille.stage.RenameFields", fieldMapping: { old_name: new_name } }
+```
+
+Use the fully qualified name for a component of your own that isn't registered (see [Developing Stages]({{< relref "docs/developer-guide/developing-stages#registering-a-stage" >}})), or when two components on the classpath share a simple name.
 
 See [Stages]({{< relref "docs/ingest-design/stages" >}}) for the full catalogue of available stages and their parameters.
 
@@ -87,10 +95,10 @@ In addition to the three required elements, you can configure other parts of a L
 
 | Block | Key Settings | Notes |
 |---|---|---|
-| `worker` | `threads`, `maxRetries`, `exitOnTimeout`, `maxProcessingSecs`, `enableHeartbeat`, `sendFailedDocsToTopic` | Per-thread pipeline isolation. With `exitOnTimeout`, a worker that has not polled for `maxProcessingSecs` is interrupted and reported as failed: a Runner fails the run, and a standalone worker process exits non-zero. `maxRetries` applies only to Kafka workers. |
-| `publisher` | `queueCapacity`, `maxPendingDocs` | Backpressure control. `queueCapacity` for local mode; `maxPendingDocs` for distributed. |
+| `worker` | `threads`, `maxRetries`, `exitOnTimeout`, `maxProcessingSecs`, `enableHeartbeat`, `sendFailedDocsToTopic`, `indexerQueueCapacity` | Per-thread pipeline isolation. With `exitOnTimeout`, a worker that has not polled for `maxProcessingSecs` is interrupted and reported as failed: a Runner fails the run, and a standalone worker process exits non-zero. `maxRetries` applies only to Kafka workers. `exitOnTimeout`, `maxProcessingSecs` and `enableHeartbeat` have no effect in a WorkerIndexer. `indexerQueueCapacity` applies only to a WorkerIndexer: it sizes each worker thread's in-memory queue to its Indexer (default 10,000). |
+| `publisher` | `queueCapacity`, `maxPendingDocs` | Backpressure control. `queueCapacity` for local mode, where it is always in effect (default 10,000); leave `maxPendingDocs` unset there. `maxPendingDocs` for Kafka modes with a Runner, where `queueCapacity` is ignored. See [Backpressure and Queue Sizing]({{< relref "docs/operations/deployment/production-operations#backpressure-and-queue-sizing" >}}). |
 | `runner` | `metricsLoggingLevel`, `connectorTimeoutMs` | `connectorTimeoutMs` defaults to 24 hours. |
-| `kafka` | `bootstrapServers`, `consumerGroupId`, `maxPollIntervalMs`, `maxRequestSize`, `events`, `sourceTopic`, `eventTopic`, security properties | Required when running in distributed or external mode. See [Deployment]({{< relref "docs/operations/deployment" >}}). |
+| `kafka` | `bootstrapServers`, `consumerGroupId`, `maxPollIntervalMs`, `maxRequestSize`, `events`, `sourceTopic`, `sourceTopicPattern`, `eventTopic`, security properties | Required when running in distributed or external mode. See [Deployment]({{< relref "docs/operations/deployment" >}}). |
 | `zookeeper` | `connectString` | Required only when `worker.maxRetries` is set. |
 | `log` | `intervalSecs` | Controls how often Workers, Publisher, and Indexer log status updates, in seconds. Default: 30. |
 

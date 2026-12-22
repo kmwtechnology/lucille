@@ -378,6 +378,14 @@ public class WorkerTest {
     assertNull(worker.getThrowable());
   }
 
+  @Test
+  public void testNegativeMaxRetriesFailsAtStartup() {
+    Config config = ConfigFactory.parseString("worker.maxRetries: -1").withFallback(PIPELINES);
+    IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> new Worker(config, new TestMessenger(), "run1", "nop", "metrics"));
+    assertEquals("worker.maxRetries must be 0 or greater, but was -1", e.getMessage());
+  }
+
   // ---------------------------------------------------------------------------------------------------------------
   // worker.retryCounter.class (LC-977)
 

@@ -120,7 +120,7 @@ Because the output is JSONL, you can re-ingest failed documents by pointing a `F
 ```hocon
 connectors: [{
   name: "replay-failed"
-  class: "com.kmwllc.lucille.connector.FileConnector"
+  class: "FileConnector"
   paths: ["file:///path/to/log/failed-documents.jsonl"]
   fileHandlers: {
     jsonl {
@@ -147,6 +147,8 @@ When storing logs as JSON (ECS layout), these appear as top-level fields in each
 Lucille can store logs in a file as plain text or as JSON objects. When storing logs as JSON, each line will be a JSON object representing
 a log statement in accordance with the `EcsLayout`. By modifying the `log4j2.xml`, you can control which Loggers are enabled/disabled,
 where their logs get stored, and what level of logs you want to process.
+The plain-text `file` appender writes `log/com.kmwllc.lucille.log` and the JSON `file-json` appender writes
+`log/com.kmwllc.lucille-json.log`; each rolls over at 10 MB and keeps 20 files.
 
 ## Logstash & OpenSearch
 If you store your logs as JSON, you can easily run Logstash on the file(s), allowing you to index them into a Search Engine of your

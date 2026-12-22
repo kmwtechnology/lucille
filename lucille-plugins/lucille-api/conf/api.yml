@@ -2,6 +2,12 @@
 # to in prod. https://www.dropwizard.io/en/stable/manual/configuration.html#man-configuration
 server:
   type: default
+  # The admin servlet (metrics, thread dumps, health checks, tasks such as gc) has no authentication.
+  # Keep it on localhost. Set bindHost to another address only if the port is otherwise protected.
+  adminConnectors:
+    - type: http
+      port: 8081
+      bindHost: 127.0.0.1
   requestLog:
     type: external
 logging:

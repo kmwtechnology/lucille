@@ -145,8 +145,11 @@ public class ExampleIndexer extends Indexer {
 | `attempt()` | This attempt's number, starting at 1. |
 | `isFinal()` | `true` when no retry can follow this attempt, whatever its outcome. Always `true` when `indexer.maxRetries` is not set. |
 | `PendingSend.of(documents)` | A send made once, with no retry (`attempt()` is 1, `isFinal()` is `true`). Use it to call `sendToIndex()` directly in a test. |
+| `withDocuments(subset)` | A copy holding only the given documents, with the same `attempt()` and `isFinal()`. |
 
 Most indexers only read `send.documents()`. The base class creates a new `PendingSend` for each attempt, and more members may be added to it in later releases without changing your indexer.
+
+To pass only part of a send to another `sendToIndex()`, use `send.withDocuments(subset)` rather than `PendingSend.of(subset)`, which always says that no retry can follow. Documents you leave out count as applied unless you report a failure for them, or the call throws and you let the exception through.
 
 **The contract.** `sendToIndex()` sends the documents in `send.documents()` and returns one `IndexerFailure` for each of them that was not applied.
 

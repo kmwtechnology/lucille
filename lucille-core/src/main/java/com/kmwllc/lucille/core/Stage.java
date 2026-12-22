@@ -382,12 +382,14 @@ public abstract class Stage {
   }
 
   /**
-   * Construct a Stage from a config that includes a class property.
+   * Construct a Stage from a config that includes a class property. The class is a fully qualified class name, or
+   * the exact simple name of a Stage registered on the classpath, such as {@code ExtractEntities}. See
+   * {@link ComponentRegistry#resolve(String, Class)}.
    *
    * @throws StageException if the class cannot be found or instantiated, or its constructor throws a StageException
    *     or another checked exception
-   * @throws IllegalArgumentException if the config is null, names no class or names a class that is not a Stage, or
-   *     if the Stage's constructor rejects the config
+   * @throws IllegalArgumentException if the config is null, names no class or names a class that is not a Stage, if
+   *     a simple name matches more than one registered Stage, or if the Stage's constructor rejects the config
    */
   public static Stage fromConfig(Config config) throws StageException {
     if (config == null) {
@@ -398,17 +400,15 @@ public abstract class Stage {
     }
 
     String className = config.getString("class");
-    Class<?> raw;
+    Class<? extends Stage> cls;
     try {
-      raw = Class.forName(className);
+      cls = ComponentRegistry.resolve(className, Stage.class);
     } catch (ClassNotFoundException e) {
-      throw new StageException("Stage class not found: " + className, e);
-    }
-    if (!Stage.class.isAssignableFrom(raw)) {
-      throw new IllegalArgumentException("Class " + className + " is not a Stage");
+      // a short name's message already explains the miss; a fully qualified name's message is just the name
+      String message = className.contains(".") ? "Stage class not found: " + className : e.getMessage();
+      throw new StageException(message, e);
     }
 
-    Class<? extends Stage> cls = (Class<? extends Stage>) raw;
     Constructor<? extends Stage> constructor;
     try {
       constructor = cls.getConstructor(Config.class);

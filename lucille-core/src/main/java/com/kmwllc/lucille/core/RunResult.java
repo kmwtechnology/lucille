@@ -15,6 +15,7 @@ public class RunResult {
   private final boolean status;
   // true if any connector reported a failed document
   private final boolean failingDocs;
+  private final List<ConnectorResult> connectorResults;
   private final String message;
   private Map<String, TestMessenger> history = null;
   private final String runId;
@@ -23,6 +24,7 @@ public class RunResult {
     this.runId = runId;
     this.status = status;
     this.failingDocs = connectorResults.stream().anyMatch(cr -> cr.hasFailingDocs());
+    this.connectorResults = List.copyOf(connectorResults);
     this.message = formatMessage(status, failingDocs, connectors, connectorResults);
   }
 
@@ -49,6 +51,14 @@ public class RunResult {
     return failingDocs;
   }
 
+  /**
+   * Returns the result of each connector that ran, in the order they ran. Each includes its own succeeded, failed,
+   * and dropped document counts.
+   */
+  public List<ConnectorResult> getConnectorResults() {
+    return connectorResults;
+  }
+
   public String getMessage() {
     return message; 
   }
@@ -60,6 +70,7 @@ public class RunResult {
   private static String formatMessage(boolean status, boolean failingDocs, List<Connector> connectors,
       List<ConnectorResult> connectorResults) {
     boolean anyDocs = connectorResults.stream().anyMatch(cr -> cr.hasDocs());
+    boolean anyDropped = connectorResults.stream().anyMatch(cr -> cr.getNumDropped() > 0);
     StringBuffer sb = new StringBuffer();
     sb.append("\n\nRUN SUMMARY: ");
     if (status) {
@@ -76,6 +87,8 @@ public class RunResult {
     if (anyDocs) {
       if (failingDocs) {
         sb.append("Some docs failed.");
+      } else if (anyDropped) {
+        sb.append("All published docs succeeded or were dropped.");
       } else {
         sb.append("All published docs succeeded.");
       }

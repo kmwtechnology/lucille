@@ -1,5 +1,6 @@
 package com.kmwllc.lucille.stage;
 
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.spec.SpecBuilder;
 import java.util.Iterator;
@@ -20,6 +21,7 @@ import com.typesafe.config.Config;
  *   <li>dest (String) : The field you want to place the decoded data (arrays of bytes) into.</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class DecodeBase64 extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

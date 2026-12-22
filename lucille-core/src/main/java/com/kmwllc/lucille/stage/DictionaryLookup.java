@@ -1,6 +1,7 @@
 package com.kmwllc.lucille.stage;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.connector.FileConnector;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.ConfigUtils;
@@ -9,6 +10,7 @@ import com.kmwllc.lucille.core.Stage;
 import com.kmwllc.lucille.core.StageException;
 import com.kmwllc.lucille.core.UpdateMode;
 import com.kmwllc.lucille.core.spec.SpecBuilder;
+import com.kmwllc.lucille.util.FileContentFetcher;
 import com.kmwllc.lucille.stage.util.DictionaryManager;
 import com.kmwllc.lucille.util.StageUtils;
 import com.typesafe.config.Config;
@@ -54,6 +56,7 @@ import org.slf4j.LoggerFactory;
  *   <li>storageClients (Map, Optional) : If your dictionary files are held in storage with a custom StorageClient. See FileConnector for the appropriate arguments to provide.</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class DictionaryLookup extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()
@@ -62,7 +65,8 @@ public class DictionaryLookup extends Stage {
       .requiredString("dictionaryPath")
       .optionalBoolean("usePayloads", "ignoreCase", "setOnly", "useAnyMatch", "ignoreMissingSource")
       .optionalString("updateMode")
-      .include(FileConnector.STORAGE_SPEC).build();
+      .include(FileConnector.STORAGE_SPEC)
+      .include(FileContentFetcher.SPEC).build();
 
   private final List<String> sourceFields;
   private final List<String> destFields;

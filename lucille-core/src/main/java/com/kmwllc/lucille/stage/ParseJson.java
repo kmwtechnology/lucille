@@ -3,6 +3,7 @@ package com.kmwllc.lucille.stage;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.auto.service.AutoService;
 import com.jayway.jsonpath.Configuration;
 import com.jayway.jsonpath.DocumentContext;
 import com.jayway.jsonpath.JsonPath;
@@ -38,6 +39,7 @@ import org.apache.commons.lang3.StringUtils;
  *   be 'overwrite', 'append' or 'skip'. Defaults to 'overwrite'.</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class ParseJson extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

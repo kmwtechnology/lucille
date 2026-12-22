@@ -1,6 +1,7 @@
 package com.kmwllc.lucille.stage;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.ConfigUtils;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.Document;
@@ -43,6 +44,7 @@ import org.slf4j.LoggerFactory;
  *   <li>connectionRetryWaitDurationMs (Integer, Optional) : duration of pause between retries in milliseconds, defaults to 10000 or 10 seconds.</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class QueryDatabase extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()
@@ -149,7 +151,7 @@ public class QueryDatabase extends Stage {
         while (result.next()) {
           // parse result into document
           // can throw SQL Exception if column cannot be found or resultSet is closed
-          // will not add to document if fieldValue is null or if field value is unsupported type
+          // a null value is skipped; an unsupported type or a failed read throws, failing the document
           JDBCUtils.parseResultToDoc(doc, result, fieldMapping);
         }
       }

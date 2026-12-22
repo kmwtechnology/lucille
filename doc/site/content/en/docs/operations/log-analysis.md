@@ -280,7 +280,7 @@ Each match includes the document ID and the reason (e.g., mapping error, version
 ```
 grep "Document FAILED: retry count exceeded" lucille.log
 ```
-These documents were sent to the `{pipeline}_fail` Kafka topic. Consume that topic to retrieve the full document content for inspection or replay.
+These documents were sent to the `{pipeline}_fail` Kafka topic (or `kafka.failTopic`). Consume that topic to retrieve the full document content for inspection or replay.
 
 **In structured/JSON logging**, filter by the `id` MDC field and ERROR level:
 ```
@@ -319,7 +319,7 @@ Three distinct latency measurements appear in the periodic logs:
 
 ### What does "Waiting on {N} docs" mean?
 
-This is the Publisher's pending count — documents that have been published but haven't yet reached a terminal state (indexed, failed, or dropped). If this number stays constant while the connector is still running, it means `maxPendingDocs` backpressure is active and the connector is blocked waiting for downstream components to catch up.
+This is the Publisher's pending count — documents that have been published but haven't yet reached a terminal state (indexed, failed, or dropped). If this number stays constant while the connector is still running, it means backpressure is active (`maxPendingDocs`, or `queueCapacity` in local mode) and the connector is blocked waiting for downstream components to catch up.
 
 ### If the run is not complete yet, what are we waiting for?
 

@@ -5,6 +5,7 @@ import com.github.tjake.jlama.model.ModelSupport;
 import com.github.tjake.jlama.model.functions.Generator.PoolingType;
 import com.github.tjake.jlama.safetensors.DType;
 import com.github.tjake.jlama.safetensors.SafeTensorSupport;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.ConfigUtils;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.Document;
@@ -61,6 +62,7 @@ import org.slf4j.LoggerFactory;
  *    "Q4" (Quantized 4-bit integer)
  *    "Q5" (Quantized 5-bit integer)
  */
+@AutoService(Stage.class)
 public class EmbedTextJlama extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

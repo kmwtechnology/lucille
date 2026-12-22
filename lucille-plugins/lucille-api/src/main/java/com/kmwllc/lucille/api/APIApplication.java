@@ -1,6 +1,7 @@
 package com.kmwllc.lucille.api;
 
 import com.typesafe.config.Config;
+import java.io.File;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -23,6 +24,7 @@ import com.kmwllc.lucille.api.endpoints.SystemStatsResource;
 import com.kmwllc.lucille.ui.AdminUiServlet;
 import io.dropwizard.auth.AuthFilter;
 import io.dropwizard.auth.AuthValueFactoryProvider;
+import io.dropwizard.auth.JSONUnauthorizedHandler;
 import io.dropwizard.auth.PrincipalImpl;
 import io.dropwizard.auth.basic.BasicCredentialAuthFilter;
 import io.dropwizard.auth.chained.ChainedAuthFilter;
@@ -36,10 +38,10 @@ import io.dropwizard.core.server.SimpleServerFactory;
 import io.dropwizard.core.setup.Bootstrap;
 import io.dropwizard.core.setup.Environment;
 import io.dropwizard.jetty.ConnectorFactory;
+import io.dropwizard.jetty.HttpConnectorFactory;
 import io.dropwizard.jetty.HttpsConnectorFactory;
 import io.federecio.dropwizard.swagger.SwaggerBundle;
 import io.federecio.dropwizard.swagger.SwaggerBundleConfiguration;
-import jdk.jfr.Experimental;
 
 /**
  * Main entry point for the Lucille API.
@@ -48,7 +50,7 @@ import jdk.jfr.Experimental;
  * <p>
  * Usage:
  * <pre>
- *   java -jar lucille-api.jar server conf/config.yml
+ *   java -jar lucille-api.jar server conf/api.yml
  * </pre>
  * @see com.kmwllc.lucille.api.config.LucilleAPIConfiguration
  */
@@ -199,6 +201,33 @@ public class APIApplication extends Application<LucilleAPIConfiguration> {
     env.jersey().register(new AuthInfoResource(authEnabled));
 
     registerAdminUi(env);
+    restrictAdminConnectors(config);
+  }
+
+  /** The address the Dropwizard admin connectors are bound to when the configuration does not set a bindHost. */
+  static final String DEFAULT_ADMIN_BIND_HOST = "127.0.0.1";
+
+  /**
+   * Binds each Dropwizard admin connector that has no {@code bindHost} to localhost. The admin servlet serves metrics,
+   * thread dumps, health checks and tasks without authentication, and with no bindHost Dropwizard listens on every
+   * interface. An explicit bindHost, such as {@code 0.0.0.0}, is kept. Dropwizard builds the server after
+   * {@code run} returns, so changing the factories here takes effect.
+   * <p>
+   * With {@code server.type: simple} the admin servlet shares the application connector and cannot be bound
+   * separately, so only {@code type: default} is handled.
+   * @param config the application configuration
+   */
+  private static void restrictAdminConnectors(LucilleAPIConfiguration config) {
+    if (!(config.getServerFactory() instanceof DefaultServerFactory defaultFactory)) {
+      return;
+    }
+    for (ConnectorFactory connector : defaultFactory.getAdminConnectors()) {
+      if (connector instanceof HttpConnectorFactory httpConnector && httpConnector.getBindHost() == null) {
+        httpConnector.setBindHost(DEFAULT_ADMIN_BIND_HOST);
+        log.info("Dropwizard admin connector on port {} had no bindHost; binding it to {}. Set bindHost under "
+            + "server.adminConnectors to change this.", httpConnector.getPort(), DEFAULT_ADMIN_BIND_HOST);
+      }
+    }
   }
 
   /**
@@ -230,11 +259,13 @@ public class APIApplication extends Application<LucilleAPIConfiguration> {
   private static AuthFilter<?, PrincipalImpl> buildAuthFilter(LucilleAPIConfiguration config, JwtService jwtService) {
     AuthFilter<?, PrincipalImpl> basicFilter = new BasicCredentialAuthFilter.Builder<PrincipalImpl>()
         .setAuthenticator(new BasicAuthenticator(config.getAuthConfig().getPassword()))
+        .setUnauthorizedHandler(new JSONUnauthorizedHandler())
         .buildAuthFilter();
 
     AuthFilter<?, PrincipalImpl> bearerFilter = new OAuthCredentialAuthFilter.Builder<PrincipalImpl>()
         .setAuthenticator(new JwtAuthenticator(jwtService))
         .setPrefix("Bearer")
+        .setUnauthorizedHandler(new JSONUnauthorizedHandler())
         .buildAuthFilter();
 
     // ChainedAuthFilter takes a raw List<AuthFilter> and tries each until one authenticates
@@ -264,19 +295,37 @@ public class APIApplication extends Application<LucilleAPIConfiguration> {
     log.info("Admin UI is being served at /admin (unauthenticated).");
   }
 
+  /** The config file used when the API is started with no arguments. */
+  static final String DEFAULT_CONFIG_PATH = "conf/api.yml";
+
   /**
-   * Main method for launching the Lucille API server. If no args are provided, defaults to 'server conf/default-config.yml'.
+   * Returns the arguments to start with. Arguments that were given are returned unchanged; with no arguments, returns
+   * {@code server conf/api.yml}.
+   */
+  static String[] withDefaultArgs(String[] args) {
+    if (args.length == 0) {
+      return new String[] {"server", DEFAULT_CONFIG_PATH};
+    }
+    return args;
+  }
+
+  /**
+   * Main method for launching the Lucille API server. If no args are provided, defaults to 'server conf/api.yml'.
+   * If that file does not exist, prints a message and exits.
    * @param args command-line arguments (expects Dropwizard {@code server <config.yml>})
    * @throws Exception if startup fails
    */
   public static void main(String[] args) throws Exception {
     log.info("starting lucille-api from {} args {}", System.getProperty("user.dir"), Arrays.toString(args));
 
-    // Use default config if no arguments are provided
     if (args.length == 0) {
-      args = new String[] {"server", "conf/default-config.yml"}; // Specify the default config file
-      log.info("No config file supplied. Using default: default-config.yml");
+      if (!new File(DEFAULT_CONFIG_PATH).isFile()) {
+        System.err.println("No config file supplied and the default " + DEFAULT_CONFIG_PATH + " was not found in "
+            + System.getProperty("user.dir") + ". Usage: server <config.yml>");
+        System.exit(1);
+      }
+      log.info("No config file supplied. Using default: {}", DEFAULT_CONFIG_PATH);
     }
-    new APIApplication().run(args);
+    new APIApplication().run(withDefaultArgs(args));
   }
 }

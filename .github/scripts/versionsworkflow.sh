@@ -60,12 +60,23 @@ fi
 # skipped entirely, they get no docs-<tag> folder and no dropdown entry.
 min_version="0.5.10"
 
-# Filtered list of tags at or above min_version. sort -V puts tags in version
-# order, then awk emits everything from min_version onward.
-tags=$(git tag --list | sort -V | awk -v min="$min_version" '$0 == min { found=1 } found')
+# Puts tags in version order, oldest first. A tag with a suffix (e.g. 1.0.0-alpha)
+# is placed before the release it leads up to (1.0.0).
+# Tags not in X.Y.Z or X.Y.Z-<suffix> form (e.g. v0.2.4) are skipped.
+sort_tags() {
+  grep -E '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' \
+    | awk '{ i = index($0, "-"); if (i) print substr($0, 1, i-1) "\t0\t" substr($0, i+1) "\t" $0; else print $0 "\t1\t\t" $0 }' \
+    | sort -t "$(printf '\t')" -k1,1V -k2,2n -k3,3V \
+    | cut -f4
+}
 
-# Descending (newest-first) list used for the dropdown selector order
-tags_descending=$(echo "$tags" | sort -rV)
+# Filtered list of tags at or above min_version. sort_tags puts tags in version
+# order, then awk emits everything from min_version onward.
+tags=$(git tag --list | sort_tags | awk -v min="$min_version" '$0 == min { found=1 } found')
+
+# Descending (newest-first) list used for the dropdown selector order. Reverses the list
+# line by line to keep sort_tags' ordering.
+tags_descending=$(echo "$tags" | awk '{ a[NR] = $0 } END { for (i = NR; i > 0; i--) print a[i] }')
 
 # Get the latest tag; its docs will replace the working directory's docs/
 latest_tag=$(echo "$tags_descending" | head -1)

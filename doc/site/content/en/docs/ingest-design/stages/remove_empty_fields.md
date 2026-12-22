@@ -12,5 +12,5 @@ Removes every field whose value is `null` or an empty string. All fields on the 
 This stage has no parameters beyond the shared stage parameters.
 
 ```hocon
-{ class: "com.kmwllc.lucille.stage.RemoveEmptyFields" }
+{ class: "RemoveEmptyFields" }
 ```

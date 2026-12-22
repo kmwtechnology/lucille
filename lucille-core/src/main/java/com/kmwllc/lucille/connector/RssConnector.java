@@ -5,7 +5,9 @@ import com.apptasticsoftware.rssreader.Item;
 import com.apptasticsoftware.rssreader.RssReader;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.ConfigUtils;
+import com.kmwllc.lucille.core.Connector;
 import com.kmwllc.lucille.core.ConnectorException;
 import com.kmwllc.lucille.core.Document;
 import com.kmwllc.lucille.core.Publisher;
@@ -44,6 +46,7 @@ import org.slf4j.LoggerFactory;
  *   <li>refreshIncrement (String, Optional) : Interval between feed refreshes; must be used with runDuration.</li>
  * </ul>
  */
+@AutoService(Connector.class)
 public class RssConnector extends AbstractConnector {
 
   public static final Spec SPEC = SpecBuilder.connector()

@@ -8,6 +8,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import java.io.File;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.zip.GZIPOutputStream;
 import java.io.InputStream;
 import java.net.URI;
 import java.nio.file.Path;
@@ -229,6 +233,50 @@ public class LocalStorageClientTest {
     localStorageClient.stop();
   }
 
+
+  @Test
+  public void testMultiMemberGzipPublishesEveryMember() throws Exception {
+    File dir = tempFolder.newFolder("multiMember");
+    writeMultiMemberGzip(dir.toPath().resolve("records.jsonl.gz"), "{\"id\":\"m1\"}\n", "{\"id\":\"m2\"}\n");
+    writeMultiMemberGzip(dir.toPath().resolve("note.txt.gz"), "first member ", "second member");
+
+    TestMessenger messenger = new TestMessenger();
+    PublisherImpl publisher = new PublisherImpl(ConfigFactory.empty(), messenger, "run1", "pipeline1");
+
+    Config connectorConfig = ConfigFactory.parseMap(Map.of(
+        "fileHandlers", Map.of("jsonl", Map.of()),
+        "fileOptions", Map.of("handleCompressedFiles", true)
+    ));
+
+    LocalStorageClient localStorageClient = new LocalStorageClient();
+    TraversalParams params = new TraversalParams(connectorConfig, dir.toURI(), "");
+
+    localStorageClient.start();
+    try {
+      localStorageClient.traverse(publisher, params);
+    } finally {
+      localStorageClient.stop();
+    }
+
+    List<Document> docs = messenger.getDocsSentForProcessing();
+    assertEquals(3, docs.size());
+    assertTrue(docs.stream().anyMatch(d -> d.getId().equals("m1")));
+    assertTrue(docs.stream().anyMatch(d -> d.getId().equals("m2")));
+
+    Document note = docs.stream().filter(d -> d.has(FILE_PATH) && d.getString(FILE_PATH).endsWith("note.txt.gz!note.txt")).findAny().orElseThrow();
+    assertEquals("first member second member", new String(note.getBytes(FileConnector.CONTENT), StandardCharsets.UTF_8));
+  }
+
+  // what pigz, bgzip, and `cat a.gz b.gz` produce
+  private static void writeMultiMemberGzip(Path path, String... members) throws IOException {
+    try (OutputStream out = Files.newOutputStream(path)) {
+      for (String member : members) {
+        GZIPOutputStream gz = new GZIPOutputStream(out);
+        gz.write(member.getBytes(StandardCharsets.UTF_8));
+        gz.finish();
+      }
+    }
+  }
 
   @Test
   public void testPublishOnCompressedAndArchived() throws Exception {

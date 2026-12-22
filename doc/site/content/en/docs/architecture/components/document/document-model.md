@@ -197,7 +197,7 @@ The `ApplyJSONata` stage applies a JSONata expression to a Document, either to o
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.ApplyJSONata"
+  class: "ApplyJSONata"
   expression: "$merge([$, { 'fullName': firstName & ' ' & lastName }])"
 }
 ```

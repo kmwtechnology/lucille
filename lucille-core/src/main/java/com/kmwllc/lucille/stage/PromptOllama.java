@@ -5,6 +5,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.ConfigUtils;
 import com.kmwllc.lucille.core.Document;
 import com.kmwllc.lucille.core.spec.Spec;
@@ -60,6 +61,7 @@ import org.slf4j.LoggerFactory;
  *   Should be one of "append", "overwrite", or "skip". Defaults to overwrite.</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class PromptOllama extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

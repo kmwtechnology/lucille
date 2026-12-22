@@ -1,6 +1,7 @@
 package com.kmwllc.lucille.stage;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.Document;
 import com.kmwllc.lucille.core.Stage;
@@ -19,6 +20,7 @@ import java.util.List;
  *   <li>fields (List&lt;String&gt;) : The list of fields to be deleted.</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class DeleteFields extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage().requiredList("fields", new TypeReference<List<String>>(){}).build();

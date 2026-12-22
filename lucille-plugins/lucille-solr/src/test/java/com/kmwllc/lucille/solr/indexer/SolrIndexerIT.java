@@ -7,7 +7,10 @@ import com.carrotsearch.randomizedtesting.annotations.ThreadLeakScope;
 import com.kmwllc.lucille.core.Document;
 import com.kmwllc.lucille.core.IndexerContext;
 import com.kmwllc.lucille.core.PendingSend;
+import com.kmwllc.lucille.core.PublisherImpl;
 import com.kmwllc.lucille.message.IndexerMessenger;
+import com.kmwllc.lucille.message.TestMessenger;
+import com.kmwllc.lucille.solr.connector.SolrConnector;
 import com.typesafe.config.Config;
 import com.typesafe.config.ConfigFactory;
 import java.io.IOException;
@@ -46,6 +49,8 @@ public class SolrIndexerIT extends SolrCloudTestCase {
   private static MiniSolrCloudCluster cluster;
 
   private static final String COL = "test";
+  // nested documents for the SolrConnector to read, so they can be indexed into COL
+  private static final String NESTED_SOURCE = "nested_source";
 
   @BeforeClass
   public static void setupCluster() throws Exception {
@@ -62,12 +67,65 @@ public class SolrIndexerIT extends SolrCloudTestCase {
 
     CollectionAdminRequest.createCollection(COL, COL, 1, 1)
         .process(cluster.getSolrClient());
+    CollectionAdminRequest.createCollection(NESTED_SOURCE, COL, 1, 1)
+        .process(cluster.getSolrClient());
   }
 
   @Before
   public void setup() throws SolrServerException, IOException {
-    cluster.getSolrClient().deleteByQuery(COL, "*:*");
+    for (String collection : List.of(COL, NESTED_SOURCE)) {
+      cluster.getSolrClient().deleteByQuery(collection, "*:*");
+      cluster.getSolrClient().commit(collection);
+    }
+  }
+
+  @Test
+  public void testNestedDocumentsReadByConnectorAreIndexedOnceParentVersionIsRemoved() throws Exception {
+    SolrInputDocument order = new SolrInputDocument("id", "order1", "customer_s", "Acme");
+    order.setField("items", List.of(new SolrInputDocument("id", "item1", "sku_s", "A100")));
+    cluster.getSolrClient().add(NESTED_SOURCE, order);
+    cluster.getSolrClient().commit(NESTED_SOURCE);
+    String url = cluster.getJettySolrRunners().get(0).getBaseUrl().toString();
+
+    Config connectorConfig = ConfigFactory.parseMap(Map.of(
+        "name", "connector1",
+        "pipeline", "pipeline1",
+        "solr.url", List.of(url),
+        "solr.useCloudClient", true,
+        "solr.defaultCollection", NESTED_SOURCE,
+        "readChildrenAsNested", true,
+        "solrParams.q", "*:*"));
+    TestMessenger messenger = new TestMessenger();
+    SolrConnector connector = new SolrConnector(connectorConfig);
+    try {
+      connector.execute(new PublisherImpl(connectorConfig, messenger, "run", "pipeline1"));
+    } finally {
+      connector.close();
+    }
+    List<Document> docs = messenger.getDocsSentForProcessing();
+    assertEquals(List.of("order1"), docs.stream().map(Document::getId).toList());
+
+    // Solr returns _version_ on the children too, and DeleteFields removes it only from the parent; that is enough
+    assertTrue(docs.get(0).getChildren().get(0).has("_version_"));
+    docs.forEach(d -> d.removeField("_version_"));
+
+    Config indexerConfig = ConfigFactory.parseMap(Map.of(
+        "solr.url", List.of(url),
+        "solr.useCloudClient", true,
+        "solr.defaultCollection", COL,
+        "type", "solr"));
+    SolrIndexer indexer = new SolrIndexer(indexerConfig, new IndexerContext(mock(IndexerMessenger.class), false, "solr", null));
+    try {
+      assertEquals(List.of(), indexer.sendToIndex(PendingSend.of(docs)));
+    } finally {
+      indexer.closeConnection();
+    }
+
     cluster.getSolrClient().commit(COL);
+    // the child was written in the parent's block
+    SolrQuery parentOfItem = new SolrQuery("{!parent which=\"id:order1\"}id:item1");
+    assertEquals(List.of("order1"), cluster.getSolrClient().query(COL, parentOfItem).getResults().stream()
+        .map(d -> d.getFieldValue("id")).toList());
   }
 
   @Test

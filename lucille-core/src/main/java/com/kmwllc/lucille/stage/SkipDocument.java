@@ -1,5 +1,6 @@
 package com.kmwllc.lucille.stage;
 
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.Document;
 import com.kmwllc.lucille.core.Stage;
 import com.kmwllc.lucille.core.StageException;
@@ -17,6 +18,7 @@ import java.util.Iterator;
  *  but should not be processed by downstream Stages in the pipeline.
  *
  */
+@AutoService(Stage.class)
 public class SkipDocument extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage().build();

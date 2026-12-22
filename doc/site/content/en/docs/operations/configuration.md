@@ -78,7 +78,7 @@ include "simple-pipeline.conf"
 
 ```hocon
 # csv-connector.conf (reusable connector definition)
-class: "com.kmwllc.lucille.connector.FileConnector"
+class: "FileConnector"
 name: "csv_connector"
 paths: ["conf/source.csv"]
 pipeline: "simple_pipeline"
@@ -94,7 +94,7 @@ pipelines: [
     name: "simple_pipeline"
     stages: [
       {
-        class: "com.kmwllc.lucille.stage.RenameFields"
+        class: "RenameFields"
         fieldMapping {
           "name" : "my_name"
           "price" : "my_price"

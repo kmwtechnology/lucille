@@ -13,7 +13,7 @@ This stage has no parameters beyond the shared stage parameters.
 
 ```hocon
 {
-  class: "com.kmwllc.lucille.stage.SkipDocument"
+  class: "SkipDocument"
   conditions: [
     { fields: ["is_deleted"], values: ["true"] }
   ]

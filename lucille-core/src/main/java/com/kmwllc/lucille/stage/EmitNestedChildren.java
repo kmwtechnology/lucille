@@ -3,6 +3,7 @@ package com.kmwllc.lucille.stage;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.ConfigUtils;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.Document;
@@ -31,6 +32,7 @@ import org.slf4j.LoggerFactory;
  *   fields on children documents. See {@link UpdateMode} for more information.</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class EmitNestedChildren extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()

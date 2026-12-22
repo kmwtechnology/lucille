@@ -7,7 +7,8 @@ name: Smoke Tests
 #                         reactor-netty / Netty version split reintroducing NoClassDefFoundError: MultiThreadIoEventLoopGroup.
 #   api-docker            The Lucille API Docker image, driven by the API example's compose stack.
 #   distributed-mode      Kafka and Solr in Docker Compose, with Lucille in distributed mode.
-#   state-db              FileConnectorStateManagerDatabaseIT against PostgreSQL and MySQL.
+#   state-db              FileConnectorStateManagerDatabaseIT against PostgreSQL and MySQL, and
+#                         DatabaseConnectorPostgresIT against PostgreSQL.
 #   opensearch            Bulk indexing, delete by id, and delete by query against OpenSearch.
 #   elasticsearch         The same three checks against Elasticsearch.
 #   kafka-multibroker     An external-mode run on a three-broker Kafka cluster, with one broker stopped mid-run.
@@ -148,6 +149,16 @@ jobs:
           mvn -B -pl lucille-core
           failsafe:integration-test failsafe:verify
           -Dit.test=FileConnectorStateManagerDatabaseIT
+          --file pom.xml
+      - name: Run DatabaseConnector IT against PostgreSQL
+        env:
+          PG_IT_URL: "jdbc:postgresql://localhost:5432/lucille"
+          PG_IT_USER: "lucille"
+          PG_IT_PASSWORD: "lucille"
+        run: >
+          mvn -B -pl lucille-core
+          failsafe:integration-test failsafe:verify
+          -Dit.test=DatabaseConnectorPostgresIT
           --file pom.xml
       - name: Run state DB IT against MySQL
         env:

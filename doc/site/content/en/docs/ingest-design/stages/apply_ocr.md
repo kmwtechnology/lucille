@@ -25,7 +25,7 @@ At startup, Tesseract loads the trained data for `language` from a `TesseractOcr
 ```hocon
 {
   name: "ocr"
-  class: "com.kmwllc.lucille.ocr.stage.ApplyOcr"
+  class: "ApplyOcr"
   filePathField: "file_path"
   language: "eng"
   extractAllDest: "ocr_text"

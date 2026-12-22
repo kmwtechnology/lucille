@@ -1,6 +1,7 @@
 package com.kmwllc.lucille.stage;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.connector.FileConnector;
 import com.kmwllc.lucille.core.ConfigUtils;
 import com.kmwllc.lucille.core.Document;
@@ -62,6 +63,7 @@ import org.slf4j.LoggerFactory;
  *   <li>storageClients (Map, Optional) : If your dictionary files are held in storage with a custom StorageClient. See FileConnector for the appropriate arguments to provide.</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class ExtractEntitiesFst extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()
@@ -71,6 +73,7 @@ public class ExtractEntitiesFst extends Stage {
       .optionalBoolean("usePayloads", "onlyWholeWords", "ignoreOverlaps", "stopOnHit", "ignoreCase", "dictionariesSorted")
       .optionalString("updateMode", "entityField")
       .include(FileConnector.STORAGE_SPEC)
+      .include(FileContentFetcher.SPEC)
       .build();
 
   private static final Logger log = LoggerFactory.getLogger(MethodHandles.lookup().lookupClass());
@@ -88,12 +91,16 @@ public class ExtractEntitiesFst extends Stage {
   private final String entityField;
   private final UpdateMode updateMode;
 
+  // reads the dictionaries; honors fetcherClass
+  private final FileContentFetcher fileFetcher;
+
   // FSTs
   private FST<Object> fstNoPayloads; // used when usePayloads=false
   private FST<BytesRef> fstPayloads; // used when usePayloads=true
 
   public ExtractEntitiesFst(Config config) throws StageException {
     super(config);
+    this.fileFetcher = FileContentFetcher.create(config);
     this.dictionaries = config.getStringList("dictionaries"); // Dict files to load
     this.sourceFields = config.getStringList("source"); // Fields in the input doc to read from
     this.destFields = config.getStringList("dest"); // Fields in the doc to write matched results to
@@ -114,6 +121,12 @@ public class ExtractEntitiesFst extends Stage {
     StageUtils.validateFieldNumsSeveralToOne(sourceFields, destFields, "ExtractEntitiesFst");
 
     try {
+      fileFetcher.start();
+    } catch (IOException e) {
+      throw new StageException("Error occurred initializing FileContentFetcher.", e);
+    }
+
+    try {
       if (usePayloads) {
         buildFSTWithPayloads();
       } else {
@@ -124,13 +137,18 @@ public class ExtractEntitiesFst extends Stage {
     }
   }
 
+  @Override
+  public void stop() throws StageException {
+    fileFetcher.stop();
+  }
+
   // Load and normalize terms with payloads (trim + optional lowercase)
   private LinkedHashMap<String, String> loadTermsAndPayloads() throws StageException {
     LinkedHashMap<String, String> termToPayload = new LinkedHashMap<>();
 
     for (String dictFile : dictionaries) {
       log.info("loading Dictionary from {}", dictFile);
-      try (CSVReader reader = new CSVReader(FileContentFetcher.getOneTimeReader(dictFile, config))) {
+      try (CSVReader reader = new CSVReader(fileFetcher.getReader(dictFile))) {
         String[] line;
         while (true) {
           try {

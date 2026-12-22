@@ -12,7 +12,15 @@ Lucille publishes a few images for different needs:
 | `kmwtechnology/lucille-all` | `lucille-core` **plus every component plugin** (Solr, OpenSearch, Elasticsearch, Pinecone, Weaviate, Parquet, Tika, OCR, Jlama, entity-extraction, video), **plus the Admin API and UI**. Built from the same `Dockerfile` with `--target all`. | You want everything available out of the box and are willing to accept a larger image. Lowest barrier to entry. Run with `LUCILLE_ROLE=api` to use the Admin UI with every component (see [Running the Admin API and UI](#running-the-admin-api-and-ui-lucille-all)). |
 | `kmwtechnology/lucille-api` | `lucille-core` plus the Dropwizard-based Admin API web layer. Built from `lucille-plugins/lucille-api/Dockerfile`. | You want to drive/monitor Lucille over the REST Admin API. |
 
-`lucille-all` is a large image. It is also tied to one CPU architecture: `lucille-jlama` resolves its native library to the architecture the image is **built** on (e.g. `osx-aarch_64`), so build `lucille-all` on — or cross-build it for — the architecture you will run it on, or the Jlama stage will fail to load its native code.
+`lucille-all` is a large image. The published images (`lucille`, `lucille-all` and `lucille-api`) run natively on both amd64 and arm64 (Apple Silicon), so `docker pull` picks the right one. On arm64, Jlama runs without native acceleration, because Jlama publishes no Linux arm64 native library.
+
+If you build `lucille-all` yourself, Maven picks Jlama's native library for the machine it runs on. To build a linux/arm64 image on Apple Silicon, run this first:
+
+```bash
+mvn install -DskipTests -Plinux-arm64 -Djavacpp.platform=linux-arm64 -Djavafx.platform=linux-aarch64
+```
+
+These flags resolve the linux/arm64 natives rather than the host's, so `-DskipTests` is required: the video and OCR tests would otherwise fail with `UnsatisfiedLinkError`.
 
 If you only need one or two components, the smaller `lucille` (core) image plus just those plugin jars is much leaner. See [Adding a Plugin to the Core Image](#adding-a-plugin-to-the-core-image) below.
 
@@ -87,7 +95,7 @@ The `lucille-all` image includes the Admin API, so the UI can use every componen
 docker run --env LUCILLE_ROLE=api --env LUCILLE_API_PASSWORD=<password> -p 8080:8080 lucille-all:latest
 ```
 
-The UI is at `http://localhost:8080/admin`. Configs are POSTed to the API instead of passed in `LUCILLE_CONF`, and file paths and hosts in them are resolved inside the container. `localhost` there is the container itself, so reach a service running on your machine via `host.docker.internal` (Docker Desktop), or run both containers on a shared Docker network and use the container name.
+The UI is at `http://localhost:8080/admin`. For HTTPS, see [What changes when you run HTTPS](https://github.com/kmwtechnology/lucille/blob/main/lucille-plugins/lucille-api/README.md#what-changes-when-you-run-https). Configs are POSTed to the API instead of passed in `LUCILLE_CONF`, and file paths and hosts in them are resolved inside the container. `localhost` there is the container itself, so reach a service running on your machine via `host.docker.internal` (Docker Desktop), or run both containers on a shared Docker network and use the container name.
 
 ## Adding a Plugin to the Core Image
 

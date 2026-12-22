@@ -23,5 +23,5 @@ Applies a regular expression to every value of each `source` field and writes al
 | `updateMode` | String | No | `overwrite`, `append`, or `skip`. Default: `overwrite`. |
 
 ```hocon
-{ class: "com.kmwllc.lucille.stage.ApplyRegex", source: ["body"], dest: ["phone_numbers"], regex: "\\(?\\d{3}\\)?[ -]?\\d{3}-\\d{4}" }
+{ class: "ApplyRegex", source: ["body"], dest: ["phone_numbers"], regex: "\\(?\\d{3}\\)?[ -]?\\d{3}-\\d{4}" }
 ```

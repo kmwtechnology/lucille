@@ -15,7 +15,7 @@ Read all `.csv` files in a directory and index each row as a document into OpenS
 connectors: [
   {
     name: "csv-connector"
-    class: "com.kmwllc.lucille.connector.FileConnector"
+    class: "FileConnector"
     pipeline: "csv-pipeline"
     paths: ["/data/csvfiles"]
 
@@ -37,7 +37,7 @@ pipelines: [
     name: "csv-pipeline"
     stages: [
       {
-        class: "com.kmwllc.lucille.stage.TrimWhitespace"
+        class: "TrimWhitespace"
         fields: ["title", "description"]
       }
     ]
@@ -61,7 +61,7 @@ Read `.json` or `.jsonl` files. Each top-level JSON object (or each line in a `.
 connectors: [
   {
     name: "json-connector"
-    class: "com.kmwllc.lucille.connector.FileConnector"
+    class: "FileConnector"
     pipeline: "json-pipeline"
     paths: ["/data/jsonfiles"]
 
@@ -82,7 +82,7 @@ Split XML files into records, one Document per element at `xmlRootPath`.
 connectors: [
   {
     name: "xml-connector"
-    class: "com.kmwllc.lucille.connector.FileConnector"
+    class: "FileConnector"
     pipeline: "xml-pipeline"
     paths: ["/data/xmlfiles"]
 
@@ -104,7 +104,7 @@ connectors: [
 connectors: [
   {
     name: "s3-connector"
-    class: "com.kmwllc.lucille.connector.FileConnector"
+    class: "FileConnector"
     pipeline: "my-pipeline"
     paths: ["s3://my-bucket/data/"]
 
@@ -129,7 +129,7 @@ For paths with special characters (e.g., spaces), percent-encode the URI: `s3://
 connectors: [
   {
     name: "azure-connector"
-    class: "com.kmwllc.lucille.connector.FileConnector"
+    class: "FileConnector"
     pipeline: "my-pipeline"
     paths: ["https://mystorageaccount.blob.core.windows.net/my-container/"]
 
@@ -155,7 +155,7 @@ azure {
 connectors: [
   {
     name: "gcs-connector"
-    class: "com.kmwllc.lucille.connector.FileConnector"
+    class: "FileConnector"
     pipeline: "my-pipeline"
     paths: ["gs://my-bucket/data/"]
 
@@ -174,7 +174,7 @@ Use state tracking to skip files that have not changed since the last run.
 connectors: [
   {
     name: "incremental-connector"
-    class: "com.kmwllc.lucille.connector.FileConnector"
+    class: "FileConnector"
     pipeline: "my-pipeline"
     paths: ["/data/files"]
 
@@ -206,7 +206,7 @@ Automatically detect deleted files and issue deletes against the search backend.
 connectors: [
   {
     name: "connector-with-tombstones"
-    class: "com.kmwllc.lucille.connector.FileConnector"
+    class: "FileConnector"
     pipeline: "my-pipeline"
     paths: ["/data/files"]
 
@@ -244,7 +244,7 @@ Use the `lucille-tika` plugin to extract text from arbitrary file formats. Set `
 connectors: [
   {
     name: "docs-connector"
-    class: "com.kmwllc.lucille.connector.FileConnector"
+    class: "FileConnector"
     pipeline: "docs-pipeline"
     paths: ["/data/documents"]
 
@@ -259,7 +259,7 @@ pipelines: [
     name: "docs-pipeline"
     stages: [
       {
-        class: "com.kmwllc.lucille.tika.stage.ExtractText"
+        class: "ExtractText"
         byteArrayField: "file_content"
         textField: "extracted_text"
       }

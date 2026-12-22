@@ -47,7 +47,7 @@ Your Stage would be configured like so:
 ```hocon
 {
   name: "Ollama-Fraud"
-  class: "com.kmwllc.lucille.stage.PromptOllama"
+  class: "PromptOllama"
   hostUrl: "http://localhost:11434"
   modelName: "fraud_detector"
   fields: ["email_text"]
@@ -59,7 +59,7 @@ Your Stage would be configured like so:
 ```hocon
 {
   name: "Ollama-Fraud"
-  class: "com.kmwllc.lucille.stage.PromptOllama"
+  class: "PromptOllama"
   hostUrl: "http://localhost:11434"
   modelName: "gemma3"
   systemPrompt: """

@@ -33,11 +33,13 @@ This ensures metrics are collected separately for each connector/pipeline pair w
 | Component | Metric Name | Type |
 |-----------|-------------|------|
 | Publisher | `{prefix}.timeBetweenPublishCalls` | Timer |
-| Worker | `{prefix}.worker.docProcessingTme` | Timer |
+| Worker | `{prefix}.worker.docProcessingTime` | Timer |
 | Indexer | `{prefix}.indexer.docsIndexed` | Meter |
 | Indexer | `{prefix}.indexer.batchTimeOverSize` | Histogram |
+| Storage client | `storageClient.{s3,azure}.listTime` | Timer |
+| Storage client | `storageClient.{s3,azure}.pagesPerDirectory` | Histogram |
 
-Stages use their own naming scheme within the Pipeline (see below).
+Stages use their own naming scheme within the Pipeline (see below). The storage client metrics have no run or connector prefix: every S3 or Azure client in the JVM shares them (see [Storage Client Metrics](#storage-client-metrics)).
 
 ## Publisher Metrics
 
@@ -80,7 +82,7 @@ The Worker measures document processing time (pipeline latency):
 
 ```java
 Timer timer = metrics.timer(metricsPrefix + Worker.METRICS_SUFFIX);
-// METRICS_SUFFIX = ".worker.docProcessingTme"
+// METRICS_SUFFIX = ".worker.docProcessingTime"
 
 // In the processing loop:
 Timer.Context context = timer.time();
@@ -169,7 +171,7 @@ In hybrid mode (`WorkerIndexer` / `WorkerIndexerPool`), each worker hands docume
 | Metric Name | Type | Registered by | Meaning |
 |-------------|------|---------------|---------|
 | `{pipeline}.hybrid.indexerQueue.full` | Meter | `HybridWorkerMessenger` | Documents that found the indexer queue full, so the worker had to wait for the indexer. |
-| `{pipeline}.hybrid.indexerQueue.remainingCapacity` | Gauge | `WorkerIndexerPool` | The lowest remaining capacity of any pair's indexer queue (capacity 10000). `0` means at least one worker is blocked waiting for its indexer. Registered when the pool starts and removed when it stops. |
+| `{pipeline}.hybrid.indexerQueue.remainingCapacity` | Gauge | `WorkerIndexerPool` | The lowest remaining capacity of any pair's indexer queue (capacity `worker.indexerQueueCapacity`, default 10,000). `0` means at least one worker is blocked waiting for its indexer. Registered when the pool starts and removed when it stops. |
 
 When a worker finds its indexer queue full, it also logs a warning, at most once a minute per worker, and then waits for space. If the queue is full most of the time, the indexer (or the search engine behind it) is the bottleneck, not the pipeline.
 
@@ -178,6 +180,17 @@ When a worker finds its indexer queue full, it also logs a warning, at most once
 ```
 ... Indexer queue: 14 docs waited for space, lowest remaining capacity 9871.
 ```
+
+## Storage Client Metrics
+
+`S3StorageClient` and `AzureStorageClient` time the requests they make to list a path. The names have no prefix: each FileConnector creates its own clients, but a client doesn't know the connector's name or the run id. Every S3 or Azure client in the JVM adds to the same metrics, including those of several FileConnectors. Unlike the metrics prefixed with a run id, these aren't removed at the end of a run, so they are cumulative across all runs and connectors in the JVM.
+
+| Metric Name | Type | Registered by | Meaning |
+|-------------|------|---------------|---------|
+| `storageClient.s3.listTime` | Timer | `S3StorageClient` | Time spent fetching each page of a listing, a `ListObjectsV2` request, including the SDK's own retries. A request that throws isn't recorded. |
+| `storageClient.s3.pagesPerDirectory` | Histogram | `S3StorageClient` | Pages fetched for each directory in a hierarchical traversal. A flat listing records only `listTime`. A listing cut short by `traversal.maxDocuments` counts only the pages fetched. |
+| `storageClient.azure.listTime` | Timer | `AzureStorageClient` | As `storageClient.s3.listTime`, for each page of a blob listing. |
+| `storageClient.azure.pagesPerDirectory` | Histogram | `AzureStorageClient` | As `storageClient.s3.pagesPerDirectory`. |
 
 ## The WorkerPool Watcher Thread
 
@@ -254,6 +267,8 @@ if (enableHeartbeat) {
 ```
 
 When `worker.enableHeartbeat` is `true`, the watcher writes to a dedicated heartbeat logger. This can be configured (via logback) to write to a specific file that a Kubernetes liveness probe checks. If the file stops being updated, the probe fails and the pod is restarted.
+
+A WorkerIndexer has no watcher thread, so it writes no heartbeat and does no stuck-worker detection: `worker.enableHeartbeat`, `worker.maxProcessingSecs` and `worker.exitOnTimeout` have no effect there, and it logs a warning at startup when any of them is set.
 
 At DEBUG level, it also dumps all thread stacks — useful for diagnosing what a stuck worker is doing.
 

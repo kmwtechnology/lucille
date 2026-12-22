@@ -68,7 +68,7 @@ The stage connects to OpenSearch via the same `opensearch` config block used by 
 ```hocon
 {
   name: "QueryOpenSearch-Example"
-  class: "com.kmwllc.lucille.opensearch.stage.QueryOpenSearch"
+  class: "QueryOpenSearch"
 
   opensearch {
     url: "https://admin:admin@localhost:9200"

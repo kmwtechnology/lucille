@@ -41,7 +41,7 @@ For each document, the first value of `source` is embedded and each float of the
 ```hocon
 {
   name: "embed"
-  class: "com.kmwllc.lucille.jlama.stage.EmbedTextJlama"
+  class: "EmbedTextJlama"
   source: "content"
   dest: "content_vector"
   modelName: "intfloat/e5-small-v2"

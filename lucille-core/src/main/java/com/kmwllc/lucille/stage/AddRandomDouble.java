@@ -1,5 +1,6 @@
 package com.kmwllc.lucille.stage;
 
+import com.google.auto.service.AutoService;
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.ConfigUtils;
 import com.kmwllc.lucille.core.Document;
@@ -20,6 +21,7 @@ import java.util.concurrent.ThreadLocalRandom;
  *   <li>rangeEnd (Double, Optional) : Double representing the end of the range for generating random doubles. Defaults to 1M (1000000.0).</li>
  * </ul>
  */
+@AutoService(Stage.class)
 public class AddRandomDouble extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()
