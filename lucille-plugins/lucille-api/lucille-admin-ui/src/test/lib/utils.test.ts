@@ -34,22 +34,29 @@ describe("toEpochMs", () => {
     expect(toEpochMs("")).toBeNaN()
   })
 
-  // The API sends epoch seconds, so a number is scaled up to milliseconds.
-  it("treats a number as epoch seconds and converts to ms", () => {
-    expect(toEpochMs(1_700_000_000)).toBe(1_700_000_000_000)
-  })
-
-  // A numeric string is treated the same as a number (epoch seconds -> ms).
-  it("treats a numeric string as epoch seconds", () => {
-    expect(toEpochMs("1700000000")).toBe(1_700_000_000_000)
-  })
-
-  // A non-numeric string is parsed as an ISO date instead.
-  it("parses an ISO date string as a date", () => {
+  it("parses an ISO date string", () => {
     expect(toEpochMs("2024-01-01T00:00:00.000Z")).toBe(Date.parse("2024-01-01T00:00:00.000Z"))
   })
 
-  // Garbage that is neither a number nor a date is NaN.
+  // The API can send more than three fraction digits.
+  it("parses an ISO string with microseconds", () => {
+    expect(toEpochMs("2024-01-01T00:00:00.123456Z")).toBe(Date.parse("2024-01-01T00:00:00.123Z"))
+  })
+
+  // Instant.toString() writes nanoseconds on some platforms. The extra digits are cut, not rounded.
+  it("parses an ISO string with nanoseconds", () => {
+    expect(toEpochMs("2024-01-01T00:00:00.999999999Z")).toBe(Date.parse("2024-01-01T00:00:00.999Z"))
+  })
+
+  it("parses an ISO string with a UTC offset and nanoseconds", () => {
+    expect(toEpochMs("2024-01-01T01:00:00.123456789+01:00")).toBe(Date.parse("2024-01-01T00:00:00.123Z"))
+  })
+
+  it("parses an ISO string with no fraction", () => {
+    expect(toEpochMs("2024-01-01T00:00:00Z")).toBe(Date.parse("2024-01-01T00:00:00Z"))
+  })
+
+  // Garbage that is not a date is NaN.
   it("returns NaN for an unparseable string", () => {
     expect(toEpochMs("not-a-date")).toBeNaN()
   })
@@ -64,9 +71,9 @@ describe("formatInstant", () => {
   })
 
   // A valid instant is rendered via the locale date-time formatter.
-  it("formats a valid epoch-seconds number to a locale string", () => {
+  it("formats a valid ISO string to a locale string", () => {
     const expected = new Date(1_700_000_000_000).toLocaleString()
-    expect(formatInstant(1_700_000_000)).toBe(expected)
+    expect(formatInstant("2023-11-14T22:13:20Z")).toBe(expected)
   })
 
   // An unparseable value is shown verbatim rather than as "Invalid Date".
@@ -79,24 +86,20 @@ describe("formatDuration", () => {
   // Without a start time there is no duration to show.
   it("returns a dash when start is absent", () => {
     expect(formatDuration(null, null)).toBe("—")
-    expect(formatDuration("", 123)).toBe("—")
+    expect(formatDuration("", "1970-01-01T00:02:03Z")).toBe("—")
   })
 
   it("formats sub-minute durations as fractional seconds", () => {
-    expect(formatDuration(1000, 1030)).toBe("30.000s")
-    expect(formatDuration(1000, 1000.25)).toBe("0.250s")
+    expect(formatDuration("1970-01-01T00:16:40Z", "1970-01-01T00:17:10Z")).toBe("30.000s")
+    expect(formatDuration("1970-01-01T00:16:40Z", "1970-01-01T00:16:40.250Z")).toBe("0.250s")
   })
 
   it("formats minute-scale durations", () => {
-    expect(formatDuration(1000, 1090.5)).toBe("1m 30.500s")
+    expect(formatDuration("1970-01-01T00:16:40Z", "1970-01-01T00:18:10.500Z")).toBe("1m 30.500s")
   })
 
   it("formats hour-scale durations", () => {
-    expect(formatDuration(1000, 1000 + 3661.25)).toBe("1h 1m 1.250s")
-  })
-
-  it("does not show 60 seconds", () => {
-    expect(formatDuration(1000, 1059.9999)).toBe("1m 0.000s")
+    expect(formatDuration("1970-01-01T00:16:40Z", "1970-01-01T01:17:41.250Z")).toBe("1h 1m 1.250s")
   })
 
   it("handles ISO strings", () => {
@@ -105,12 +108,12 @@ describe("formatDuration", () => {
 
   // An end before the start clamps to 0 rather than showing a negative duration.
   it("clamps negative durations to zero", () => {
-    expect(formatDuration(1030, 1000)).toBe("0.000s")
+    expect(formatDuration("1970-01-01T00:17:10Z", "1970-01-01T00:16:40Z")).toBe("0.000s")
   })
 
   // An unparseable endpoint yields a dash instead of a bogus number.
   it("returns a dash when start or end cannot be parsed", () => {
-    expect(formatDuration("bad", 1000)).toBe("—")
+    expect(formatDuration("bad", "1970-01-01T00:16:40Z")).toBe("—")
   })
 })
 
@@ -181,12 +184,10 @@ describe("errorMessageFrom", () => {
     expect(await errorMessageFrom(res)).toBe("plain text failure")
   })
 
-  // Over-long messages are capped and ellipsized so the UI can't be flooded.
-  it("truncates very long messages", async () => {
-    const long = "x".repeat(400)
-    const res = response(JSON.stringify({ message: long }), { status: 500 })
-    const result = await errorMessageFrom(res)
-    expect(result).toHaveLength(300)
-    expect(result.endsWith("…")).toBe(true)
+  // Long messages are returned whole; the UI decides how to collapse them.
+  it("does not truncate long messages", async () => {
+    const long = "x".repeat(10_000)
+    const res = response(JSON.stringify({ message: long }), { status: 400 })
+    expect(await errorMessageFrom(res)).toBe(long)
   })
 })

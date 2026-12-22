@@ -137,7 +137,7 @@ public class APIIntegrationTest {
     assertEquals(200, runPostStatus.getStatus());
     Map<String, Object> runResponse = runPostStatus.readEntity(Map.class);
 
-    // {"runId":"3944a016-...","configId":"340a7c70-...","configName":"...","startTime":1779139586.541141000,"endTime":null,
+    // {"runId":"3944a016-...","configId":"340a7c70-...","configName":"...","startTime":"2026-05-18T21:26:26.541141Z","endTime":null,
     // "runResult":null,"runType":"LOCAL","done":false,"error":null}
     String runId = (String) runResponse.get("runId");
     assertEquals(configId, runResponse.get("configId"));

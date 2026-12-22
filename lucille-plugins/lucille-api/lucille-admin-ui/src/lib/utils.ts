@@ -1,17 +1,10 @@
 import { type ClassValue, clsx } from "clsx"
 import { twMerge } from "tailwind-merge"
 
-export type ApiInstant = string | number | null | undefined
+export type ApiInstant = string | null | undefined
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
-}
-
-const MAX_ERROR_MESSAGE_LENGTH = 300
-
-function truncate(text: string): string {
-  if (text.length <= MAX_ERROR_MESSAGE_LENGTH) return text
-  return `${text.slice(0, MAX_ERROR_MESSAGE_LENGTH - 1)}…`
 }
 
 function tryParseJson(text: string): { ok: true; value: unknown } | { ok: false } {
@@ -31,10 +24,10 @@ export async function errorMessageFrom(res: Response): Promise<string> {
   const parsed = tryParseJson(body)
   if (parsed.ok) {
     const message = (parsed.value as Record<string, unknown> | null)?.message
-    return typeof message === "string" ? truncate(message) : statusLine
+    return typeof message === "string" ? message : statusLine
   }
 
-  return truncate(body)
+  return body
 }
 
 export function formatBytes(bytes: number): string {
@@ -49,10 +42,8 @@ export function formatBytes(bytes: number): string {
  */
 export function toEpochMs(value: ApiInstant): number {
   if (value === null || value === undefined || value === "") return Number.NaN
-  if (typeof value === "number") return value * 1000
-  const asNumber = Number(value)
-  if (!Number.isNaN(asNumber) && value.trim() !== "") return asNumber * 1000
-  return new Date(value).getTime()
+  // JavaScript only requires 3 fraction digits, Java writes up to 9. Cut the rest so that parsing does not depend on the browser.
+  return new Date(value.replace(/(\.\d{3})\d+/, "$1")).getTime()
 }
 
 /** Format an API instant as a locale date-time string, or a dash when absent. */

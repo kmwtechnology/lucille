@@ -369,6 +369,54 @@ public class IndexerRetryTest {
     assertTrue(send.documents().get(1) == docs.get(1));
   }
 
+  // An Indexer that leaves out a document and passes the rest to its parent: the parent sees the real attempt number and
+  // finality, and the document left out counts as applied and is not sent again.
+  @Test
+  public void testPassingOnPartOfASend() throws Exception {
+    TestMessenger messenger = new TestMessenger();
+    ScriptedIndexer indexer = new LeavingOutIndexer(TWO_RETRIES, messenger, false,
+        send -> List.of(retryable(send.documents().get(0))));
+
+    runBatch(indexer, messenger, docs("a", "leftOut", "b"));
+
+    assertEquals(List.of(List.of("a", "b"), List.of("a"), List.of("a")), indexer.sentIds());
+    assertEquals(List.of(1, 2, 3), indexer.sends.stream().map(PendingSend::attempt).toList());
+    assertEquals(List.of(false, false, true), indexer.sends.stream().map(PendingSend::isFinal).toList());
+    assertEquals(List.of("b", "leftOut"), idsWithEvent(messenger, Event.Type.FINISH));
+    assertEquals(List.of("a"), idsWithEvent(messenger, Event.Type.FAIL));
+  }
+
+  // If the parent throws and the exception is let through, the whole send stays pending, so when retries run out the
+  // document left out fails too.
+  @Test
+  public void testDocumentLeftOutFailsWhenTheParentAlwaysThrows() throws Exception {
+    TestMessenger messenger = new TestMessenger();
+    ScriptedIndexer indexer = new LeavingOutIndexer(TWO_RETRIES, messenger, false, send -> {
+      throw new IndexerRetryableException(503, "unavailable", null);
+    });
+
+    runBatch(indexer, messenger, docs("a", "leftOut", "b"));
+
+    assertEquals(3, indexer.sends.size());
+    assertEquals(List.of("a", "b", "leftOut"), idsWithEvent(messenger, Event.Type.FAIL));
+  }
+
+  // Returning the parent's exception as a failure of each document passed on keeps the retries and lets the document left
+  // out succeed.
+  @Test
+  public void testDocumentLeftOutSucceedsWhenTheParentsExceptionIsReturnedAsFailures() throws Exception {
+    TestMessenger messenger = new TestMessenger();
+    ScriptedIndexer indexer = new LeavingOutIndexer(TWO_RETRIES, messenger, true, send -> {
+      throw new IndexerRetryableException(503, "unavailable", null);
+    });
+
+    runBatch(indexer, messenger, docs("a", "leftOut", "b"));
+
+    assertEquals(List.of(List.of("a", "b"), List.of("a", "b"), List.of("a", "b")), indexer.sentIds());
+    assertEquals(List.of("leftOut"), idsWithEvent(messenger, Event.Type.FINISH));
+    assertEquals(List.of("a", "b"), idsWithEvent(messenger, Event.Type.FAIL));
+  }
+
   @Test
   public void testOwnershipIsCheckedOnTheWholeBatchBeforeEachAttempt() throws Exception {
     OwnershipMessenger messenger = new OwnershipMessenger();
@@ -494,6 +542,35 @@ public class IndexerRetryTest {
     protected List<IndexerFailure> sendToIndex(PendingSend send) throws IndexerException {
       sends.add(send);
       return script.apply(send);
+    }
+  }
+
+  /** Leaves out the document with id "leftOut" and passes the rest of each send to its parent. */
+  private static class LeavingOutIndexer extends ScriptedIndexer {
+
+    public static final Spec SPEC = ScriptedIndexer.SPEC;
+
+    private final boolean returnExceptionAsFailures;
+
+    LeavingOutIndexer(Config config, TestMessenger messenger, boolean returnExceptionAsFailures, Script script) {
+      super(config, messenger, script);
+      this.returnExceptionAsFailures = returnExceptionAsFailures;
+    }
+
+    @Override
+    protected List<IndexerFailure> sendToIndex(PendingSend send) throws IndexerException {
+      List<Document> rest = send.documents().stream().filter(doc -> !doc.getId().equals("leftOut")).toList();
+      if (rest.isEmpty()) {
+        return List.of();
+      }
+      try {
+        return super.sendToIndex(send.withDocuments(rest));
+      } catch (IndexerException e) {
+        if (!returnExceptionAsFailures) {
+          throw e;
+        }
+        return rest.stream().map(doc -> new IndexerFailure(doc, e)).toList();
+      }
     }
   }
 

@@ -410,6 +410,40 @@ public class LucilleResourceTest {
     assertTrue(json.get("runResult").get("message").asText().contains("Partial success."));
   }
 
+  @Test
+  public void testRunDetailsJsonTimesAreIso8601() {
+    RunDetails details = mock(RunDetails.class);
+    when(details.getStartTime()).thenReturn(Instant.parse("2026-11-18T14:48:00.123456Z"));
+    when(details.getEndTime()).thenReturn(Instant.parse("2026-11-18T15:48:00Z"));
+
+    JsonNode json = Jackson.newObjectMapper().valueToTree(RunDetailsResponse.from(details));
+
+    assertTrue(json.get("startTime").isTextual());
+    assertEquals("2026-11-18T14:48:00.123456Z", json.get("startTime").asText());
+    assertTrue(json.get("endTime").isTextual());
+    assertEquals("2026-11-18T15:48:00Z", json.get("endTime").asText());
+  }
+
+  @Test
+  public void testRunDetailsJsonKeepsNanosecondPrecision() {
+    RunDetails details = mock(RunDetails.class);
+    when(details.getStartTime()).thenReturn(Instant.parse("2026-11-18T14:48:00.123456789Z"));
+
+    JsonNode json = Jackson.newObjectMapper().valueToTree(RunDetailsResponse.from(details));
+
+    assertEquals("2026-11-18T14:48:00.123456789Z", json.get("startTime").asText());
+  }
+
+  @Test
+  public void testRunDetailsJsonUnfinishedRunHasNullEndTime() {
+    RunDetails details = mock(RunDetails.class);
+    when(details.getStartTime()).thenReturn(Instant.parse("2026-11-18T14:48:00Z"));
+
+    JsonNode json = Jackson.newObjectMapper().valueToTree(RunDetailsResponse.from(details));
+
+    assertTrue(json.get("endTime").isNull());
+  }
+
   private static Set<String> fieldNames(JsonNode node) {
     Set<String> fields = new HashSet<>();
     node.fieldNames().forEachRemaining(fields::add);

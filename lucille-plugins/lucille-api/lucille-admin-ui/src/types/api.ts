@@ -39,8 +39,8 @@ export interface Run {
   configId: string
   /** The config's name when the run started, kept if the config is later deleted. */
   configName: string
-  startTime: string | number | null
-  endTime: string | number | null
+  startTime: string | null
+  endTime: string | null
   runResult: RunResult | null
   runType: string | null
   done: boolean

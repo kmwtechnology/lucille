@@ -8,6 +8,7 @@ import { BackLink } from "@/components/back-link/back-link"
 import { useCreateConfig } from "@/hooks/use-create-config"
 import { validateConfigText } from "@/lib/validate-config"
 import { validateConfigName } from "@/lib/validate-config-name"
+import { ErrorMessage } from "@/components/error-message/error-message"
 import styles from "./config-create.module.css"
 
 export default function ConfigCreate() {
@@ -87,7 +88,7 @@ export default function ConfigCreate() {
             <div className={styles.formError}>{validation.message}</div>
           )}
           {state.status === "error" && (
-            <div className={styles.formError}>{state.error}</div>
+            <div className={styles.formError}><ErrorMessage message={state.error} /></div>
           )}
 
           <div className={styles.formActions}>

@@ -182,6 +182,8 @@ URL-encode the name in the request, for example `?name=nightly%20crawl`. Runs re
 | `GET` | `/v1/run` | **auth.** List all runs and their status. |
 | `GET` | `/v1/run/{runId}` | **auth.** Get details for a specific run. Details for the last 10,000 runs are stored. |
 
+`startTime` and `endTime` are ISO-8601 strings, and `endTime` is `null` until the run has finished.
+
 ### Authentication
 
 | Method | Path | Description |

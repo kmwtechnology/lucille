@@ -6,17 +6,17 @@
          from creating files it never writes to. -->
     <Appenders>
         <Console name="console" target="SYSTEM_OUT">
-            <PatternLayout pattern="[fork ${sys:surefire.forkNumber:-0}] %d{yy/MM/dd HH:mm:ss} %X{run_id} %X{id} %p %c{1}: %m%n" />
+            <PatternLayout pattern="[fork ${sys:surefire.forkNumber:-0}] %d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX}{UTC} %X{run_id} %X{id} %p %c{1}: %m%n" />
         </Console>
         <RollingFile name="file" createOnDemand="true" fileName="./log/com.kmwllc.lucille-${sys:surefire.forkNumber:-0}.log" filePattern="./log/com.kmwllc.lucille-${sys:surefire.forkNumber:-0}-%i.log">
-            <PatternLayout pattern="%d{yy/MM/dd HH:mm:ss} %X{run_id} %X{id} %p %c{1}: %m%n" />
+            <PatternLayout pattern="%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX}{UTC} %X{run_id} %X{id} %p %c{1}: %m%n" />
             <Policies>
                 <SizeBasedTriggeringPolicy size="10 MB" />
             </Policies>
             <DefaultRolloverStrategy max="20" />
         </RollingFile>
         <RollingFile name="heartbeat" createOnDemand="true" fileName="./log/heartbeat-${sys:surefire.forkNumber:-0}.log" filePattern="./log/heartbeat-${sys:surefire.forkNumber:-0}-%i.log" immediateFlush="true">
-            <PatternLayout pattern="%d{yy/MM/dd HH:mm:ss} %X{run_id} %X{id} %p %c{1}: %m%n" />
+            <PatternLayout pattern="%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX}{UTC} %X{run_id} %X{id} %p %c{1}: %m%n" />
             <Policies>
                 <SizeBasedTriggeringPolicy size="5 KB" />
             </Policies>
