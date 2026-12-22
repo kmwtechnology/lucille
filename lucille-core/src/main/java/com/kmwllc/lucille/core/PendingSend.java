@@ -12,6 +12,8 @@ import java.util.Set;
  * <p> The Indexer creates a new PendingSend for every attempt. On the first attempt it holds the whole batch; on a retry
  * it holds only the documents that are still pending, which are the ones the previous attempt reported with a retryable
  * failure or as {@link IndexerFailure#notSent(Document) not sent}. Documents are the same instances on every attempt.
+ * No attempt holds a document whose input the Indexer may no longer own (see
+ * {@link com.kmwllc.lucille.message.IndexerMessenger#ownsInput}), so even the first can hold less than the whole batch.
  *
  * <p> Instances are immutable. Only the Indexer creates them, other than through {@link #of(List)} and
  * {@link #withDocuments(List)}, so that members can be added without changing any Indexer implementation.
@@ -82,7 +84,7 @@ public final class PendingSend {
 
   /**
    * The documents to send now, in the order they were added to their batch: the whole batch on the first attempt, then
-   * only those still pending.
+   * only those still pending, and never one whose input may no longer be owned.
    *
    * @return An unmodifiable list of the documents to send.
    */

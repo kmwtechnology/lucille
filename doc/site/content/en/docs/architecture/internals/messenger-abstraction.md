@@ -204,7 +204,7 @@ A polled record is finished once the Worker has processed it and every document 
 
 In hybrid mode there is no destination topic. Documents pass from the Worker to the Indexer in memory, so the source record's offset is the only one. It can't be committed until every document made from that record has been indexed, and that is what the count tracks.
 
-If the Indexer reports a batch as not sent, because it could not confirm that the worker still owns the input, the records its documents came from stay unfinished, and after the next poll the worker rewinds the partition to the frontier so they are processed again. When partitions are revoked or lost, the documents from them still waiting in the queue, children included, are removed, so the partitions' next owner processes them. Documents from them that the Indexer has already taken, children included, fail its ownership check, so their batches are not sent.
+If the Indexer reports documents as not sent, because it could not confirm that the worker still owns their input, the records those documents came from stay unfinished, and after the next poll the worker rewinds the partition to the frontier so they are processed again. When partitions are revoked or lost, the documents from them still waiting in the queue, children included, are removed, so the partitions' next owner processes them. Documents from them that the Indexer has already taken, children included, fail its ownership check, so they are left out of their batches; the rest of each batch is still sent. The same holds for the documents of a rewound partition that the Indexer took before the rewind: they are left out, and the copies polled again are sent.
 
 This ensures offsets are only committed after everything a record produced has been indexed, providing at-least-once delivery without the Indexer having direct Kafka access.
 
@@ -258,7 +258,7 @@ Key behaviors:
 - **`pollDocToIndex()`** — takes from the shared `pipelineDest` queue (50ms timeout)
 - **`sendEvent(event)`** — produces to the Kafka event topic (same as other Kafka messengers). Also adds the doc ID to `idSet` if configured.
 - **`batchComplete(batch)`** — passes the batch to the worker messenger, which applies it on the worker thread before its next poll or commit.
-- **`batchNotSent(batch)`** — likewise, for a batch the Indexer skipped because the ownership check failed.
+- **`batchNotSent(batch)`** — likewise, for the documents of a batch the Indexer left out because the ownership check failed for them: the whole batch, or part of it.
 
 ## The MessengerFactory Pattern
 

@@ -6,6 +6,7 @@ import static org.junit.Assert.assertTrue;
 
 import com.kmwllc.lucille.core.spec.Spec;
 import com.kmwllc.lucille.core.spec.SpecBuilder;
+import com.kmwllc.lucille.message.MessengerException;
 import com.kmwllc.lucille.message.TestMessenger;
 import com.typesafe.config.Config;
 import com.typesafe.config.ConfigFactory;
@@ -13,7 +14,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 import org.junit.Test;
 
@@ -418,7 +421,7 @@ public class IndexerRetryTest {
   }
 
   @Test
-  public void testOwnershipIsCheckedOnTheWholeBatchBeforeEachAttempt() throws Exception {
+  public void testOwnershipOfEveryDocumentIsCheckedBeforeEachAttempt() throws Exception {
     OwnershipMessenger messenger = new OwnershipMessenger();
     ScriptedIndexer indexer = new ScriptedIndexer(TWO_RETRIES, messenger,
         send -> send.attempt() == 1 ? List.of(retryable(send.documents().get(1))) : List.of());
@@ -432,19 +435,162 @@ public class IndexerRetryTest {
   }
 
   @Test
-  public void testLosingOwnershipOfAnAppliedDocumentStopsTheRetry() throws Exception {
+  public void testDocumentWhoseInputIsNotOwnedIsLeftOutAndTheRestIsSent() throws Exception {
     OwnershipMessenger messenger = new OwnershipMessenger();
-    // a is applied by the first attempt; its input is lost before the retry, which would send only b.
+    messenger.unowned.add("b");
+    ScriptedIndexer indexer = new ScriptedIndexer(TWO_RETRIES, messenger, send -> List.of());
+
+    runBatch(indexer, messenger, docs("a", "b", "c"));
+
+    // b is never sent, gets no event and is not marked complete; the messenger is told about it alone
+    assertEquals(List.of(List.of("a", "c")), indexer.sentIds());
+    assertEquals(List.of("a", "c"), idsWithEvent(messenger, Event.Type.FINISH));
+    assertEquals(List.of(), idsWithEvent(messenger, Event.Type.FAIL));
+    assertEquals(List.of(List.of("a", "c")), messenger.batchesCompleted);
+    assertEquals(List.of(List.of("b")), messenger.batchesNotSent);
+  }
+
+  @Test
+  public void testBatchIsNotSentWhenNoneOfItsInputIsOwned() throws Exception {
+    OwnershipMessenger messenger = new OwnershipMessenger();
+    messenger.unowned.addAll(List.of("a", "b"));
+    ScriptedIndexer indexer = new ScriptedIndexer(TWO_RETRIES, messenger, send -> List.of());
+
+    runBatch(indexer, messenger, docs("a", "b"));
+
+    assertEquals(List.of(), indexer.sentIds());
+    assertEquals(List.of(), messenger.getSentEvents());
+    assertEquals(List.of(), messenger.batchesCompleted);
+    assertEquals(List.of(List.of("a", "b")), messenger.batchesNotSent);
+  }
+
+  @Test
+  public void testLosingOwnershipOfAnAppliedDocumentLeavesItOutAndTheRetryGoesOn() throws Exception {
+    OwnershipMessenger messenger = new OwnershipMessenger();
+    // a is applied by the first attempt; its input is lost before the retry, which sends only b.
     ScriptedIndexer indexer = new ScriptedIndexer(TWO_RETRIES, messenger, send -> {
-      messenger.unowned = "a";
+      messenger.unowned.add("a");
+      return send.attempt() == 1 ? List.of(retryable(send.documents().get(1))) : List.of();
+    });
+
+    runBatch(indexer, messenger, docs("a", "b"));
+
+    // a was applied, but it is delivered again to whoever owns its input now, who sends its event: it gets none here
+    assertEquals(List.of(List.of("a", "b"), List.of("b")), indexer.sentIds());
+    assertEquals(List.of("b"), idsWithEvent(messenger, Event.Type.FINISH));
+    assertEquals(List.of(), idsWithEvent(messenger, Event.Type.FAIL));
+    assertEquals(List.of(List.of("b")), messenger.batchesCompleted);
+    assertEquals(List.of(List.of("a")), messenger.batchesNotSent);
+  }
+
+  @Test
+  public void testLosingOwnershipOfAPendingDocumentStopsItsRetryAndCompletesTheRest() throws Exception {
+    OwnershipMessenger messenger = new OwnershipMessenger();
+    // a is applied by the first attempt and b is to be retried; b's input is lost before the retry.
+    ScriptedIndexer indexer = new ScriptedIndexer(TWO_RETRIES, messenger, send -> {
+      messenger.unowned.add("b");
       return List.of(retryable(send.documents().get(1)));
     });
 
     runBatch(indexer, messenger, docs("a", "b"));
 
+    // no second attempt is made, as nothing owned is pending. b does not fail: it gets no event at all
     assertEquals(List.of(List.of("a", "b")), indexer.sentIds());
-    assertEquals(List.of(), messenger.getSentEvents());
-    assertEquals(List.of(List.of("a", "b")), messenger.batchesNotSent);
+    assertEquals(List.of("a"), idsWithEvent(messenger, Event.Type.FINISH));
+    assertEquals(List.of(), idsWithEvent(messenger, Event.Type.FAIL));
+    assertEquals(List.of(List.of("a")), messenger.batchesCompleted);
+    assertEquals(List.of(List.of("b")), messenger.batchesNotSent);
+  }
+
+  @Test
+  public void testLosingOwnershipOfAPermanentlyFailedDocumentSendsNoFailEventForIt() throws Exception {
+    OwnershipMessenger messenger = new OwnershipMessenger();
+    // a is rejected by the first attempt and c is to be retried; a's input is lost before the retry.
+    ScriptedIndexer indexer = new ScriptedIndexer(TWO_RETRIES, messenger, send -> {
+      if (send.attempt() > 1) {
+        return List.of();
+      }
+      messenger.unowned.add("a");
+      return List.of(permanent(send.documents().get(0)), retryable(send.documents().get(2)));
+    });
+
+    runBatch(indexer, messenger, docs("a", "b", "c"));
+
+    assertEquals(List.of(List.of("a", "b", "c"), List.of("c")), indexer.sentIds());
+    assertEquals(List.of("b", "c"), idsWithEvent(messenger, Event.Type.FINISH));
+    assertEquals(List.of(), idsWithEvent(messenger, Event.Type.FAIL));
+    assertEquals(List.of(List.of("a")), messenger.batchesNotSent);
+  }
+
+  @Test
+  public void testDocumentLeftOutStaysOutWhenItsInputIsOwnedAgain() throws Exception {
+    OwnershipMessenger messenger = new OwnershipMessenger();
+    messenger.unowned.add("a");
+    // b is retried twice. a's input is owned again before the first retry, but a must not join a later attempt: it has
+    // been reported as not sent, and is delivered again
+    ScriptedIndexer indexer = new ScriptedIndexer(TWO_RETRIES, messenger, send -> {
+      messenger.unowned.clear();
+      return send.isFinal() ? List.of() : List.of(retryable(send.documents().get(0)));
+    });
+
+    runBatch(indexer, messenger, docs("a", "b"));
+
+    assertEquals(List.of(List.of("b"), List.of("b"), List.of("b")), indexer.sentIds());
+    assertEquals(List.of("b"), idsWithEvent(messenger, Event.Type.FINISH));
+    assertEquals(List.of(List.of("a")), messenger.batchesNotSent);
+    // a is not asked about again either
+    assertEquals(List.of("a", "b", "b", "b"), messenger.ownershipChecks);
+  }
+
+  @Test
+  public void testSendThatThrowsFailsOnlyTheDocumentsThatWereSent() throws Exception {
+    OwnershipMessenger messenger = new OwnershipMessenger();
+    messenger.unowned.add("b");
+    ScriptedIndexer indexer = new ScriptedIndexer(TWO_RETRIES, messenger, send -> {
+      throw new IndexerException("destination rejected the request");
+    });
+
+    runBatch(indexer, messenger, docs("a", "b", "c"));
+
+    assertEquals(List.of(List.of("a", "c")), indexer.sentIds());
+    assertEquals(List.of(), idsWithEvent(messenger, Event.Type.FINISH));
+    assertEquals(List.of("a", "c"), idsWithEvent(messenger, Event.Type.FAIL));
+    assertEquals(List.of(List.of("a", "c")), messenger.batchesCompleted);
+    assertEquals(List.of(List.of("b")), messenger.batchesNotSent);
+  }
+
+  @Test
+  public void testDocumentHeldBackBehindOneThatIsLeftOutIsSentByTheRetry() throws Exception {
+    OwnershipMessenger messenger = new OwnershipMessenger();
+    // The first attempt fails a retryably and holds b back behind it. a's input is lost before the retry, which then
+    // holds only b.
+    ScriptedIndexer indexer = new ScriptedIndexer(TWO_RETRIES, messenger, send -> {
+      if (send.attempt() > 1) {
+        return List.of();
+      }
+      messenger.unowned.add("a");
+      return List.of(retryable(send.documents().get(0)), IndexerFailure.notSent(send.documents().get(1)));
+    });
+
+    runBatch(indexer, messenger, docs("a", "b"));
+
+    assertEquals(List.of(List.of("a", "b"), List.of("b")), indexer.sentIds());
+    assertEquals(List.of("b"), idsWithEvent(messenger, Event.Type.FINISH));
+    assertEquals(List.of(), idsWithEvent(messenger, Event.Type.FAIL));
+    assertEquals(List.of(List.of("a")), messenger.batchesNotSent);
+  }
+
+  @Test
+  public void testDocumentLeftOutWithoutRetriesConfigured() throws Exception {
+    OwnershipMessenger messenger = new OwnershipMessenger();
+    messenger.unowned.add("a");
+    ScriptedIndexer indexer = new ScriptedIndexer(ConfigFactory.parseString("batchSize: 10"), messenger, send -> List.of());
+
+    runBatch(indexer, messenger, docs("a", "b"));
+
+    assertEquals(List.of(List.of("b")), indexer.sentIds());
+    assertEquals(List.of("b"), idsWithEvent(messenger, Event.Type.FINISH));
+    assertEquals(List.of(List.of("a")), messenger.batchesNotSent);
   }
 
   @Test
@@ -579,12 +725,19 @@ public class IndexerRetryTest {
 
     final List<String> ownershipChecks = new ArrayList<>();
     final List<List<String>> batchesNotSent = new ArrayList<>();
-    volatile String unowned;
+    final List<List<String>> batchesCompleted = new ArrayList<>();
+    final Set<String> unowned = ConcurrentHashMap.newKeySet();
 
     @Override
     public boolean ownsInput(Document doc) {
       ownershipChecks.add(doc.getId());
-      return !doc.getId().equals(unowned);
+      return !unowned.contains(doc.getId());
+    }
+
+    @Override
+    public void batchComplete(List<Document> batch) throws MessengerException {
+      batchesCompleted.add(batch.stream().map(Document::getId).toList());
+      super.batchComplete(batch);
     }
 
     @Override

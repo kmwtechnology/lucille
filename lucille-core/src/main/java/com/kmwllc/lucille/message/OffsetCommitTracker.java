@@ -146,7 +146,7 @@ class OffsetCommitTracker {
     return polledOffsets != null && polledOffsets.contains(offset);
   }
 
-  /** Records the offsets of a batch the Indexer did not send, for {@link #rewindUnsent} to check after the next poll. */
+  /** Records the offsets of documents the Indexer did not send, for {@link #rewindUnsent} to check after the next poll. */
   void batchNotSent(List<Document> batch) {
     for (Document doc : batch) {
       if (doc instanceof KafkaDocument kafkaDoc) {
@@ -161,7 +161,7 @@ class OffsetCommitTracker {
   }
 
   /**
-   * Called after each poll, once any rebalance callback has run. A batch is not sent when ownership cannot be confirmed,
+   * Called after each poll, once any rebalance callback has run. A document is not sent when ownership cannot be confirmed,
    * usually because the consumer was evicted, in which case the poll that follows reports the partition lost and its
    * offsets are already dropped here. But the check is conservative (the Indexer's poll deadline runs slightly ahead of
    * the consumer's own), so the consumer may still own a partition whose documents were not sent. Their offsets are
