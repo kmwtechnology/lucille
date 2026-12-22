@@ -1188,9 +1188,23 @@ public class OpenSearchIndexerTest {
   }
 
   @Test
-  public void testDocumentVersioningWithUpdate() throws Exception {
+  public void testUpdateWithExternalVersionTypeFails() {
+    // a version on a bulk update action is rejected by the engine with a 400, so the combination fails at startup
+    for (String type : List.of("External", "ExternalGte", "external_gte")) {
+      Config config = ConfigFactory.load("OpenSearchIndexerTest/versioningUpdate.conf")
+          .withValue("indexer.opensearch.versionType", ConfigValueFactory.fromAnyRef(type));
+      IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+          () -> new OpenSearchIndexer(config.getConfig("indexer"), new IndexerContext(new TestMessenger(), false, "testing", null), mockClient));
+      assertTrue(e.getMessage().contains("opensearch.update"));
+      assertTrue(e.getMessage().contains("opensearch.versionType"));
+    }
+  }
+
+  @Test
+  public void testUpdateWithInternalVersionTypeSendsNoVersion() throws Exception {
     TestMessenger messenger = new TestMessenger();
-    Config config = ConfigFactory.load("OpenSearchIndexerTest/versioningUpdate.conf");
+    Config config = ConfigFactory.load("OpenSearchIndexerTest/versioningUpdate.conf")
+        .withValue("indexer.opensearch.versionType", ConfigValueFactory.fromAnyRef("Internal"));
 
     KafkaDocument doc = new KafkaDocument(
         new ObjectMapper().createObjectNode()
@@ -1201,17 +1215,56 @@ public class OpenSearchIndexerTest {
     OpenSearchIndexer indexer = new OpenSearchIndexer(config.getConfig("indexer"), new IndexerContext(messenger, false, "testing", null), mockClient);
     messenger.sendForIndexing(doc);
     indexer.run(1);
-    ArgumentCaptor<BulkRequest> bulkRequestArgumentCaptor = ArgumentCaptor.forClass(BulkRequest.class);
 
+    ArgumentCaptor<BulkRequest> bulkRequestArgumentCaptor = ArgumentCaptor.forClass(BulkRequest.class);
     verify(mockClient, times(1)).bulk(bulkRequestArgumentCaptor.capture());
 
-    BulkRequest br = bulkRequestArgumentCaptor.getValue();
-    List<BulkOperation> requests = br.operations();
-    UpdateOperation indexRequest = requests.get(0).update();
+    UpdateOperation updateRequest = bulkRequestArgumentCaptor.getValue().operations().get(0).update();
+    assertEquals("doc1", updateRequest.id());
+    assertNull(updateRequest.version());
+    assertNull(updateRequest.versionType());
+  }
 
-    Long expectedVersion = Long.valueOf(100);
-    assertEquals("doc1", indexRequest.id());
-    assertEquals(expectedVersion, indexRequest.version());
+  // A delete by id carries the delete document's routingField value, as an upload does, so it reaches the shard that
+  // holds the document. A delete document without the field is sent without routing.
+  @Test
+  public void testDeleteByIdRouting() throws Exception {
+    Config config = ConfigFactory.load("OpenSearchIndexerTest/routing.conf")
+        .withValue("indexer.deletionMarker.field", ConfigValueFactory.fromAnyRef("deleted"))
+        .withValue("indexer.deletionMarker.value", ConfigValueFactory.fromAnyRef("true"))
+        .withValue("indexer.batchSize", ConfigValueFactory.fromAnyRef(2));
+    OpenSearchIndexer indexer = new OpenSearchIndexer(config.getConfig("indexer"), new IndexerContext(new TestMessenger(), false, "testing", null), mockClient);
+
+    Document routed = Document.create("doc1");
+    routed.setField("routing", "parent1");
+    routed.setField("deleted", "true");
+    Document unrouted = Document.create("doc2");
+    unrouted.setField("deleted", "true");
+    assertTrue(indexer.sendToIndex(PendingSend.of(List.of(routed, unrouted))).isEmpty());
+
+    ArgumentCaptor<BulkRequest> captor = ArgumentCaptor.forClass(BulkRequest.class);
+    verify(mockClient, times(1)).bulk(captor.capture());
+    List<BulkOperation> operations = captor.getValue().operations();
+    assertEquals(2, operations.size());
+    assertEquals("doc1", operations.get(0).delete().id());
+    assertEquals("parent1", operations.get(0).delete().routing());
+    assertEquals("doc2", operations.get(1).delete().id());
+    assertNull(operations.get(1).delete().routing());
+  }
+
+  // Without routingField, a delete by id is sent without routing even if the document has a field named routing.
+  @Test
+  public void testDeleteByIdNoRoutingField() throws Exception {
+    OpenSearchIndexer indexer = new OpenSearchIndexer(versionedDeleteConfig().getConfig("indexer"), new IndexerContext(new TestMessenger(), false, "testing", null), mockClient);
+
+    Document doc = Document.create("doc1");
+    doc.setField("routing", "parent1");
+    doc.setField("deleted", "true");
+    assertTrue(indexer.sendToIndex(PendingSend.of(List.of(doc))).isEmpty());
+
+    ArgumentCaptor<BulkRequest> captor = ArgumentCaptor.forClass(BulkRequest.class);
+    verify(mockClient, times(1)).bulk(captor.capture());
+    assertNull(captor.getValue().operations().get(0).delete().routing());
   }
 
   private static Config versionedDeleteConfig() {
@@ -2278,6 +2331,22 @@ public class OpenSearchIndexerTest {
     }
   }
 
+  /** Leaves out the document with id "leftOut" and passes the rest of each send to OpenSearchIndexer. */
+  private static class LeavingOutOpenSearchIndexer extends OpenSearchIndexer {
+
+    public static final Spec SPEC = OpenSearchIndexer.SPEC;
+
+    LeavingOutOpenSearchIndexer(Config config, IndexerContext context, OpenSearchClient client) {
+      super(config, context, client);
+    }
+
+    @Override
+    protected List<IndexerFailure> sendToIndex(PendingSend send) throws IndexerException {
+      return super.sendToIndex(send.withDocuments(
+          send.documents().stream().filter(doc -> !doc.getId().equals("leftOut")).toList()));
+    }
+  }
+
   /**
    * An OpenSearchIndexer subclass that always throws an {@link IndexerRetryableException}
    * with HTTP status 503, used to verify that status codes not in the configured
@@ -2705,6 +2774,33 @@ public class OpenSearchIndexerTest {
     inOrder.verify(mockClient).deleteByQuery(any(DeleteByQueryRequest.class));
     inOrder.verify(mockClient).bulk(any(BulkRequest.class));
     assertEquals(List.of(List.of("doc1"), List.of("doc1"), List.of("doc3")), bulkRequestIds(mockClient, 3));
+    assertTrue(messenger.getSentEvents().stream().allMatch(e -> e.getType() == Event.Type.FINISH));
+  }
+
+  // A subclass that passes on part of a send with withDocuments keeps the order across attempts: with PendingSend.of,
+  // every attempt would look final, and the delete-by-query would be sent before the retry of doc1.
+  @Test
+  public void testRetryResumesInInputOrderWhenASubclassPassesOnPartOfTheSend() throws Exception {
+    deleteByQuerySucceeds();
+    stubBulk(statuses("doc1", 429),
+        statuses("doc1", 201),
+        statuses("doc3", 201));
+
+    TestMessenger messenger = new TestMessenger();
+    OpenSearchIndexer indexer = new LeavingOutOpenSearchIndexer(retryWithDeletesConfig().getConfig("indexer"),
+        new IndexerContext(messenger, false, "testing", null), mockClient);
+    messenger.sendForIndexing(Document.create("doc1"));
+    messenger.sendForIndexing(Document.create("leftOut"));
+    messenger.sendForIndexing(deleteByQueryDoc("doc2", "P"));
+    messenger.sendForIndexing(Document.create("doc3"));
+    indexer.run(4);
+
+    InOrder inOrder = Mockito.inOrder(mockClient);
+    inOrder.verify(mockClient, times(2)).bulk(any(BulkRequest.class));
+    inOrder.verify(mockClient).deleteByQuery(any(DeleteByQueryRequest.class));
+    inOrder.verify(mockClient).bulk(any(BulkRequest.class));
+    assertEquals(List.of(List.of("doc1"), List.of("doc1"), List.of("doc3")), bulkRequestIds(mockClient, 3));
+    assertEquals(4, messenger.getSentEvents().size());
     assertTrue(messenger.getSentEvents().stream().allMatch(e -> e.getType() == Event.Type.FINISH));
   }
 
