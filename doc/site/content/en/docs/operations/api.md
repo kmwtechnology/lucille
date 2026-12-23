@@ -157,11 +157,51 @@ All endpoints are under the `/v1` prefix. Endpoints marked **auth** require cred
 
 | Method | Path | Description |
 |---|---|---|
-| `POST` | `/v1/run` | **auth.** Start a run. Request body: `{"configId": "<uuid>"}`. Returns `RunDetails`. |
+| `POST` | `/v1/run` | **auth.** Start a run. Request body: `{"configId": "<uuid>"}`. Returns the new run, in the [run response](#run-response) shape. |
 | `GET` | `/v1/run` | **auth.** List all runs and their status. |
 | `GET` | `/v1/run/{runId}` | **auth.** Get details for a specific run. Details for the last 10,000 runs are stored. |
 
-`startTime` and `endTime` are ISO-8601 strings, and `endTime` is `null` until the run has finished.
+#### Run response
+
+`POST /v1/run` and `GET /v1/run/{runId}` return one run, and `GET /v1/run` returns a list of them. A finished run looks like this:
+
+```json
+{
+  "runId": "0b0c6f5e-3f0a-4a53-9a57-2f6f3f1d8c11",
+  "configId": "9d2e7c1a-6b4f-4e0e-8d53-1c0a5b7e4a92",
+  "startTime": "2026-12-22T14:48:00.123Z",
+  "endTime": "2026-12-22T14:48:12.468Z",
+  "runResult": {
+    "status": true,
+    "hasFailingDocs": true,
+    "message": "RUN SUMMARY: Partial success. 1/1 connectors complete. Some docs failed.\n\nconnector1: complete. 7 docs succeeded. 2 docs FAILED. 1 docs dropped. Time: 12.30 secs.",
+    "connectorResults": [
+      {"connectorName": "connector1", "status": true, "numSucceeded": 7, "numFailed": 2, "numDropped": 1}
+    ]
+  },
+  "runType": "LOCAL",
+  "done": true,
+  "error": null
+}
+```
+
+| Field | Description |
+|---|---|
+| `runId`, `configId` | The run, and the config it was started with. |
+| `startTime`, `endTime` | ISO-8601 strings. `endTime` is `null` until the run has finished. |
+| `runResult` | The outcome of the run. `null` while the run is in progress, or if it failed before producing one. |
+| `runType` | The type of run. The API launches `LOCAL` runs. |
+| `done` | Whether the run has finished, successfully or not. |
+| `error` | Why the run failed before producing a `runResult`: `className`, `message`, `rootCauseClassName` and `rootCauseMessage`. Otherwise `null`. |
+
+The fields of `runResult`:
+
+| Field | Description |
+|---|---|
+| `status` | Whether the run succeeded. |
+| `hasFailingDocs` | Whether any document failed. When `status` is also `true`, the run is a partial success. |
+| `message` | Human-readable run summary. |
+| `connectorResults` | One entry per connector that ran, in order: `connectorName`, `status`, `numSucceeded`, `numFailed` and `numDropped`. |
 
 ### Authentication
 

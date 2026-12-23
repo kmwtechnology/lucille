@@ -2,15 +2,18 @@ import type { Run } from "@/types/api"
 import type { RunStatus, RunTone } from "./run-status.types"
 import styles from "./run-status.module.css"
 
-// Running until done; then Succeeded/Failed from runResult.status.
+// Running until done; then Failed, Succeeded, or Partial success if some documents failed.
 export function runStatus(run: Run): RunStatus {
   if (!run.done) {
     return { label: "Running", tone: "running" }
   }
   if (run.runResult) {
-    return run.runResult.status
-      ? { label: "Succeeded", tone: "success" }
-      : { label: "Failed", tone: "failure" }
+    if (!run.runResult.status) {
+      return { label: "Failed", tone: "failure" }
+    }
+    return run.runResult.hasFailingDocs
+      ? { label: "Partial success", tone: "warning" }
+      : { label: "Succeeded", tone: "success" }
   }
   return { label: "Failed", tone: "failure" }
 }
@@ -19,6 +22,7 @@ const toneClass: Record<RunTone, string | undefined> = {
   running: styles.running,
   success: styles.success,
   failure: styles.failure,
+  warning: styles.warning,
 }
 
 export function RunStatusBadge({ run }: { run: Run }) {

@@ -1,7 +1,7 @@
 @reference "../../index.css";
 
 .badge {
-  @apply inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium;
+  @apply inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium;
 }
 
 .running {
@@ -10,6 +10,10 @@
 
 .success {
   @apply bg-teal-100 text-teal-800;
+}
+
+.warning {
+  @apply bg-amber-100 text-amber-800;
 }
 
 .failure {

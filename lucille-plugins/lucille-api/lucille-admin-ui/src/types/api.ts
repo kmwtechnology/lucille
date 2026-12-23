@@ -12,14 +12,15 @@ export interface ConnectorResult {
 
 /**
  * Outcome of a completed run (RunResult). `status` true means success;
- * `message` is the human-readable run summary. `connectorResults` has one
- * entry per connector that ran, in order.
+ * `hasFailingDocs` means some documents failed, so with a true status the run is
+ * a partial success. `message` is the human-readable run summary.
+ * `connectorResults` has one entry per connector that ran, in order.
  */
 export interface RunResult {
   status: boolean
+  hasFailingDocs: boolean
   connectorResults: ConnectorResult[]
   message: string
-  runId: string
 }
 
 /**
