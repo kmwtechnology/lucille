@@ -52,13 +52,13 @@ docker build --target server -t lucille-server:latest .
 docker build --target all -t lucille-all:latest .
 ```
 
-For `lucille-all`, build with:
+For an amd64 `lucille-all`, build with:
 
 ```bash
 mvn clean install -DskipTests -Djavacpp.platform=linux-x86_64
 ```
 
-Use `linux-arm64` instead to match an arm64 image. Without the platform flag, the video and OCR plugins bring native libraries for every OS and architecture, which the image cannot load. `-DskipTests` is required whenever the chosen platform is not the build machine's: the video and OCR tests load those natives and fail with `UnsatisfiedLinkError`. The release workflow builds the published images the same way.
+For arm64, use the command under [Which Image?](#which-image) instead. Without the platform flag, the video and OCR plugins bring native libraries for every OS and architecture, which the image cannot load. `-DskipTests` is required whenever the chosen platform is not the build machine's: the video and OCR tests load those natives and fail with `UnsatisfiedLinkError`. The release workflow builds the published images the same way.
 
 ## Usage
 

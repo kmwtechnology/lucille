@@ -7,7 +7,8 @@
 # Run `mvn clean install` first so each stage's target/lib exists. The `core` stage is intentionally
 # the LAST stage in this file so that a plain `docker build .` (no --target) produces the minimal core
 # image; building the larger all-plugins image is an explicit opt-in via `--target all`.
-# For lucille-all, build with `mvn clean install -DskipTests -Djavacpp.platform=linux-x86_64` (or linux-arm64).
+# For an amd64 lucille-all, build with `mvn clean install -DskipTests -Djavacpp.platform=linux-x86_64`. arm64 needs more
+# flags; see the `all` stage below.
 # Without the platform flag, the video and OCR plugins bring JavaCPP natives for every OS and architecture
 # (~180 MB of jars the image can't load). -DskipTests is required whenever the chosen platform is not the build
 # machine's: the video and OCR tests load those natives and fail with UnsatisfiedLinkError.
