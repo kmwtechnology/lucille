@@ -614,6 +614,7 @@ public class Runner {
       boolean bypassIndexer) throws Exception {
     String pipelineName = connector.getPipelineName();
     WorkerPool workerPool = null;
+    IndexerMessenger indexerMessenger = null;
     Indexer indexer = null;
     Thread indexerThread = null;
     PublisherImpl publisher = null;
@@ -638,7 +639,7 @@ public class Runner {
         }
 
         try {
-          IndexerMessenger indexerMessenger = indexerMessengerFactory.create();
+          indexerMessenger = indexerMessengerFactory.create();
           indexer = IndexerFactory.fromConfig(config, indexerMessenger, bypassIndexer, metricsPrefix, localRunId);
         } catch (Exception e) {
           log.error("Error creating indexer from config.", e);
@@ -648,8 +649,6 @@ public class Runner {
         if (!indexer.validateConnection()) {
           String msg = "Indexer could not connect.";
           log.error(msg);
-          // clean up indexer lifecycle which was created but never run in a thread.
-          indexer.closeConnection();
           return new ConnectorResult(connector, publisher, false, msg);
         }
 
@@ -695,6 +694,27 @@ public class Runner {
       if (indexerThread != null) {
         indexer.terminate();
         indexerThread.join(DEFAULT_WORKER_INDEXER_JOIN_TIMEOUT);
+      } else {
+        closeUnstartedIndexer(indexer, indexerMessenger);
+      }
+    }
+  }
+
+  // An Indexer closes its messenger and its connection as its thread ends; without a thread that is left to do here.
+  // Either argument is null if it was never created.
+  private static void closeUnstartedIndexer(Indexer indexer, IndexerMessenger indexerMessenger) {
+    if (indexerMessenger != null) {
+      try {
+        indexerMessenger.close();
+      } catch (Exception e) {
+        log.error("Error closing the messenger of an Indexer that was not started", e);
+      }
+    }
+    if (indexer != null) {
+      try {
+        indexer.closeConnection();
+      } catch (Exception e) {
+        log.error("Error closing the connection of an Indexer that was not started", e);
       }
     }
   }

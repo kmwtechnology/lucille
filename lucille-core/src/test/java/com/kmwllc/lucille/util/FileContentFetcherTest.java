@@ -1,6 +1,7 @@
 package com.kmwllc.lucille.util;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -30,6 +31,7 @@ import org.apache.commons.io.IOUtils;
 import org.junit.Test;
 import org.mockito.MockedConstruction;
 import org.mockito.MockedStatic;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 
 public class FileContentFetcherTest {
 
@@ -197,6 +199,37 @@ public class FileContentFetcherTest {
 
       // Google should still be unavailable
       assertThrows(IOException.class, () -> FileContentFetcher.getOneTimeInputStream("gs://bucket/hello.txt", cloudOptions));
+    }
+  }
+
+  @Test
+  public void testUncheckedFailureStopsTheOneTimeClient() throws Exception {
+    // S3 reports a missing file with an unchecked exception; an Error must not leave the client running either
+    for (Throwable failure : List.of(NoSuchKeyException.builder().message("no such key").build(), new NoClassDefFoundError("mock"))) {
+      S3StorageClient client = mock(S3StorageClient.class);
+      when(client.getFileContentStream(any())).thenThrow(failure);
+      IOException stopFailure = new IOException("mock stop exc");
+      doThrow(stopFailure).when(client).stop();
+
+      try (MockedStatic<StorageClient> mockedStatic = mockStatic(StorageClient.class)) {
+        mockedStatic.when(() -> StorageClient.create(any(), any())).thenReturn(client);
+        Throwable thrown = assertThrows(Throwable.class,
+            () -> FileContentFetcher.getOneTimeInputStream("s3://my_bucket/missing.txt", ConfigFactory.empty()));
+        assertSame(failure, thrown);
+        assertSame(stopFailure, thrown.getSuppressed()[0]);
+      }
+      verify(client, times(1)).stop();
+    }
+  }
+
+  @Test
+  public void testUncheckedFailureToStartStopsTheClients() throws Exception {
+    Config cloudOptions = ConfigFactory.parseResourcesAnySyntax("FileContentFetcherTest/s3Only.conf");
+    try (MockedConstruction<S3StorageClient> clients = mockConstruction(S3StorageClient.class,
+        (mock, context) -> doThrow(new IllegalStateException("mock")).when(mock).start())) {
+      DefaultFileContentFetcher fetcher = new DefaultFileContentFetcher(cloudOptions);
+      assertThrows(IllegalStateException.class, fetcher::start);
+      verify(clients.constructed().get(0), times(1)).stop();
     }
   }
 

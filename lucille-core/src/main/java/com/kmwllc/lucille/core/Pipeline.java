@@ -34,7 +34,7 @@ public class Pipeline {
         attempted.add(stage);
         stage.start();
       }
-    } catch (StageException | RuntimeException e) {
+    } catch (Throwable t) {
       for (Stage stage : attempted) {
         try {
           stage.stop();
@@ -42,7 +42,7 @@ public class Pipeline {
           log.error("Error stopping stage {} after a stage failed to start", stage.getName(), stopException);
         }
       }
-      throw e;
+      throw t;
     }
   }
 

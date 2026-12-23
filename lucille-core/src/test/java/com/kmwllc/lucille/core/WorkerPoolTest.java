@@ -1,11 +1,15 @@
 package com.kmwllc.lucille.core;
 import static org.junit.Assert.assertTrue;
 
+import com.kmwllc.lucille.core.spec.Spec;
+import com.kmwllc.lucille.core.spec.SpecBuilder;
 import com.kmwllc.lucille.message.MessengerException;
 import com.kmwllc.lucille.message.TestMessenger;
 import com.kmwllc.lucille.message.WorkerMessengerFactory;
 import com.typesafe.config.Config;
 import com.typesafe.config.ConfigFactory;
+import java.util.Iterator;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -109,6 +113,62 @@ public class WorkerPoolTest {
     assertEquals(2, created.get());
     assertFalse(pool.isAlive());
     assertFalse(areLucilleThreadsRunning());
+  }
+
+  @Test
+  public void testMessengerIsClosedWhenAWorkerCannotBeCreated() throws Exception {
+    TestMessenger messenger = Mockito.spy(new TestMessenger());
+    Config config = ConfigFactory.parseString("pipelines: [{name: p, threads: 1, stages: ["
+        + "{class: \"com.kmwllc.lucille.stage.ErrorStage\", exceptionOnStart: true}]}]");
+    WorkerPool pool = new WorkerPool(config, "p", null, WorkerMessengerFactory.getConstantFactory(messenger), "");
+
+    assertThrows(StageException.class, pool::start);
+
+    verify(messenger, times(1)).close();
+    assertFalse(areLucilleThreadsRunning());
+  }
+
+  @Test
+  public void testAnErrorStartingAWorkerStopsTheOthers() throws Exception {
+    // as when the second worker runs out of memory loading a model: the first is already running
+    TestMessenger first = Mockito.spy(new TestMessenger());
+    TestMessenger second = Mockito.spy(new TestMessenger());
+    Iterator<TestMessenger> messengers = List.of(first, second).iterator();
+    ErrorOnSecondStartStage.starts.set(0);
+    Config config = ConfigFactory.parseString("pipelines: [{name: p, threads: 2, stages: ["
+        + "{class: \"" + ErrorOnSecondStartStage.class.getName() + "\"}]}]");
+    WorkerPool pool = new WorkerPool(config, "p", null, messengers::next, "");
+
+    assertThrows(OutOfMemoryError.class, pool::start);
+    pool.join(5000);
+
+    assertFalse(pool.isAlive());
+    verify(first, times(1)).close();
+    verify(second, times(1)).close();
+    assertFalse(areLucilleThreadsRunning());
+  }
+
+  public static class ErrorOnSecondStartStage extends Stage {
+
+    public static final Spec SPEC = SpecBuilder.stage().build();
+
+    static final AtomicInteger starts = new AtomicInteger();
+
+    public ErrorOnSecondStartStage(Config config) {
+      super(config);
+    }
+
+    @Override
+    public void start() {
+      if (starts.incrementAndGet() == 2) {
+        throw new OutOfMemoryError("simulated");
+      }
+    }
+
+    @Override
+    public Iterator<Document> processDocument(Document doc) {
+      return null;
+    }
   }
 
   // ---------------------------------------------------------------------------------------------------------------

@@ -817,15 +817,15 @@ public class KafkaUtilsTest {
   public void testCloseAfterFailedConstruction() {
     RuntimeException failure = new IllegalArgumentException("bad setting");
     boolean[] closed = {false};
-    assertSame(failure, KafkaUtils.closeAfterFailedConstruction(failure, () -> closed[0] = true));
+    KafkaUtils.closeAfterFailedConstruction(failure, () -> closed[0] = true);
     assertTrue(closed[0]);
     assertEquals(0, failure.getSuppressed().length);
 
     // a failure to close does not replace what the constructor failed with
     Exception closeFailure = new IllegalStateException("close failed");
-    assertSame(failure, KafkaUtils.closeAfterFailedConstruction(failure, () -> {
+    KafkaUtils.closeAfterFailedConstruction(failure, () -> {
       throw closeFailure;
-    }));
+    });
     assertSame(closeFailure, failure.getSuppressed()[0]);
   }
 

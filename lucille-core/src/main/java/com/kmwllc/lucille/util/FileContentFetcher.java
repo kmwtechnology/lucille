@@ -137,9 +137,14 @@ public interface FileContentFetcher {
           }
         }
       };
-    } catch (IOException e) {
-      clientForFile.stop();
-      throw e;
+    } catch (Throwable t) {
+      // not only an IOException: S3, for one, reports a missing file with an unchecked exception
+      try {
+        clientForFile.stop();
+      } catch (Exception stopFailure) {
+        t.addSuppressed(stopFailure);
+      }
+      throw t;
     }
   }
 

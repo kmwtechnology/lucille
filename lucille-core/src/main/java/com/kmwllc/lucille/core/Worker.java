@@ -86,7 +86,7 @@ class Worker implements Runnable {
       throws Exception {
     this.messenger = messenger;
     this.localRunId = localRunId;
-    this.pipeline = Pipeline.fromConfig(config, pipelineName, metricsPrefix);
+    this.sendFailedDocsToTopic = ConfigUtils.getBooleanOrDefault(config, "worker.sendFailedDocsToTopic", false);
     if (config.hasPath("worker.maxRetries")) {
       int maxRetries = config.getInt("worker.maxRetries");
       if (maxRetries < 0) {
@@ -106,7 +106,25 @@ class Worker implements Runnable {
     this.pollInstant = new AtomicReference();
     this.pollInstant.set(Instant.now());
     this.metricsPrefix = metricsPrefix;
-    this.sendFailedDocsToTopic = ConfigUtils.getBooleanOrDefault(config, "worker.sendFailedDocsToTopic", false);
+
+    // Last, because it starts the stages: if anything after this failed, nothing would stop them. Pipeline.fromConfig
+    // stops the stages itself if one fails to start. The messenger belongs to the caller, which closes it if this throws.
+    try {
+      this.pipeline = Pipeline.fromConfig(config, pipelineName, metricsPrefix);
+    } catch (Throwable t) {
+      closeCounter();
+      throw t;
+    }
+  }
+
+  private void closeCounter() {
+    if (counter != null) {
+      try {
+        counter.close();
+      } catch (Exception e) {
+        log.error("Error closing retry counter", e);
+      }
+    }
   }
 
   /**
@@ -267,13 +285,7 @@ class Worker implements Runnable {
         log.error("Error stopping pipeline stage", e);
       }
 
-      if (counter != null) {
-        try {
-          counter.close();
-        } catch (Exception e) {
-          log.error("Error closing retry counter", e);
-        }
-      }
+      closeCounter();
 
       log.debug("Exiting");
     }

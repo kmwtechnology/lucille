@@ -386,6 +386,30 @@ public class WorkerTest {
     assertEquals("worker.maxRetries must be 0 or greater, but was -1", e.getMessage());
   }
 
+  @Test
+  public void testInvalidWorkerSettingFailsBeforeStagesStart() {
+    // a stage started before the setting was rejected would have nothing to stop it
+    StartStopCaptureStage.reset();
+    Config config = ConfigFactory.parseString("worker.maxRetries: -1, pipelines: [{name: p, stages: ["
+        + "{class: \"com.kmwllc.lucille.stage.StartStopCaptureStage\"}]}]");
+    assertThrows(IllegalArgumentException.class, () -> new Worker(config, new TestMessenger(), "run1", "p", "metrics"));
+    assertFalse(StartStopCaptureStage.startCalled);
+    StartStopCaptureStage.reset();
+  }
+
+  @Test
+  public void testRetryCounterIsClosedWhenThePipelineCannotStart() {
+    Config config = ConfigFactory.parseString("pipelines: [{name: pipeline1, stages: ["
+        + "{class: \"com.kmwllc.lucille.stage.ErrorStage\", exceptionOnStart: true}]}]")
+        .withFallback(ConfigFactory.load("WorkerTest/retryCounterClass.conf"));
+    TestRetryCounter.lastCreated = null;
+    KafkaWorkerMessenger messenger = mock(KafkaWorkerMessenger.class);
+    assertThrows(StageException.class, () -> new Worker(config, messenger, "run1", "pipeline1", "pipeline1"));
+    assertTrue(TestRetryCounter.lastCreated.closed);
+    // the messenger belongs to the caller
+    verify(messenger, never()).close();
+  }
+
   // ---------------------------------------------------------------------------------------------------------------
   // worker.retryCounter.class (LC-977)
 

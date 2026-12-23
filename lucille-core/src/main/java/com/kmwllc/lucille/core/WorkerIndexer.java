@@ -127,9 +127,9 @@ public class WorkerIndexer {
       indexerThread = new Thread(indexer);
       indexerThread.start();
       workerThread = Worker.startThread(worker, ThreadNameUtils.createName("WorkerIndexer"));
-    } catch (Exception e) {
+    } catch (Throwable t) {
       closeAfterFailedStart(workerMessageManager, indexerMessageManager);
-      throw e;
+      throw t;
     }
   }
 

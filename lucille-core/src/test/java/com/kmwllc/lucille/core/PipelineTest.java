@@ -428,6 +428,19 @@ public class PipelineTest {
     assertTrue(failing.stopCalled);
   }
 
+  @Test
+  public void testStartErrorStopsTheStagesAlreadyStarted() throws Exception {
+    // as when a stage's native library is missing
+    StartStopCaptureStage.reset();
+    Pipeline pipeline = new Pipeline();
+    pipeline.addStage(new StartStopCaptureStage(ConfigFactory.empty()));
+    pipeline.addStage(new WorkerIndexerPoolTest.ErrorOnStartStage(ConfigFactory.empty()));
+    assertThrows(UnsatisfiedLinkError.class, pipeline::startStages);
+    assertTrue(StartStopCaptureStage.startCalled);
+    assertTrue(StartStopCaptureStage.stopCalled);
+    StartStopCaptureStage.reset();
+  }
+
   private static class FailingStartStage extends Stage {
 
     public static final Spec SPEC = SpecBuilder.stage().build();

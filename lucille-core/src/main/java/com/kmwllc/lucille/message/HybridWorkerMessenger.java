@@ -160,8 +160,9 @@ public class HybridWorkerMessenger implements WorkerMessenger {
       if (failTopicProducer != null) {
         KafkaUtils.requireFailTopic(failTopicProducer, failTopic, config, KafkaUtils.workerFailTopicSettings(config));
       }
-    } catch (RuntimeException e) {
-      throw KafkaUtils.closeAfterFailedConstruction(e, this::close);
+    } catch (Throwable t) {
+      KafkaUtils.closeAfterFailedConstruction(t, this::close);
+      throw t;
     }
   }
 

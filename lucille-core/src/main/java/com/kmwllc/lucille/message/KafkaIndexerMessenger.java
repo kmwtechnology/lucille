@@ -87,8 +87,9 @@ public class KafkaIndexerMessenger implements IndexerMessenger {
       if (failTopicProducer != null) {
         KafkaUtils.requireFailTopic(failTopicProducer, failTopic, config, KafkaUtils.INDEXER_FAIL_TOPIC_SETTING);
       }
-    } catch (RuntimeException e) {
-      throw KafkaUtils.closeAfterFailedConstruction(e, this::close);
+    } catch (Throwable t) {
+      KafkaUtils.closeAfterFailedConstruction(t, this::close);
+      throw t;
     }
   }
 
