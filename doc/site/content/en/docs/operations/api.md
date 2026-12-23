@@ -42,6 +42,14 @@ java -jar target/lucille-api-plugin.jar server conf/api.yml
 
 The server listens on port `8080` by default, over plain HTTP. For HTTPS, see [What changes when you run HTTPS](https://github.com/kmwtechnology/lucille/blob/main/lucille-plugins/lucille-api/README.md#what-changes-when-you-run-https). Swagger UI is available at `http://localhost:8080/swagger`.
 
+Request bodies over 1 MiB are rejected. To change the limit, set `maxRequestBodySize` at the top level of the API's YAML file:
+
+```yaml
+maxRequestBodySize: 5MiB
+```
+
+A request that declares its size in `Content-Length` gets a 413. One sent without it (chunked) gets a 500.
+
 ### Logging
 
 The API logs through Log4j2 with Lucille's default configuration, the same as the CLI and the `lucille` Docker image: console output plus files under `./log/`, relative to the directory the API was started in. Pipelines started through the API log the same way. To use your own configuration, pass `-Dlog4j2.configurationFile=/path/to/log4j2.xml`; in the `lucille-server` and `lucille-all` Docker images, edit `/lucille/conf/log4j2.xml` or set `LUCILLE_LOG4J_CONF`. See [Logging Setup]({{< relref "docs/operations/logging" >}}).
