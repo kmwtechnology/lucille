@@ -14,7 +14,7 @@ Lucille's `lucille-examples` module contains several runnable examples:
 |---|---|
 | [lucille-simple-csv-solr-example](https://github.com/kmwtechnology/lucille/tree/main/lucille-examples/lucille-simple-csv-solr-example) | Ingest a CSV file into Solr in local mode. A good first example. |
 | [lucille-distributed-example](https://github.com/kmwtechnology/lucille/tree/main/lucille-examples/lucille-distributed-example) | Full distributed mode with Runner, Worker, Indexer, Kafka, ZooKeeper, and Solr each running in their own Docker container via Docker Compose. Includes an integration test that verifies the ingest result. Run with `mvn verify -Pnightly` from that directory. |
-| [lucille-api-example](https://github.com/kmwtechnology/lucille/tree/main/lucille-examples/lucille-api-example) | Runs the Lucille API Docker image via Docker Compose, then uploads two configs and runs them concurrently through the API. Includes an integration test that verifies both runs' output. Build with `mvn clean install -DskipTests -Pshaded-plugin-jars` from the top level, then run with `mvn verify -Pnightly` from that directory. |
+| [lucille-api-example](https://github.com/kmwtechnology/lucille/tree/main/lucille-examples/lucille-api-example) | Runs the `lucille-server` Docker image (as the API) via Docker Compose, then uploads two configs and runs them concurrently through the API. Includes an integration test that verifies both runs' output. Build with `mvn clean install -DskipTests -Padmin-ui` from the top level, then run with `mvn verify -Pnightly` from that directory. |
 
 To run the simple CSV example, start an instance of Apache Solr on port 8983 and create a collection called `quickstart`. Then from `lucille-examples/lucille-simple-csv-solr-example`, run:
 
@@ -56,7 +56,7 @@ java \
 
 If your config uses only components in lucille-core, a smaller classpath is enough: `'lucille-core/target/lucille.jar:lucille-core/target/lib/*:lucille-logging/target/lucille-logging.jar:lucille-logging/target/lib/*'`. Leaving out `lucille-logging` gives `No SLF4J providers were found` and no log output.
 
-Alternatively, run the published Docker image. `kmwtechnology/lucille-all` contains every plugin; `kmwtechnology/lucille` contains only core and logging:
+Alternatively, run the published Docker image. `kmwtechnology/lucille-all` contains every plugin; `kmwtechnology/lucille-server` contains the Admin API and UI plus the Solr, OpenSearch and Elasticsearch plugins; `kmwtechnology/lucille` contains only core and logging. `lucille-server` starts the API by default, so add `-e LUCILLE_ROLE=runner` to run a config with it:
 
 ```bash
 docker run --rm -v "$PWD":/lucille/work -w /lucille/work \
@@ -141,9 +141,9 @@ See the [troubleshooting guide]({{< relref "docs/operations/troubleshooting" >}}
 Lucille logs throughput and latency metrics periodically:
 
 ```
-25/10/31 13:40:21 INFO WorkerPool: 27017 docs processed. One minute rate: 1787.10 docs/sec. Mean pipeline latency: 10.63 ms/doc.
-25/10/31 13:40:22 INFO PublisherImpl: 37029 docs published. One minute rate: 3225.69 docs/sec. Waiting on 21014 docs.
-25/10/31 13:40:22 INFO Indexer: 17016 docs indexed. One minute rate: 455.07 docs/sec. Mean backend latency: 6.90 ms/doc.
+2025-10-31T13:40:21Z INFO WorkerPool: 27017 docs processed. One minute rate: 1787.10 docs/sec. Mean pipeline latency: 10.63 ms/doc.
+2025-10-31T13:40:22Z INFO PublisherImpl: 37029 docs published. One minute rate: 3225.69 docs/sec. Waiting on 21014 docs.
+2025-10-31T13:40:22Z INFO Indexer: 17016 docs indexed. One minute rate: 455.07 docs/sec. Mean backend latency: 6.90 ms/doc.
 ```
 
 ### At Completion
@@ -151,12 +151,12 @@ Lucille logs throughput and latency metrics periodically:
 At the end of every run, Lucille prints a stage-by-stage performance summary followed by a final run result:
 
 ```
-25/10/31 13:46:47 INFO Stage: Stage rename-title metrics. Docs processed: 200000. Mean latency: 0.0003 ms/doc. Children: 0. Errors: 0.
-25/10/31 13:46:47 INFO Stage: Stage add-source-tag metrics. Docs processed: 200000. Mean latency: 0.3532 ms/doc. Children: 0. Errors: 0.
-25/10/31 13:46:47 INFO Runner:
+2025-10-31T13:46:47Z INFO Stage: Stage rename-title metrics. Docs processed: 200000. Mean latency: 0.0003 ms/doc. Children: 0. Errors: 0.
+2025-10-31T13:46:47Z INFO Stage: Stage add-source-tag metrics. Docs processed: 200000. Mean latency: 0.3532 ms/doc. Children: 0. Errors: 0.
+2025-10-31T13:46:47Z INFO Runner:
 RUN SUMMARY: Success. 1/1 connectors complete. All published docs succeeded.
 connector1: complete. 200000 docs succeeded. 0 docs failed. 0 docs dropped. Time: 416.47 secs.
-25/10/31 13:46:47 INFO Runner: Run took 417.46 secs.
+2025-10-31T13:46:47Z INFO Runner: Run took 417.46 secs.
 ```
 
 ### Check Your Search Backend

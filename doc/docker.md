@@ -4,38 +4,49 @@ The Lucille base Docker image provides a ready-to-run Lucille environment. Downs
 
 ## Which Image?
 
-Lucille publishes a few images for different needs:
+Lucille publishes these images for different needs:
 
 | Image | Contents | Use when |
 |---|---|---|
 | `kmwtechnology/lucille` | `lucille-core` only. Built from `Dockerfile` (the default `core` stage). | You want a minimal image and will either stick to core components or extend the image with the specific plugin jars you need. |
-| `kmwtechnology/lucille-all` | `lucille-core` **plus every component plugin** (Solr, OpenSearch, Elasticsearch, Pinecone, Weaviate, Parquet, Tika, OCR, Jlama, entity-extraction, video), **plus the Admin API and UI**. Built from the same `Dockerfile` with `--target all`. | You want everything available out of the box and are willing to accept a larger image. Lowest barrier to entry. Run with `LUCILLE_ROLE=api` to use the Admin UI with every component (see [Running the Admin API and UI](#running-the-admin-api-and-ui-lucille-all)). |
-| `kmwtechnology/lucille-api` | `lucille-core` plus the Dropwizard-based Admin API web layer. Built from `lucille-plugins/lucille-api/Dockerfile`. | You want to drive/monitor Lucille over the REST Admin API. |
+| `kmwtechnology/lucille-all` | `lucille-core` **plus every component plugin** (Solr, OpenSearch, Elasticsearch, Pinecone, Weaviate, Parquet, Tika, OCR, Jlama, entity-extraction, video), **plus the Admin API and UI**. Built from the same `Dockerfile` with `--target all`. | You want everything available out of the box and are willing to accept a larger image. Lowest barrier to entry. Run with `LUCILLE_ROLE=api` to use the Admin UI with every component (see [Running the Admin API and UI](#running-the-admin-api-and-ui-lucille-server-and-lucille-all)). |
+| `kmwtechnology/lucille-server` | `lucille-core`, the Admin API and UI, and the Solr, OpenSearch and Elasticsearch plugins. Built from the same `Dockerfile` with `--target server`. | You want to drive and monitor Lucille over the REST Admin API or the UI, and index to Solr, OpenSearch or Elasticsearch, without the size of `lucille-all`. Starts the API by default; set `LUCILLE_ROLE=runner` to run a config file (see [Running the Admin API and UI](#running-the-admin-api-and-ui-lucille-server-and-lucille-all)). |
 
-`lucille-all` is a large image. It is also tied to one CPU architecture: `lucille-jlama` resolves its native library to the architecture the image is **built** on (e.g. `osx-aarch_64`), so build `lucille-all` on — or cross-build it for — the architecture you will run it on, or the Jlama stage will fail to load its native code.
+`lucille-all` is a large image. The published images (`lucille`, `lucille-all` and `lucille-server`) run natively on both amd64 and arm64 (Apple Silicon), so `docker pull` picks the right one. On arm64, Jlama runs without native acceleration, because Jlama publishes no Linux arm64 native library.
+
+If you build `lucille-all` yourself, Maven picks Jlama's native library for the machine it runs on. To build a linux/arm64 image on Apple Silicon, run this first:
+
+```bash
+mvn install -DskipTests -Plinux-arm64 -Djavacpp.platform=linux-arm64 -Djavafx.platform=linux-aarch64
+```
+
+These flags resolve the linux/arm64 natives rather than the host's, so `-DskipTests` is required: the video and OCR tests would otherwise fail with `UnsatisfiedLinkError`.
 
 If you only need one or two components, the smaller `lucille` (core) image plus just those plugin jars is much leaner. See [Adding a Plugin to the Core Image](#adding-a-plugin-to-the-core-image) below.
 
-The rest of this document describes the `lucille` image. The `lucille-all` image takes the same environment variables and entrypoint, so everything below applies to it as well.
+The rest of this document describes the `lucille` image. The `lucille-server` and `lucille-all` images take the same environment variables and entrypoint, so everything below applies to them as well. The only difference is that `lucille-server` starts the Admin API by default (`LUCILLE_ROLE=api`) rather than running a pipeline.
 
 ## Environment Variables
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `LUCILLE_CONF` | **Yes**, except with `LUCILLE_ROLE=api` | *(none)* | Path to the Lucille config file inside the container |
-| `LUCILLE_ROLE` | No | `runner` | Component to run: `runner`, `worker`, `indexer`, `worker-indexer`, or `api` (`lucille-all` only) |
-| `DROPWIZARD_CONF` | With `LUCILLE_ROLE=api` | `/lucille/conf/api.yml` in `lucille-all` | Admin API config file |
+| `LUCILLE_CONF` | **Yes**, except with `LUCILLE_ROLE=api` (the `lucille-server` default) | *(none)* | Path to the Lucille config file inside the container |
+| `LUCILLE_ROLE` | No | `runner` (`api` in `lucille-server`) | Component to run: `runner`, `worker`, `indexer`, `worker-indexer`, or `api` (`lucille-server` and `lucille-all` only) |
+| `DROPWIZARD_CONF` | With `LUCILLE_ROLE=api` | `/lucille/conf/api.yml` in `lucille-server` and `lucille-all` | Admin API config file |
 | `LUCILLE_API_PASSWORD` | With `LUCILLE_ROLE=api` and the default `api.yml` | *(none)* | Password for the Admin API and UI |
 | `JAVA_OPTS` | No | *(empty)* | JVM flags (heap size, GC tuning, etc.) |
 | `LUCILLE_OPTS` | No | *(empty)* | Lucille Runner CLI flags (e.g. `-distributed`, `-external`) |
 
 ## Building the Images
 
-Both images are built from the single multi-stage `Dockerfile`. From the Lucille project root, after running `mvn clean install`:
+The images are built from the single multi-stage `Dockerfile`. From the Lucille project root, after running `mvn clean install` (add `-Padmin-ui` to include the Admin UI in `lucille-server` and `lucille-all`; it needs network access for Node):
 
 ```bash
 # Core image (minimal) — the default stage, so no --target needed
 docker build -t lucille:latest .
+
+# Admin API and UI plus the Solr, OpenSearch and Elasticsearch plugins — explicit opt-in
+docker build --target server -t lucille-server:latest .
 
 # All-plugins image (batteries included) — explicit opt-in
 docker build --target all -t lucille-all:latest .
@@ -87,13 +98,23 @@ docker run \
   lucille:latest
 ```
 
-### Running the Admin API and UI (lucille-all)
+### Running the Admin API and UI (lucille-server and lucille-all)
 
-The `lucille-all` image includes the Admin API, so the UI can use every component. Build it with `mvn clean install -Padmin-ui` (needs network access for Node) so the UI jar is included; without `-Padmin-ui` the API still runs, but `/admin` isn't served.
+Both images include the Admin API, so the UI can use every component in the image. Build with `mvn clean install -Padmin-ui` (needs network access for Node) so the UI jar is included; without `-Padmin-ui` the API still runs, but `/admin` isn't served.
+
+`lucille-server` starts the API by default:
+
+```bash
+docker run --env LUCILLE_API_PASSWORD=<password> -p 8080:8080 lucille-server:latest
+```
+
+`lucille-all` runs the API when `LUCILLE_ROLE=api` is set:
 
 ```bash
 docker run --env LUCILLE_ROLE=api --env LUCILLE_API_PASSWORD=<password> -p 8080:8080 lucille-all:latest
 ```
+
+To run a pipeline from a config file with `lucille-server`, set `LUCILLE_ROLE=runner` (or `worker`, `indexer`, `worker-indexer`) and `LUCILLE_CONF`.
 
 The UI is at `http://localhost:8080/admin`. For HTTPS, see [What changes when you run HTTPS](https://github.com/kmwtechnology/lucille/blob/main/lucille-plugins/lucille-api/README.md#what-changes-when-you-run-https). Configs are POSTed to the API instead of passed in `LUCILLE_CONF`, and file paths and hosts in them are resolved inside the container. `localhost` there is the container itself, so reach a service running on your machine via `host.docker.internal` (Docker Desktop), or run both containers on a shared Docker network and use the container name.
 
@@ -167,7 +188,7 @@ COPY my-config.conf /lucille/conf/my-config.conf
 ENV LUCILLE_CONF=/lucille/conf/my-config.conf
 ```
 
-> If you need several plugins, or would rather not manage any of this, use the `lucille-all` image instead — it already contains every component plugin.
+> If you need Solr, OpenSearch or Elasticsearch, use `lucille-server`. If you need several other plugins, or would rather not manage any of this, use the `lucille-all` image instead — it already contains every component plugin.
 
 ## Configuring JVM Arguments
 

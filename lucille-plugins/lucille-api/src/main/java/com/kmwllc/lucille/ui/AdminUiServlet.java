@@ -14,8 +14,9 @@ import org.slf4j.LoggerFactory;
 /**
  * Serves the bundled React/Vite admin UI from the classpath at {@code /admin}, falling back to
  * {@code index.html} for unmatched paths without a file extension so client-side routes resolve.
- * Missing files that do have an extension return 404. Served without authentication; access
- * control is a separate ticket.
+ * Missing files that do have an extension return 404. Files under {@code assets/} have
+ * content-hashed names and are cached for a year; everything else must be revalidated, so that
+ * browsers load the new UI after an upgrade. The UI files are served without authentication.
  */
 public class AdminUiServlet extends HttpServlet {
 
@@ -26,6 +27,12 @@ public class AdminUiServlet extends HttpServlet {
   private static final String RESOURCE_ROOT = "admin";
 
   private static final String INDEX_FILE = "index.html";
+
+  private static final String HASHED_ASSET_PREFIX = RESOURCE_ROOT + "/assets/";
+
+  private static final String LONG_LIVED_CACHE_CONTROL = "public, max-age=31536000, immutable";
+
+  private static final String REVALIDATE_CACHE_CONTROL = "no-cache";
 
   /**
    * Constructs an AdminUiServlet.
@@ -93,7 +100,8 @@ public class AdminUiServlet extends HttpServlet {
   }
 
   /**
-   * Streams the given classpath resource to the response with a best-effort content type.
+   * Streams the given classpath resource to the response with a best-effort content type and a
+   * Cache-Control header.
    * @param resourcePath the classpath resource path
    * @param resp the response
    * @throws IOException if the resource cannot be read or written
@@ -113,6 +121,8 @@ public class AdminUiServlet extends HttpServlet {
 
     try (InputStream resource = in) {
       resp.setContentType(contentTypeFor(resourcePath));
+      resp.setHeader("Cache-Control",
+          resourcePath.startsWith(HASHED_ASSET_PREFIX) ? LONG_LIVED_CACHE_CONTROL : REVALIDATE_CACHE_CONTROL);
       try (OutputStream out = resp.getOutputStream()) {
         resource.transferTo(out);
       }

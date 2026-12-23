@@ -8,11 +8,14 @@ description: >
 
 ## Log Format
 
-Lucille uses SLF4J with Log4j2 as the logging backend. The log format depends on your Log4j2 configuration:
+Lucille uses SLF4J with Log4j2 as the logging backend. The log format depends on your Log4j2 configuration.
+
+All log timestamps are in UTC, formatted as ISO-8601 (`YYYY-MM-DDThh:mm:ss.sssZ`, where the trailing `Z` denotes UTC). Compare timestamps from different hosts or systems with this in mind.
+
 
 **Plain text (typical console/file output):**
 ```
-2026-05-06 20:51:53.581 INFO  [main] c.k.l.c.Runner - Pipeline Configuration is valid.
+2026-05-06T20:51:53.581Z INFO  [main] c.k.l.c.Runner - Pipeline Configuration is valid.
 ```
 
 **JSON (structured logging for log aggregation):**

@@ -1,5 +1,6 @@
 package com.kmwllc.lucille.api.objects;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import com.kmwllc.lucille.core.RunDetails;
 import com.kmwllc.lucille.core.RunResult;
 import com.kmwllc.lucille.core.Runner.RunType;
@@ -69,10 +70,12 @@ public class RunDetailsResponse {
     return configId;
   }
 
+  @JsonFormat(shape = JsonFormat.Shape.STRING)
   public Instant getStartTime() {
     return startTime;
   }
 
+  @JsonFormat(shape = JsonFormat.Shape.STRING)
   public Instant getEndTime() {
     return endTime;
   }

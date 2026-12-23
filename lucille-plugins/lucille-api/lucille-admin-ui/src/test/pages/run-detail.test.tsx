@@ -29,8 +29,8 @@ describe("RunDetail page", () => {
         json: {
           runId: "run-42",
           configId: "cfg-1",
-          startTime: 1_700_000_000,
-          endTime: 1_700_000_030,
+          startTime: "2023-11-14T22:13:20Z",
+          endTime: "2023-11-14T22:13:50Z",
           runResult: { status: true, message: "all good", runId: "run-42" },
           runType: "FULL",
           done: true,
@@ -53,8 +53,8 @@ describe("RunDetail page", () => {
         json: {
           runId: "run-7",
           configId: "cfg-1",
-          startTime: 1_700_000_000,
-          endTime: 1_700_000_000.25,
+          startTime: "2023-11-14T22:13:20Z",
+          endTime: "2023-11-14T22:13:20.250Z",
           runResult: { status: true, connectorResults: [], message: "ok", runId: "run-7" },
           runType: "LOCAL",
           done: true,
@@ -72,7 +72,7 @@ describe("RunDetail page", () => {
         json: {
           runId: "run-99",
           configId: "cfg-1",
-          startTime: 1_700_000_000,
+          startTime: "2023-11-14T22:13:20Z",
           endTime: null,
           runResult: null,
           runType: null,

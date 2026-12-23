@@ -90,11 +90,11 @@ public class IngestDriver {
 
   // The runs are short, so report whether they actually overlapped in time rather than fail on it.
   private static void reportOverlap(Map<String, JsonNode> details) {
-    double startA = details.get("a").get("startTime").asDouble();
-    double endA = details.get("a").get("endTime").asDouble();
-    double startB = details.get("b").get("startTime").asDouble();
-    double endB = details.get("b").get("endTime").asDouble();
-    System.out.println("Runs overlapped in time: " + (startA < endB && startB < endA ? "yes" : "no"));
+    Instant startA = Instant.parse(details.get("a").get("startTime").asText());
+    Instant endA = Instant.parse(details.get("a").get("endTime").asText());
+    Instant startB = Instant.parse(details.get("b").get("startTime").asText());
+    Instant endB = Instant.parse(details.get("b").get("endTime").asText());
+    System.out.println("Runs overlapped in time: " + (startA.isBefore(endB) && startB.isBefore(endA) ? "yes" : "no"));
   }
 
   private static JsonNode waitForRun(String runId) throws Exception {

@@ -59,7 +59,8 @@ import org.slf4j.LoggerFactory;
  *   <li>index (String, Required) : Target OpenSearch index name.</li>
  *   <li>url (String or List&lt;String&gt;, Required) : OpenSearch HTTP endpoint (e.g., https://localhost:9200), or a list of
  *   endpoints for the same cluster. With a list, the client round-robins requests across the hosts and fails over between them.</li>
- *   <li>update (Boolean, Optional) : Use partial update API instead of index/replace, creating the document if it does not exist. Defaults to false.</li>
+ *   <li>update (Boolean, Optional) : Use partial update API instead of index/replace, creating the document if it does not exist.
+ *   Can't be combined with versionType External or ExternalGte, which fails at startup. Defaults to false.</li>
  *   <li>acceptInvalidCert (Boolean, Optional) : Allow invalid TLS certificates. Defaults to false.</li>
  *   <li>useCompression (Boolean, Optional) : Whether to use compression in the underlying OpenSearch HTTP client. Defaults to false.</li>
  *   <li>connectTimeoutMs (Long, Optional) : Maximum time to establish a connection. Defaults to 5000.</li>
@@ -71,7 +72,8 @@ import org.slf4j.LoggerFactory;
  *   <li>childDocumentsField (String, Optional) : Field name under which attached child documents are nested in the
  *   indexed document. If not set, child documents are not indexed. For child queries to work correctly, this field should be mapped
  *   as type "nested" in the index mapping.</li>
- *   <li>routingField (String, Optional) : Document field that supplies the routing key.</li>
+ *   <li>routingField (String, Optional) : Document field that supplies the routing key, sent with uploads and with
+ *   deletes by id. A delete document must carry the value its document was indexed with, or the delete can miss it.</li>
  *   <li>versionType (String, Optional) : Versioning type when using external versions. With External or ExternalGte,
  *   an upload carries the document's versionField value, or else its Kafka offset. Offsets are only comparable within
  *   one partition of one topic; if the partition count can change, the topic can be recreated, or idOverride maps
@@ -147,6 +149,11 @@ public class OpenSearchIndexer extends Indexer {
     // validate config opensearch.versionType that must be set if config opensearch.versionField is set
     if (this.versionField != null && this.versionType == null) {
       throw new IllegalArgumentException("opensearch.versionType must be set if opensearch.versionField is set");
+    }
+    // the engine rejects a version on a bulk update action with a 400, so a versioned partial update can never succeed
+    if (this.update && (this.versionType == VersionType.External || this.versionType == VersionType.ExternalGte)) {
+      throw new IllegalArgumentException("opensearch.update cannot be used with opensearch.versionType " + this.versionType
+          + ": partial updates don't accept a version. Use versionType Internal or Force, or set update to false.");
     }
   }
 
@@ -436,9 +443,15 @@ public class OpenSearchIndexer extends Indexer {
       ids.add(indexAndId.getRight());
       docs.add(entry.getValue());
       versioned.add(versionNum != null);
+      // a document written with custom routing lives on the shard its routing picks, so a delete by id without the same
+      // routing can look on another shard, find nothing, and still be reported as successful
+      String routing = getDeleteRouting(entry.getValue());
       br.operations(op -> op
           .delete(d -> {
             d.index(indexAndId.getLeft()).id(indexAndId.getRight());
+            if (routing != null) {
+              d.routing(routing);
+            }
             // a versioned delete is rejected (409) when the index holds a newer version, and leaves a tombstone that
             // rejects an older upload arriving after it, for as long as the index keeps tombstones (index.gc_deletes)
             if (versionNum != null) {
@@ -661,9 +674,6 @@ public class OpenSearchIndexer extends Indexer {
               if (routingField != null) {
                 up.routing(doc.getString(routingField));
               }
-              if (versionNum != null) {
-                up.versionType(versionType).version(versionNum);
-              }
               // doc_as_upsert: an update to an id not yet in the index creates it instead of failing with
               // document_missing_exception
               return up.document(indexerDoc).docAsUpsert(true);
@@ -883,6 +893,18 @@ public class OpenSearchIndexer extends Indexer {
       return kafkaDoc.getOffset();
     }
     return null;
+  }
+
+  // The routing to send with a delete by id: the delete document's routingField value, or null to send none.
+  private String getDeleteRouting(Document doc) {
+    if (routingField == null) {
+      return null;
+    }
+    String routing = doc.getString(routingField);
+    if (routing == null) {
+      log.debug("Delete of id: {} has no {} value, so it is sent without routing", doc.getId(), routingField);
+    }
+    return routing;
   }
 
   // The version to send with a delete by id, or null for an unversioned delete. Unlike getVersionNum, this never falls
