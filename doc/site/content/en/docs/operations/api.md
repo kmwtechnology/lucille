@@ -104,6 +104,8 @@ For setting the admin password, signing in, and running with Docker, see [UI]({{
 
 ## Authentication
 
+The API is intended to be deployed only in a trusted internal network, so don't expose it to the public internet. It does not limit failed sign-in attempts, so anyone who can reach it can keep guessing the password.
+
 The shipped `conf/api.yml` enables authentication and reads the password from the `LUCILLE_API_PASSWORD` environment variable:
 
 ```yaml
