@@ -1,4 +1,4 @@
-import { useNavigate } from "react-router-dom"
+import { Link as RouterLink, useNavigate } from "react-router-dom"
 import { Link } from "@/components/ui/link/link"
 import { Link as LinkIcon, Play } from "lucide-react"
 import { useFetch } from "@/hooks/use-fetch"
@@ -50,18 +50,30 @@ function RunRow({ run }: { run: Run }) {
       <td className={styles.idCell}>
         <span className={styles.idWrap}>
           <LinkIcon className={styles.idIcon} aria-hidden="true" />
-          <span className={styles.rowId} title={run.runId}>
+          <RouterLink
+            className={styles.rowId}
+            to={to}
+            title={run.runId}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.stopPropagation()}
+          >
             {run.runId}
-          </span>
+          </RouterLink>
         </span>
       </td>
       <td>
         <RunStatusBadge run={run} />
       </td>
       <td className={styles.idCell}>
-        <span className={styles.configId} title={run.configId}>
+        <RouterLink
+          className={styles.configId}
+          to={`/configs/${encodeURIComponent(run.configId)}`}
+          title={run.configId}
+          onClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => e.stopPropagation()}
+        >
           {run.configId}
-        </span>
+        </RouterLink>
       </td>
       <td className={styles.nowrap}>{formatInstant(run.startTime)}</td>
       <td className={styles.numeric}>{totalDocs(run, "numSucceeded")}</td>

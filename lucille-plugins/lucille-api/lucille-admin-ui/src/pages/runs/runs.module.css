@@ -62,11 +62,11 @@
 }
 
 .rowId {
-  @apply font-mono text-xs text-primary-700 truncate underline underline-offset-2;
+  @apply font-mono text-xs text-primary-700 truncate underline underline-offset-2 transition-colors hover:text-primary-900 hover:bg-primary-100 hover:decoration-2 rounded px-1 -mx-1 focus-visible:bg-primary-100;
 }
 
 .configId {
-  @apply font-mono text-xs text-primary-700 truncate block;
+  @apply font-mono text-xs text-primary-700 truncate block underline underline-offset-2 transition-colors hover:text-primary-900 hover:bg-primary-100 hover:decoration-2 rounded px-1 -mx-1 focus-visible:bg-primary-100;
 }
 
 .nowrap {
