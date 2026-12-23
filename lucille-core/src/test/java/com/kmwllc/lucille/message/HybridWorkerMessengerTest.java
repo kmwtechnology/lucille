@@ -19,12 +19,15 @@ import com.kmwllc.lucille.util.LogUtils;
 import com.typesafe.config.Config;
 import com.typesafe.config.ConfigFactory;
 import com.typesafe.config.ConfigValueFactory;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 import org.apache.kafka.clients.consumer.CommitFailedException;
@@ -56,6 +59,8 @@ public class HybridWorkerMessengerTest {
   private volatile RuntimeException commitException;
   // MockConsumer reports 0 as the committed offset of a partition it is not assigned, so commits are recorded here
   private final Map<TopicPartition, Long> committedOffsets = new ConcurrentHashMap<>();
+  // the timeout of each commit that was given one
+  private final List<Duration> commitTimeouts = new CopyOnWriteArrayList<>();
   private MockConsumer<String, KafkaDocument> consumer;
   private LinkedBlockingQueue<Document> pipelineDest;
   private HybridWorkerMessenger messenger;
@@ -73,6 +78,12 @@ public class HybridWorkerMessengerTest {
         commits.incrementAndGet();
         offsets.forEach((partition, offset) -> committedOffsets.put(partition, offset.offset()));
         super.commitSync(offsets);
+      }
+
+      @Override
+      public synchronized void commitSync(Map<TopicPartition, OffsetAndMetadata> offsets, Duration timeout) {
+        commitTimeouts.add(timeout);
+        super.commitSync(offsets, timeout);
       }
     };
     // the real document consumer reads one record per poll
@@ -92,8 +103,19 @@ public class HybridWorkerMessengerTest {
   }
 
   private static Config config(int maxPollIntervalMs) {
+    return config(maxPollIntervalMs, 0);
+  }
+
+  private static Config config(int maxPollIntervalMs, int revocationWaitMs) {
     return ConfigFactory.parseString("kafka { bootstrapServers: \"localhost:9092\", consumerGroupId: \"group\", "
-        + "maxPollIntervalMs: " + maxPollIntervalMs + ", maxRequestSize: 1048576, events: false }");
+        + "maxPollIntervalMs: " + maxPollIntervalMs + ", maxRequestSize: 1048576, events: false"
+        + (revocationWaitMs > 0 ? ", revocationWaitMs: " + revocationWaitMs : "") + " }");
+  }
+
+  // Replaces the messenger with one that waits on revocation, with P0 and P1 assigned.
+  private void useRevocationWait(int maxPollIntervalMs, int revocationWaitMs) {
+    messenger = new HybridWorkerMessenger(config(maxPollIntervalMs, revocationWaitMs), PIPELINE, pipelineDest, consumer);
+    assign(P0, P1);
   }
 
   private void assign(TopicPartition... partitions) {
@@ -507,6 +529,218 @@ public class HybridWorkerMessengerTest {
   }
 
   // The consumer a messenger subscribed: by name, in subscription(), or by pattern.
+  @Test
+  public void testRevocationWaitsForABatchTheIndexerHasTaken() throws Exception {
+    useRevocationWait(300000, 20000);
+    KafkaDocument offset0 = poll(P0, 0);
+    pipelineDest.remove(offset0);   // taken by the Indexer
+    poll(P1, 0);                    // the worker is done with offset 0 once it polls again
+
+    // the Indexer reports the batch a little after the revocation starts
+    Thread indexer = new Thread(() -> {
+      try {
+        Thread.sleep(300);
+      } catch (InterruptedException e) {
+        return;
+      }
+      messenger.batchCompleted(List.of(offset0));
+    });
+    long start = System.nanoTime();
+    indexer.start();
+    consumer.rebalance(Set.of(P1));
+    long waitedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+    indexer.join();
+
+    assertTrue("the revocation returned after " + waitedMs + " ms, before the batch was reported", waitedMs >= 250);
+    assertTrue("the revocation waited " + waitedMs + " ms, past the report", waitedMs < 10000);
+    assertEquals("the batch reported during the wait is committed before the handoff", Long.valueOf(1L), committed(P0));
+  }
+
+  @Test
+  public void testRevocationWaitGivesUpAfterItsBound() throws Exception {
+    useRevocationWait(300000, 300);
+    KafkaDocument offset0 = poll(P0, 0);
+    pipelineDest.remove(offset0);   // taken by the Indexer, which never reports it
+    poll(P1, 0);
+
+    long start = System.nanoTime();
+    consumer.rebalance(Set.of(P1));
+    long waitedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+
+    assertTrue("the revocation returned after " + waitedMs + " ms, before its bound", waitedMs >= 250);
+    assertTrue("the revocation waited " + waitedMs + " ms, well past its bound", waitedMs < 10000);
+    assertNull("nothing of P0 completed, so nothing is committed", committed(P0));
+    assertFalse("the document is fenced once the wait is over", messenger.ownsInput(offset0));
+  }
+
+  @Test
+  public void testRevocationWaitKeepsOwnershipWhileItWaits() throws Exception {
+    useRevocationWait(300000, 20000);
+    KafkaDocument offset0 = poll(P0, 0);
+    pipelineDest.remove(offset0);   // taken by the Indexer
+    poll(P1, 0);
+
+    // the Indexer retries its send during the wait: the partition is still this worker's, so the check has to pass
+    AtomicBoolean ownedDuringTheWait = new AtomicBoolean();
+    Thread indexer = new Thread(() -> {
+      try {
+        Thread.sleep(300);
+      } catch (InterruptedException e) {
+        return;
+      }
+      ownedDuringTheWait.set(messenger.ownsInput(offset0));
+      messenger.batchCompleted(List.of(offset0));
+    });
+    indexer.start();
+    consumer.rebalance(Set.of(P1));
+    indexer.join();
+
+    assertTrue(ownedDuringTheWait.get());
+    assertFalse(messenger.ownsInput(offset0));
+  }
+
+  @Test
+  public void testRevocationWaitDoesNotWaitForDocumentsStillInTheQueue() throws Exception {
+    useRevocationWait(300000, 20000);
+    poll(P0, 0);                    // still in the queue: the Indexer has not taken it
+    KafkaDocument p1Offset0 = poll(P1, 0);
+
+    long start = System.nanoTime();
+    consumer.rebalance(Set.of(P1));
+    long waitedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+
+    assertTrue("the revocation waited " + waitedMs + " ms for a document the Indexer never took", waitedMs < 10000);
+    assertEquals(List.of(p1Offset0), List.copyOf(pipelineDest));
+  }
+
+  @Test
+  public void testRevocationWaitDoesNotWaitForADocumentPolledBeforeARewind() throws Exception {
+    useRevocationWait(300000, 20000);
+    KafkaDocument offset0 = poll(P0, 0);
+    pipelineDest.remove(offset0);   // taken by the Indexer
+    KafkaDocument offset1 = poll(P0, 1);
+    pipelineDest.remove(offset1);   // taken too, and refused: P0 is rewound at the next poll
+    messenger.batchNotSent(List.of(offset1));
+    messenger.pollDocToProcess();
+    assertFalse("offset 0 is from before the rewind", messenger.ownsInput(offset0));
+
+    long start = System.nanoTime();
+    consumer.rebalance(Set.of(P1));
+    long waitedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+
+    assertTrue("the revocation waited " + waitedMs + " ms for a document that can no longer be sent", waitedMs < 10000);
+  }
+
+  @Test
+  public void testRevocationWaitDoesNotApplyOnClose() throws Exception {
+    useRevocationWait(300000, 20000);
+    KafkaDocument offset0 = poll(P0, 0);
+    pipelineDest.remove(offset0);   // taken by the Indexer, which never reports it
+
+    long start = System.nanoTime();
+    messenger.close();
+    long waitedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+
+    assertTrue("close waited " + waitedMs + " ms", waitedMs < 10000);
+  }
+
+  @Test
+  public void testRevocationCommitHasNoTimeoutWithoutTheWait() throws Exception {
+    KafkaDocument offset0 = poll(P0, 0);
+    pipelineDest.remove(offset0);
+    poll(P1, 0);
+    messenger.batchCompleted(List.of(offset0));
+
+    consumer.rebalance(Set.of(P1));
+
+    assertEquals(Long.valueOf(1L), committed(P0));
+    assertEquals(List.of(), commitTimeouts);
+  }
+
+  @Test
+  public void testRevocationCommitIsLimitedToTheDefaultApiTimeout() throws Exception {
+    // five minutes of max.poll.interval.ms are left, more than the consumer's default.api.timeout.ms of one minute
+    useRevocationWait(300000, 20000);
+    KafkaDocument offset0 = poll(P0, 0);
+    pipelineDest.remove(offset0);
+    poll(P1, 0);
+    messenger.batchCompleted(List.of(offset0));
+
+    consumer.rebalance(Set.of(P1));
+
+    assertEquals(Long.valueOf(1L), committed(P0));
+    assertEquals(List.of(Duration.ofMinutes(1)), commitTimeouts);
+  }
+
+  @Test
+  public void testRevocationCommitIsLimitedToWhatIsLeftOfThePollInterval() throws Exception {
+    useRevocationWait(30000, 20000);
+    KafkaDocument offset0 = poll(P0, 0);
+    pipelineDest.remove(offset0);
+    poll(P1, 0);
+    messenger.batchCompleted(List.of(offset0));
+    Thread.sleep(200);
+
+    consumer.rebalance(Set.of(P1));
+
+    assertEquals(Long.valueOf(1L), committed(P0));
+    assertEquals(1, commitTimeouts.size());
+    long timeoutMs = commitTimeouts.get(0).toMillis();
+    assertTrue("the commit was given " + timeoutMs + " ms", timeoutMs > 20000 && timeoutMs <= 29800);
+  }
+
+  @Test
+  public void testRevocationCommitIsSkippedOnceThePollIntervalHasPassed() throws Exception {
+    useRevocationWait(1000, 500);
+    KafkaDocument offset0 = poll(P0, 0);
+    pipelineDest.remove(offset0);
+    poll(P1, 0);
+    messenger.batchCompleted(List.of(offset0));
+    Thread.sleep(1100);
+
+    consumer.rebalance(Set.of(P1));
+
+    assertNull("no commit is attempted with nothing left of max.poll.interval.ms", committed(P0));
+    assertEquals(0, commits.get());
+  }
+
+  @Test
+  public void testOwnershipClockRestartsWhenPollIsCalled() throws Exception {
+    messenger = new HybridWorkerMessenger(config(1000), PIPELINE, pipelineDest, consumer);
+    assign(P0);
+    KafkaDocument doc = poll(P0, 0);
+    Thread.sleep(700);
+
+    // 500 ms into the next poll, as in a revocation that waits: 1200 ms after the previous poll started
+    AtomicBoolean ownedDuringThePoll = new AtomicBoolean();
+    consumer.schedulePollTask(() -> {
+      try {
+        Thread.sleep(500);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+      ownedDuringThePoll.set(messenger.ownsInput(doc));
+    });
+    messenger.pollDocToProcess();
+
+    assertTrue(ownedDuringThePoll.get());
+  }
+
+  @Test
+  public void testOwnershipClockDoesNotRestartOnceThePollIntervalHasPassed() throws Exception {
+    messenger = new HybridWorkerMessenger(config(1000), PIPELINE, pipelineDest, consumer);
+    assign(P0);
+    KafkaDocument doc = poll(P0, 0);
+    Thread.sleep(1100);
+
+    // the consumer has left its group; until the poll returns, the document must not look owned
+    AtomicBoolean ownedDuringThePoll = new AtomicBoolean(true);
+    consumer.schedulePollTask(() -> ownedDuringThePoll.set(messenger.ownsInput(doc)));
+    messenger.pollDocToProcess();
+
+    assertFalse(ownedDuringThePoll.get());
+  }
+
   private static final class SubscriptionRecorder extends MockConsumer<String, KafkaDocument> {
     private Pattern pattern;
 

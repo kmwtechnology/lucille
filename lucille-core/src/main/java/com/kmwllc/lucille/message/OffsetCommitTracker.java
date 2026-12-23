@@ -2,6 +2,7 @@ package com.kmwllc.lucille.message;
 
 import com.kmwllc.lucille.core.Document;
 import com.kmwllc.lucille.core.KafkaDocument;
+import java.time.Duration;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -12,6 +13,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListSet;
+import java.util.function.Supplier;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRebalanceListener;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
@@ -81,6 +83,8 @@ class OffsetCommitTracker {
   // drains in-flight batches so their offsets reach pendingOffsets and are committed before the partition is handed
   // off. Null until the Indexer registers it (and when there is no Indexer, e.g. in some tests).
   private Runnable preRevocationHook;
+  // How long the commit made on revocation may take; see setRevocationCommitTimeout. Null unless set.
+  private Supplier<Duration> revocationCommitTimeout;
 
   // Per partition, the offsets polled since it was last assigned and not yet absorbed into the commit frontier. The
   // frontier advances across this set (not by offset+1), so gaps between polled offsets never stall it. Concurrent, since
@@ -109,11 +113,27 @@ class OffsetCommitTracker {
   }
 
   private void commitSync(Map<TopicPartition, OffsetAndMetadata> offsets) {
+    commitSync(offsets, null);
+  }
+
+  // timeout: how long the commit may take; null for the consumer's default.api.timeout.ms
+  private void commitSync(Map<TopicPartition, OffsetAndMetadata> offsets, Duration timeout) {
+    Runnable commit = timeout == null ? () -> consumer.commitSync(offsets) : () -> consumer.commitSync(offsets, timeout);
     if (metrics == null) {
-      consumer.commitSync(offsets);
+      commit.run();
     } else {
-      metrics.commit(() -> consumer.commitSync(offsets));
+      metrics.commit(commit);
     }
+  }
+
+  /**
+   * Sets how long the commit made in {@link RebalanceListener#onPartitionsRevoked} may take, asked for each time just
+   * before that commit. A supplied null leaves the commit to the consumer's default.api.timeout.ms, as when no supplier is
+   * set. A supplied zero means there is no time left: the commit is skipped, and the documents it would have covered are
+   * delivered again.
+   */
+  void setRevocationCommitTimeout(Supplier<Duration> revocationCommitTimeout) {
+    this.revocationCommitTimeout = revocationCommitTimeout;
   }
 
   /** The rebalance listener to register with the consumer's subscription, so revocations are handled here. */
@@ -295,9 +315,12 @@ class OffsetCommitTracker {
           toCommit.put(partition, offset);
         }
       }
-      if (!toCommit.isEmpty()) {
+      Duration timeout = revocationCommitTimeout == null ? null : revocationCommitTimeout.get();
+      if (!toCommit.isEmpty() && timeout != null && timeout.isZero()) {
+        log.warn("No time left to commit offsets {} on revocation; those documents will be re-delivered.", toCommit);
+      } else if (!toCommit.isEmpty()) {
         try {
-          commitSync(toCommit);
+          commitSync(toCommit, timeout);
         } catch (Exception e) {
           log.warn("Could not commit offsets {} on revocation; those documents will be re-delivered.", toCommit, e);
         }
