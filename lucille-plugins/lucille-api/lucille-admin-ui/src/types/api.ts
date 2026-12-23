@@ -3,7 +3,7 @@
  * document counts.
  */
 export interface ConnectorResult {
-  name: string
+  connectorName: string
   status: boolean
   numSucceeded: number
   numFailed: number

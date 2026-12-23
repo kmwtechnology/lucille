@@ -82,3 +82,13 @@ describe("api.deleteConfig", () => {
     await expect(api.deleteConfig("missing")).rejects.toThrow("not found")
   })
 })
+
+describe("auth headers", () => {
+  // Protected calls carry the marker that stops the browser's native Basic-auth dialog.
+  it("sends X-Requested-With on protected requests", async () => {
+    const fetchMock = mockFetch({ "/v1/run": { json: { runId: "run-1" } } })
+    await api.startRun("cfg-1")
+    const [, init] = fetchMock.mock.calls[0]!
+    expect((init?.headers as Record<string, string>)["X-Requested-With"]).toBe("XMLHttpRequest")
+  })
+})

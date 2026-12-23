@@ -314,8 +314,8 @@ public class LucilleResourceTest {
     assertTrue(json.get("runResult").get("status").asBoolean());
     assertTrue(json.get("runResult").get("hasFailingDocs").asBoolean());
     JsonNode connectorJson = json.get("runResult").get("connectorResults").get(0);
-    assertEquals(Set.of("name", "status", "numSucceeded", "numFailed", "numDropped"), fieldNames(connectorJson));
-    assertEquals("connector1", connectorJson.get("name").asText());
+    assertEquals(Set.of("connectorName", "status", "numSucceeded", "numFailed", "numDropped"), fieldNames(connectorJson));
+    assertEquals("connector1", connectorJson.get("connectorName").asText());
     assertTrue(connectorJson.get("status").asBoolean());
     assertEquals(7, connectorJson.get("numSucceeded").asLong());
     assertEquals(2, connectorJson.get("numFailed").asLong());
