@@ -2,6 +2,8 @@ package com.kmwllc.lucille.ui;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -18,7 +20,7 @@ import org.junit.Before;
 import org.junit.Test;
 
 // Tests AdminUiServlet against fixture assets: serving real files with the right content type,
-// SPA fallback to index.html for unknown client routes, and refusing path traversal.
+// SPA fallback to index.html for unknown client routes, cache headers, and refusing path traversal.
 public class AdminUiServletTest {
 
   private final AdminUiServlet servlet = new AdminUiServlet();
@@ -100,6 +102,37 @@ public class AdminUiServletTest {
 
     verify(response).setContentType("text/html; charset=UTF-8");
     assertTrue(body.toString(StandardCharsets.UTF_8).contains("<div id=\"root\">"));
+  }
+
+  // A deep link serves index.html, which is not content-hashed, so browsers must revalidate it.
+  @Test
+  public void testClientRouteFallbackIsNotCachedWithoutRevalidation() throws Exception {
+    when(request.getPathInfo()).thenReturn("/configs/abc-123");
+
+    servlet.service(getRequest(), response);
+
+    verify(response).setHeader("Cache-Control", "no-cache");
+  }
+
+  // Files under assets/ have content-hashed names, so they can be cached long term.
+  @Test
+  public void testAssetIsCachedLongTerm() throws Exception {
+    when(request.getPathInfo()).thenReturn("/assets/app.js");
+
+    servlet.service(getRequest(), response);
+
+    verify(response).setHeader("Cache-Control", "public, max-age=31536000, immutable");
+  }
+
+  // A 404 gets no cache header, so a missing asset is not remembered as missing for a year.
+  @Test
+  public void testMissingFileSetsNoCacheHeader() throws Exception {
+    when(request.getPathInfo()).thenReturn("/assets/missing.js");
+
+    servlet.service(getRequest(), response);
+
+    verify(response).sendError(HttpServletResponse.SC_NOT_FOUND);
+    verify(response, never()).setHeader(eq("Cache-Control"), anyString());
   }
 
   private HttpServletRequest getRequest() {
