@@ -14,6 +14,7 @@ describe("Runs page", () => {
           {
             runId: "run-1",
             configId: "cfg-1",
+            configName: "my config",
             startTime: "2023-11-14T22:13:20Z",
             endTime: "2023-11-14T22:13:32.345Z",
             runResult: {
@@ -34,6 +35,8 @@ describe("Runs page", () => {
     renderWithRouter(<Runs />)
     const row = (await screen.findByText("run-1")).closest("tr") as HTMLElement
     const cells = within(row).getAllByRole("cell")
+    expect(cells[2]).toHaveTextContent("my config")
+    expect(screen.queryByText("cfg-1")).not.toBeInTheDocument()
     expect(cells.slice(4).map((c) => c.textContent)).toEqual(["8", "2", "5", "12.345s"])
   })
 
@@ -44,6 +47,7 @@ describe("Runs page", () => {
           {
             runId: "run-3",
             configId: "cfg-1",
+            configName: "my config",
             startTime: "2023-11-14T22:13:20Z",
             endTime: "2023-11-14T22:13:21Z",
             runResult: { status: false, connectorResults: [], message: "", runId: "run-3" },
@@ -67,6 +71,7 @@ describe("Runs page", () => {
           {
             runId: "run-4",
             configId: "cfg-1",
+            configName: "my config",
             startTime: "2023-11-14T22:13:20Z",
             endTime: null,
             runResult: null,
@@ -90,6 +95,7 @@ describe("Runs page", () => {
           {
             runId: "run-2",
             configId: "cfg-1",
+            configName: "my config",
             startTime: "2023-11-14T22:13:20Z",
             endTime: null,
             runResult: null,

@@ -22,8 +22,12 @@
   @apply text-sm text-red-600;
 }
 
-.configId {
-  @apply truncate font-mono text-xl sm:text-2xl font-bold text-primary-800;
+.created {
+  @apply text-sm text-muted-foreground;
+}
+
+.configName {
+  @apply truncate text-xl sm:text-2xl font-bold text-primary-800;
 }
 
 /* Section grid + cards */

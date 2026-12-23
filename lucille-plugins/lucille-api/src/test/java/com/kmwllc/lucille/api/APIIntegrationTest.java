@@ -15,6 +15,7 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.Response.Status;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
 import org.glassfish.jersey.client.ClientProperties;
 import org.junit.ClassRule;
@@ -118,7 +119,7 @@ public class APIIntegrationTest {
   // Creates config and uses it to hit run endpoint, allowing us to test POST requests with specific IDs
   @Test
   public void testConfigGenerationAndRunId() {
-    Response configStatus = client.target(url + "v1/config").request()
+    Response configStatus = client.target(url + "v1/config").queryParam("name", "integration test run").request()
         .header(HttpHeaders.AUTHORIZATION, authHeader).post(Entity.entity(MINIMAL_CONFIG, MediaType.APPLICATION_JSON));
     CreateConfigResult configResponse = configStatus.readEntity(CreateConfigResult.class);
     String configId = configResponse.getConfigId();
@@ -126,16 +127,21 @@ public class APIIntegrationTest {
     Response configIdStatus = client.target(url + "v1/config/" + configId).request()
         .header(HttpHeaders.AUTHORIZATION, authHeader).get();
     assertEquals(200, configIdStatus.getStatus());
+    Map<String, Object> config = configIdStatus.readEntity(Map.class);
+    assertEquals(configId, config.get("configId"));
+    assertEquals("integration test run", config.get("name"));
+    assertEquals(configResponse.getCreatedAt().toString(), config.get("createdAt"));
 
     Response runPostStatus = client.target(url + "v1/run").request()
         .header(HttpHeaders.AUTHORIZATION, authHeader).post(Entity.entity(configResponse, MediaType.APPLICATION_JSON));
     assertEquals(200, runPostStatus.getStatus());
     Map<String, Object> runResponse = runPostStatus.readEntity(Map.class);
 
-    // {"runId":"3944a016-...","configId":"340a7c70-...","startTime":"2026-05-18T21:26:26.541141Z","endTime":null,
+    // {"runId":"3944a016-...","configId":"340a7c70-...","configName":"...","startTime":"2026-05-18T21:26:26.541141Z","endTime":null,
     // "runResult":null,"runType":"LOCAL","done":false,"error":null}
     String runId = (String) runResponse.get("runId");
     assertEquals(configId, runResponse.get("configId"));
+    assertEquals("integration test run", runResponse.get("configName"));
     assertTrue(runResponse.containsKey("error"));
     assertFalse(runResponse.containsKey("future"));
 
@@ -153,18 +159,19 @@ public class APIIntegrationTest {
     Response configGetStatus = client.target(url + "v1/config").request()
         .header(HttpHeaders.AUTHORIZATION, authHeader).get();
 
-    Map<String, Object> configGetMap = configGetStatus.readEntity(Map.class);
+    List<Map<String, Object>> configs = configGetStatus.readEntity(List.class);
+    List<Object> names = configs.stream().map(config -> config.get("name")).toList();
     // presets folder has three configs: incremental(.conf), simple-csv-solr-example(.hocon), and simple-config(.json)
     // Similar to PresetConfigHandlerTest - bad.conf is not included and does not cause
     // issues initializing the API.
-    assertTrue(configGetMap.containsKey("incremental.conf"));
-    assertTrue(configGetMap.containsKey("simple-csv-solr-example.hocon"));
-    assertTrue(configGetMap.containsKey("simple-config.json"));
+    assertTrue(names.contains("incremental.conf"));
+    assertTrue(names.contains("simple-csv-solr-example.hocon"));
+    assertTrue(names.contains("simple-config.json"));
   }
 
   @Test
   public void testDeleteConfig() {
-    Response configStatus = client.target(url + "v1/config").request()
+    Response configStatus = client.target(url + "v1/config").queryParam("name", "integration test delete").request()
         .header(HttpHeaders.AUTHORIZATION, authHeader).post(Entity.entity(MINIMAL_CONFIG, MediaType.APPLICATION_JSON));
     CreateConfigResult configResponse = configStatus.readEntity(CreateConfigResult.class);
     String configId = configResponse.getConfigId();

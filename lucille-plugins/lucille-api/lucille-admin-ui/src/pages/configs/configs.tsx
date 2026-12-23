@@ -6,7 +6,8 @@ import { Link as LinkIcon, Play, Settings, Trash2 } from "lucide-react"
 import { useFetch } from "@/hooks/use-fetch"
 import { useStartRun } from "@/hooks/use-start-run"
 import { useDeleteConfig } from "@/hooks/use-delete-config"
-import type { ConfigMap, ConfigObject } from "@/types/api"
+import type { StoredConfig } from "@/types/api"
+import { formatInstant } from "@/lib/utils"
 import { indexerLabel } from "@/components/config-summary/config-summary"
 import { LoadingText } from "@/components/loading-text/loading-text"
 import { ErrorState } from "@/components/error-state/error-state"
@@ -72,13 +73,21 @@ function RowStartRunButton({ configId }: { configId: string }) {
   )
 }
 
-function RowDeleteButton({ configId, onDeleted }: { configId: string; onDeleted: () => void }) {
+function RowDeleteButton({
+  configId,
+  name,
+  onDeleted,
+}: {
+  configId: string
+  name: string
+  onDeleted: () => void
+}) {
   const { state, remove } = useDeleteConfig()
   const deleting = state.status === "deleting"
 
   const handleDelete = async (e: React.MouseEvent) => {
     e.stopPropagation()
-    const confirmed = window.confirm(`Delete configuration ${configId}? This cannot be undone.`)
+    const confirmed = window.confirm(`Delete configuration "${name}"? This cannot be undone.`)
     if (!confirmed) return
     const ok = await remove(configId)
     if (ok) onDeleted()
@@ -91,7 +100,7 @@ function RowDeleteButton({ configId, onDeleted }: { configId: string; onDeleted:
         size="sm"
         onClick={handleDelete}
         disabled={deleting}
-        aria-label={`Delete configuration ${configId}`}
+        aria-label={`Delete configuration ${name}`}
       >
         <Trash2 className="mr-1.5 h-3.5 w-3.5" />
         {deleting ? "Deleting..." : "Delete"}
@@ -105,9 +114,10 @@ function RowDeleteButton({ configId, onDeleted }: { configId: string; onDeleted:
   )
 }
 
-function ConfigRow({ id, config, onDeleted }: { id: string; config: ConfigObject; onDeleted: () => void }) {
+function ConfigRow({ stored, onDeleted }: { stored: StoredConfig; onDeleted: () => void }) {
+  const { configId, name, createdAt, config } = stored
   const navigate = useNavigate()
-  const to = `/configs/${encodeURIComponent(id)}`
+  const to = `/configs/${encodeURIComponent(configId)}`
 
   return (
     <tr
@@ -121,11 +131,10 @@ function ConfigRow({ id, config, onDeleted }: { id: string; config: ConfigObject
       <td className={styles.idCell}>
         <span className={styles.idWrap}>
           <LinkIcon className={styles.idIcon} aria-hidden="true" />
-          <span className={styles.rowId} title={id}>
-            {id}
-          </span>
+          <span className={styles.rowName}>{name}</span>
         </span>
       </td>
+      <td className={styles.createdCell}>{formatInstant(createdAt)}</td>
       <td>
         <NameTags values={names(config.connectors, "connector")} />
       </td>
@@ -135,8 +144,8 @@ function ConfigRow({ id, config, onDeleted }: { id: string; config: ConfigObject
       <td className={styles.indexerCell}>{indexerLabel(config)}</td>
       <td className={styles.actionTd} onClick={(e) => e.stopPropagation()}>
         <div className={styles.actions}>
-          <RowStartRunButton configId={id} />
-          <RowDeleteButton configId={id} onDeleted={onDeleted} />
+          <RowStartRunButton configId={configId} />
+          <RowDeleteButton configId={configId} name={name} onDeleted={onDeleted} />
         </div>
       </td>
     </tr>
@@ -145,11 +154,9 @@ function ConfigRow({ id, config, onDeleted }: { id: string; config: ConfigObject
 
 export default function Configs() {
   const [reloadKey, setReloadKey] = useState(0)
-  const configs = useFetch<ConfigMap>("/v1/config", { reloadKey })
-  const entries =
-    configs.status === "success"
-      ? Object.entries(configs.data).sort(([a], [b]) => a.localeCompare(b))
-      : []
+  const configs = useFetch<StoredConfig[]>("/v1/config", { reloadKey })
+  // the API returns configs newest first
+  const entries = configs.status === "success" ? configs.data : []
   const pagination = usePagination(entries, 10)
 
   const refresh = () => setReloadKey((k) => k + 1)
@@ -183,7 +190,8 @@ export default function Configs() {
             <table className={styles.table}>
               <thead>
                 <tr>
-                  <th className={styles.th}>Config ID</th>
+                  <th className={styles.th}>Name</th>
+                  <th className={styles.th}>Created</th>
                   <th className={styles.th}>Connectors</th>
                   <th className={styles.th}>Pipelines</th>
                   <th className={styles.th}>Indexer</th>
@@ -191,8 +199,8 @@ export default function Configs() {
                 </tr>
               </thead>
               <tbody>
-                {pagination.pageItems.map(([id, config]) => (
-                  <ConfigRow key={id} id={id} config={config} onDeleted={refresh} />
+                {pagination.pageItems.map((stored) => (
+                  <ConfigRow key={stored.configId} stored={stored} onDeleted={refresh} />
                 ))}
               </tbody>
             </table>

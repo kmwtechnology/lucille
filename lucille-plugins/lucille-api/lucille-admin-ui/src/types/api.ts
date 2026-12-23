@@ -37,6 +37,8 @@ export interface RunError {
 export interface Run {
   runId: string
   configId: string
+  /** The config's name when the run started, kept if the config is later deleted. */
+  configName: string
   startTime: string | null
   endTime: string | null
   runResult: RunResult | null
@@ -53,6 +55,13 @@ export interface ConfigObject {
 }
 
 /**
- * Response shape of GET /v1/config: a map keyed by config UUID.
+ * A config as returned by GET /v1/config/{configId}, and in the array returned by
+ * GET /v1/config (newest first).
  */
-export type ConfigMap = Record<string, ConfigObject>
+export interface StoredConfig {
+  configId: string
+  name: string
+  /** ISO-8601 */
+  createdAt: string
+  config: ConfigObject
+}

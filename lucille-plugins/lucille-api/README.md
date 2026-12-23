@@ -41,8 +41,9 @@ To add just one plugin instead, put its shaded jar (`-Pshaded-plugin-jars`) on t
 
 ### Upload Lucille Config
 1. This should be a HOCON file
-2. `curl -u user:${LUCILLE_API_PASSWORD} -X POST http://localhost:8080/v1/config -H "Content-Type: application/hocon" -d @${LUCILLE_CONF}` (drop `-u` if auth is disabled)
+2. `curl -u user:${LUCILLE_API_PASSWORD} -X POST "http://localhost:8080/v1/config?name=my-config" -H "Content-Type: application/hocon" -d @${LUCILLE_CONF}` (drop `-u` if auth is disabled)
 3. This will respond with a configId for your config
+4. `name` is required, and must be unique. URL-encode it if it contains spaces. See "Config Names" in the [API docs](../../doc/site/content/en/docs/operations/api.md) for the full rules.
 
 **Note:** Uploaded configs cannot resolve / use environment variables. 
 
@@ -60,8 +61,8 @@ the table requires Basic Auth credentials, except the liveness and readiness pro
 | GET    | `/v1/livez`                          | Liveness probe — returns 200 if the process is running | — |
 | GET    | `/v1/readyz`                         | Readiness probe — returns 200 once the app is ready to serve | — |
 | GET    | `/v1/systemstats/metrics`            | Detailed metrics breakdown | — |
-| POST   | `/v1/config`                         | Register a new Lucille config. Responds with a generated `configId` to use in `POST /v1/run`. You may store up to 10,000 Configs. | Full Lucille config as JSON (see [Upload Lucille Config](#upload-lucille-config)) |
-| GET    | `/v1/config`                         | List all registered configs, keyed by `configId` | — |
+| POST   | `/v1/config?name=<name>`             | Register a new Lucille config under a unique name. Responds with a generated `configId` to use in `POST /v1/run`. You may store up to 10,000 Configs. | Full Lucille config as JSON (see [Upload Lucille Config](#upload-lucille-config)) |
+| GET    | `/v1/config`                         | List all registered configs with their `configId`, `name` and `createdAt`, newest first | — |
 | GET    | `/v1/config/{configId}`              | Get a specific registered config | — |
 | DELETE    | `/v1/config/{configId}`              | Delete a specific config | — |
 | POST   | `/v1/run`                            | Start a Lucille run using a previously registered config | `{"configId": "<uuid>", "removedConfigId": "<uuid>"}` |
@@ -188,7 +189,7 @@ The `-ext san=...` is necessary, or else Jetty's SNI host check rejects requests
 
 ```bash
 export LUCILLE_API_PASSWORD=<password>
-curl -k -u user:${LUCILLE_API_PASSWORD} https://localhost:8443/v1/config -H "Content-Type: application/json" -d @${LUCILLE_CONF}
+curl -k -u user:${LUCILLE_API_PASSWORD} "https://localhost:8443/v1/config?name=my-config" -H "Content-Type: application/json" -d @${LUCILLE_CONF}
 ```
 
 #### What changes when you run HTTPS

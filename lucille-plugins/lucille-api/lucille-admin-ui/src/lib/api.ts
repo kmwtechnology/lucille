@@ -68,12 +68,13 @@ async function login(password: string): Promise<string> {
  * (comments, ${?ENV} substitutions, unquoted keys) are preserved and parsed by
  * the server. JSON is also valid HOCON, so plain JSON still works.
  *
+ * @param name a name for the config, unique ignoring case
  * @param body the raw HOCON (or JSON) configuration text
  * @returns the created config's UUID
  * @throws Error with the server's message on a non-2xx response
  */
-async function postConfig(body: string): Promise<string> {
-  const res = await request("/v1/config", {
+async function postConfig(name: string, body: string): Promise<string> {
+  const res = await request(`/v1/config?name=${encodeURIComponent(name)}`, {
     method: "POST",
     headers: { "Content-Type": "application/hocon" },
     body,

@@ -63,6 +63,6 @@ describe("useFetch", () => {
 
     const { result } = renderFetch("/v1/config/missing")
 
-    await waitFor(() => expect(result.current.fetch).toEqual({ status: "error", error: "not found" }))
+    await waitFor(() => expect(result.current.fetch).toEqual({ status: "error", error: "not found", httpStatus: 404 }))
   })
 })

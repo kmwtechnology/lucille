@@ -59,8 +59,8 @@ function RunRow({ run }: { run: Run }) {
         <RunStatusBadge run={run} />
       </td>
       <td className={styles.idCell}>
-        <span className={styles.configId} title={run.configId}>
-          {run.configId}
+        <span className={styles.configName} title={run.configName}>
+          {run.configName}
         </span>
       </td>
       <td className={styles.nowrap}>{formatInstant(run.startTime)}</td>

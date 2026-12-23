@@ -18,6 +18,7 @@ public class RunDetails {
 
   private final String runId;
   private final String configId;
+  private final String configName;
   private final Instant startTime;
 
   private Instant endTime;
@@ -26,14 +27,22 @@ public class RunDetails {
   private RunType runType;
   private Throwable throwable;
 
-  RunDetails(String runId, String configId) {
+  RunDetails(String runId, String configId, String configName) {
     this.runId = runId;
     this.configId = configId;
+    this.configName = configName;
     this.startTime = Instant.now();
   }
 
   public String getConfigId() {
     return configId;
+  }
+
+  /**
+   * @return The name of the run's config, recorded when the run started so that it outlives the config's deletion.
+   */
+  public String getConfigName() {
+    return configName;
   }
 
   public String getRunId() {

@@ -44,7 +44,7 @@ public class VerifyApiEndpoints {
 
   @Test
   public void testInvalidConfigRejected() throws Exception {
-    assertEquals(400, ApiClient.postConfig("{ not valid", "application/hocon").statusCode());
+    assertEquals(400, ApiClient.postConfig("invalid config", "{ not valid", "application/hocon").statusCode());
   }
 
   // an unknown run is a 404 in the API's one error shape: {"code", "message"}

@@ -55,10 +55,11 @@
   @apply h-3.5 w-3.5 flex-shrink-0;
 }
 
-.rowId {
-  @apply font-mono text-xs text-primary-700 break-all underline underline-offset-2;
+.rowName {
+  @apply font-medium text-primary-700 break-words underline underline-offset-2;
 }
 
+.createdCell,
 .indexerCell {
   @apply whitespace-nowrap text-primary-800;
 }

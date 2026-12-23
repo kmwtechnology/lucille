@@ -41,7 +41,9 @@ public class IngestDriver {
       String file = CONFIG_FILES.get(run);
       String contentType = file.endsWith(".json") ? "application/json" : "application/hocon";
       System.out.println("Uploading " + file + " as " + contentType);
-      HttpResponse<String> response = ApiClient.postConfig(Files.readString(Paths.get("/conf", file)), contentType);
+      // config names must be unique, so add the time in case this is run more than once against the same API
+      String name = "run " + run + " " + System.currentTimeMillis();
+      HttpResponse<String> response = ApiClient.postConfig(name, Files.readString(Paths.get("/conf", file)), contentType);
       check(response.statusCode() == 200, "config upload for run " + run + " failed: " + response.body());
       configIds.put(run, ApiClient.json(response).get("configId").asText());
     }

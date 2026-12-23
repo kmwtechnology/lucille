@@ -6,13 +6,23 @@ import { HealthContext } from "./health-context"
 
 export type FetchState<T> =
   | { status: "loading" }
-  | { status: "error"; error: string }
+  | { status: "error"; error: string; httpStatus?: number }
   | { status: "success"; data: T }
 
 export interface UseFetchOptions<T> {
   pollIntervalMs?: number
   stopPollingWhen?: (data: T) => boolean
   reloadKey?: number
+}
+
+/** Thrown for a non-2xx response below 500. */
+class HttpError extends Error {
+  readonly httpStatus: number
+
+  constructor(message: string, httpStatus: number) {
+    super(message)
+    this.httpStatus = httpStatus
+  }
 }
 
 /** Thrown for failures that could mean the API itself is down (network error or 5xx). */
@@ -47,7 +57,7 @@ export function useFetch<T>(path: string, options: UseFetchOptions<T> = {}): Fet
         if (!res.ok) {
           const message = await errorMessageFrom(res)
           // 5xx includes the Vite dev proxy's 500 when the API isn't running.
-          throw res.status >= 500 ? new PossibleOutageError(message) : new Error(message)
+          throw res.status >= 500 ? new PossibleOutageError(message) : new HttpError(message, res.status)
         }
         const data: T = await res.json()
         if (controller.signal.aborted) return
@@ -73,6 +83,7 @@ export function useFetch<T>(path: string, options: UseFetchOptions<T> = {}): Fet
         setState({
           status: "error",
           error: err instanceof Error ? err.message : "Unknown error",
+          ...(err instanceof HttpError && { httpStatus: err.httpStatus }),
         })
       }
     }
