@@ -176,7 +176,7 @@ All endpoints are under the `/v1` prefix. Endpoints marked **auth** require cred
     "hasFailingDocs": true,
     "message": "RUN SUMMARY: Partial success. 1/1 connectors complete. Some docs failed.\n\nconnector1: complete. 7 docs succeeded. 2 docs FAILED. 1 docs dropped. Time: 12.30 secs.",
     "connectorResults": [
-      {"name": "connector1", "status": true, "numSucceeded": 7, "numFailed": 2, "numDropped": 1}
+      {"connectorName": "connector1", "status": true, "numSucceeded": 7, "numFailed": 2, "numDropped": 1}
     ]
   },
   "runType": "LOCAL",
@@ -201,7 +201,7 @@ The fields of `runResult`:
 | `status` | Whether the run succeeded. |
 | `hasFailingDocs` | Whether any document failed. When `status` is also `true`, the run is a partial success. |
 | `message` | Human-readable run summary. |
-| `connectorResults` | One entry per connector that ran, in order: `name`, `status`, `numSucceeded`, `numFailed` and `numDropped`. |
+| `connectorResults` | One entry per connector that ran, in order: `connectorName`, `status`, `numSucceeded`, `numFailed` and `numDropped`. |
 
 ### Authentication
 
