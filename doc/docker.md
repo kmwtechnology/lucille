@@ -9,10 +9,10 @@ Lucille publishes these images for different needs:
 | Image | Contents | Use when |
 |---|---|---|
 | `kmwtechnology/lucille` | `lucille-core` only. Built from `Dockerfile` (the default `core` stage). | You want a minimal image and will either stick to core components or extend the image with the specific plugin jars you need. |
-| `kmwtechnology/lucille-all` | `lucille-core` **plus every component plugin** (Solr, OpenSearch, Elasticsearch, Pinecone, Weaviate, Parquet, Tika, OCR, Jlama, entity-extraction, video), **plus the Admin API and UI**. Built from the same `Dockerfile` with `--target all`. | You want everything available out of the box and are willing to accept a larger image. Lowest barrier to entry. Run with `LUCILLE_ROLE=api` to use the Admin UI with every component (see [Running the Admin API and UI](#running-the-admin-api-and-ui-lucille-all)). |
+| `kmwtechnology/lucille-all` | `lucille-core` **plus every component plugin** (Solr, OpenSearch, Elasticsearch, Pinecone, Weaviate, Parquet, Tika, OCR, Jlama, entity-extraction, video), **plus the Admin API and UI**. Built from the same `Dockerfile` with `--target all`. | You want everything available out of the box and are willing to accept a larger image. Lowest barrier to entry. Run with `LUCILLE_ROLE=api` to use the Admin UI with every component (see [Running the Admin API and UI](#running-the-admin-api-and-ui-lucille-server-and-lucille-all)). |
 | `kmwtechnology/lucille-server` | `lucille-core`, the Admin API and UI, and the Solr, OpenSearch and Elasticsearch plugins. Built from the same `Dockerfile` with `--target server`. | You want to drive and monitor Lucille over the REST Admin API or the UI, and index to Solr, OpenSearch or Elasticsearch, without the size of `lucille-all`. Starts the API by default; set `LUCILLE_ROLE=runner` to run a config file (see [Running the Admin API and UI](#running-the-admin-api-and-ui-lucille-server-and-lucille-all)). |
 
-`lucille-all` is a large image. The published images (`lucille`, `lucille-all` and `lucille-api`) run natively on both amd64 and arm64 (Apple Silicon), so `docker pull` picks the right one. On arm64, Jlama runs without native acceleration, because Jlama publishes no Linux arm64 native library.
+`lucille-all` is a large image. The published images (`lucille`, `lucille-all` and `lucille-server`) run natively on both amd64 and arm64 (Apple Silicon), so `docker pull` picks the right one. On arm64, Jlama runs without native acceleration, because Jlama publishes no Linux arm64 native library.
 
 If you build `lucille-all` yourself, Maven picks Jlama's native library for the machine it runs on. To build a linux/arm64 image on Apple Silicon, run this first:
 
@@ -108,7 +108,7 @@ docker run --env LUCILLE_ROLE=api --env LUCILLE_API_PASSWORD=<password> -p 8080:
 
 To run a pipeline from a config file with `lucille-server`, set `LUCILLE_ROLE=runner` (or `worker`, `indexer`, `worker-indexer`) and `LUCILLE_CONF`.
 
-The UI is at `http://localhost:8080/admin`. Configs are POSTed to the API instead of passed in `LUCILLE_CONF`, and file paths and hosts in them are resolved inside the container. `localhost` there is the container itself, so reach a service running on your machine via `host.docker.internal` (Docker Desktop), or run both containers on a shared Docker network and use the container name.
+The UI is at `http://localhost:8080/admin`. For HTTPS, see [What changes when you run HTTPS](https://github.com/kmwtechnology/lucille/blob/main/lucille-plugins/lucille-api/README.md#what-changes-when-you-run-https). Configs are POSTed to the API instead of passed in `LUCILLE_CONF`, and file paths and hosts in them are resolved inside the container. `localhost` there is the container itself, so reach a service running on your machine via `host.docker.internal` (Docker Desktop), or run both containers on a shared Docker network and use the container name.
 
 ## Adding a Plugin to the Core Image
 
