@@ -161,6 +161,31 @@ This is the maximum time between `poll()` calls before Kafka considers the consu
 
 The standalone Indexer does not poll while it waits on a bulk request, so the same limit applies to its sends. In Kafka's classic group protocol this setting is also the rebalance timeout: how long the coordinator waits for each member to rejoin. Before rejoining, the Indexer's revocation handler flushes its open batch and drains in-flight bulk requests so their offsets are committed. With `indexer.maxConcurrentBatches` greater than 1, the longest gap between polls is about two bulk requests (a delete-by-query waits for the in-flight requests, then runs its own), and the time from the start of a rebalance to rejoining is about three (the wait in progress, then the drain). The interval must therefore exceed about three times the slowest bulk request, including retries (about two at `maxConcurrentBatches` 1). Exceeding it evicts the Indexer, and the documents it had in progress are re-delivered rather than lost. A request still running at eviction can also finish after the new owner's replay and leave stale destination state, because same-document ordering is enforced within one Indexer only.
 
+## Waiting on Revocation in Hybrid Mode
+
+In a `WorkerIndexer` the worker thread owns the Kafka consumer and its paired Indexer sends the batches. By default, when a rebalance revokes a partition, the worker commits what the Indexer has reported, removes the partition's documents still in its queue and gives the partition up. It does not wait for documents the Indexer has already taken. A request in flight at that moment can't be recalled, so the search engine may apply it after the partition's next owner has indexed later records:
+
+1. Worker A's Indexer sends a delete-by-query for a record of partition P. The request is slow.
+2. P is revoked from A and assigned to worker B, which starts at the committed offset. It applies the same delete again, then a later record that writes a document the query matches.
+3. A's request is applied. It removes the document B wrote.
+
+The topic's last record for that document is a write, the index does not hold it, and nothing is delivered again to repair it. A late write or delete by id does the same harm when the documents carry no external version, or when the later record recreates a document with the same version.
+
+`kafka.revocationWaitMs` closes this window. When it is set, a revocation:
+
+1. removes the revoked partitions' documents still in the queue, so the Indexer takes no more of them;
+2. waits, up to `kafka.revocationWaitMs`, until the Indexer has reported every document it had taken from those partitions, as sent or as not sent;
+3. commits, so that the next owner starts after the records that completed during the wait.
+
+The wait ends as soon as the last of those documents is reported, so a rebalance with nothing in flight is not slowed. If the bound passes first, the worker logs `Gave up waiting after kafka.revocationWaitMs` at WARN and hands the partitions over as it would without the setting.
+
+Choosing a value:
+
+* **Above `indexer.batchTimeoutMs` plus the slowest indexing request, retries included.** A document the Indexer has taken may still be in its open batch, which is sent when it fills or when the batch timeout passes.
+* **Below `max.poll.interval.ms`, with room to spare.** The revocation runs inside the consumer's `poll()`, and a consumer that stays in it longer than `max.poll.interval.ms` is removed from its group. Startup fails if `kafka.revocationWaitMs` is not below it. The commit that follows the wait gets what is left of the interval, and at most `default.api.timeout.ms`. If nothing is left, the commit is skipped with a WARN and the documents completed during the wait are delivered again.
+
+There is no wait when partitions are lost (they already have another owner) or when the `WorkerIndexer` shuts down. The standalone Indexer of distributed mode does not use this setting: it always finishes its in-flight batches before a handoff.
+
 ## Topic Creation
 
 The event topic is created explicitly with exactly **one partition**. Its replication factor and `min.insync.replicas` come from `kafka.eventTopicReplicationFactor` and `kafka.eventTopicMinInsyncReplicas`. Both default to the broker's defaults (`default.replication.factor` and `min.insync.replicas`). On a multi-broker cluster whose defaults are too low for the event topic to survive a broker loss, set both:
@@ -321,6 +346,7 @@ All Kafka settings live under the `kafka` config prefix:
 | `kafka.consumerGroupId` | Consumer group for Workers. Indexers use this name plus `-indexer` | Yes |
 | `kafka.maxPollIntervalMs` | Max time between polls before rebalance | Yes |
 | `kafka.pollIntervalMs` | How long each consumer poll blocks waiting for records | No (default: 2000) |
+| `kafka.revocationWaitMs` | In a `WorkerIndexer`, how long a worker waits on partition revocation for its Indexer to finish the documents it has taken from the revoked partitions (see [Waiting on Revocation in Hybrid Mode](#waiting-on-revocation-in-hybrid-mode)) | No (default: 0, no wait) |
 | `kafka.maxRequestSize` | Max message size in bytes | Yes |
 | `kafka.metadataMaxAgeMs` | Metadata cache TTL | No (default: 30000) |
 | `kafka.sourceTopic` | Override source topic name | No |

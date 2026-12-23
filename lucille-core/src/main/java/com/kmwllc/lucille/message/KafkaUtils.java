@@ -197,9 +197,22 @@ public class KafkaUtils {
    * <code>kafka.consumer.max.poll.interval.ms</code> override, else the kafka-clients default.
    */
   static Duration getMaxPollInterval(Config config) {
-    Object value = createConsumerProps(config, "max-poll-interval").get(ConsumerConfig.MAX_POLL_INTERVAL_MS_CONFIG);
+    return getConsumerSettingMs(config, ConsumerConfig.MAX_POLL_INTERVAL_MS_CONFIG);
+  }
+
+  /**
+   * Returns the default.api.timeout.ms the document consumer built from this config resolves to: from a
+   * <code>kafka.consumerPropertiesPath</code> or a <code>kafka.consumer.default.api.timeout.ms</code> override, else the
+   * kafka-clients default.
+   */
+  static Duration getDefaultApiTimeout(Config config) {
+    return getConsumerSettingMs(config, ConsumerConfig.DEFAULT_API_TIMEOUT_MS_CONFIG);
+  }
+
+  private static Duration getConsumerSettingMs(Config config, String setting) {
+    Object value = createConsumerProps(config, "consumer-setting").get(setting);
     if (value == null) {
-      value = ConsumerConfig.configDef().defaultValues().get(ConsumerConfig.MAX_POLL_INTERVAL_MS_CONFIG);
+      value = ConsumerConfig.configDef().defaultValues().get(setting);
     }
     return Duration.ofMillis(Long.parseLong(value.toString().trim()));
   }

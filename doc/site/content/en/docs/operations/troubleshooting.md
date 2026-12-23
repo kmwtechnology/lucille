@@ -177,6 +177,23 @@ The standalone Indexer (distributed mode) does not poll Kafka while it waits on 
 * Set `kafka.maxPollIntervalMs` to at least three times the slowest bulk request, including retries. See [maxPollIntervalMs]({{< relref "docs/operations/performance-tuning#maxpollintervalms" >}}) for how to estimate it.
 * Or shorten the slowest bulk request: lower `indexer.maxRetries` or `indexer.retryMaxWaitDurationMs`, or the client's `socketTimeoutMs`.
 
+### A Deleted Document Reappears, or a New One Goes Missing, after a WorkerIndexer Starts or Stops
+
+**Symptoms:**
+
+* After a `WorkerIndexer` joined or left the consumer group, the index holds a document whose last record on the source topic was a delete, or lacks one whose last record was a write. Typically a document written under a path just after a delete-by-query for that path.
+* With `kafka.revocationWaitMs` set, a worker logs `Gave up waiting after kafka.revocationWaitMs` or `No time left to commit offsets ... on revocation`.
+
+**Cause:**
+
+In hybrid mode a worker does not, by default, wait for requests its Indexer has in flight when a partition is revoked. The partition's next owner can index later records before such a request is applied. See [Waiting on Revocation in Hybrid Mode]({{< relref "docs/architecture/internals/kafka-integration#waiting-on-revocation-in-hybrid-mode" >}}).
+
+**Fix:**
+
+* Set `kafka.revocationWaitMs` above `indexer.batchTimeoutMs` plus the slowest indexing request, retries included.
+* If the worker gives up waiting, raise `kafka.revocationWaitMs`, or shorten the slowest request as described above.
+* If there is no time left for the commit, raise `kafka.maxPollIntervalMs` or lower `kafka.revocationWaitMs`. The documents are delivered again; none is skipped.
+
 ## Solr / Elasticsearch / OpenSearch Connectivity
 
 ### Cannot Connect to Solr / Elasticsearch / OpenSearch

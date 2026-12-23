@@ -920,4 +920,58 @@ public class KafkaUtilsTest {
     assertFalse(props.containsKey("group.id"));
     assertEquals("false", props.get("enable.auto.commit"));
   }
+
+  @Test
+  public void testRevocationWaitDefaultsToNoWait() {
+    Config config = ConfigFactory.parseString(REVOCATION_KAFKA + " }");
+    assertEquals(Duration.ZERO, KafkaUtils.getRevocationWait(config));
+  }
+
+  @Test
+  public void testRevocationWaitIsRead() {
+    Config config = ConfigFactory.parseString(REVOCATION_KAFKA + ", revocationWaitMs: 45000 }");
+    assertEquals(Duration.ofSeconds(45), KafkaUtils.getRevocationWait(config));
+  }
+
+  @Test
+  public void testNegativeRevocationWaitIsRejected() {
+    Config config = ConfigFactory.parseString(REVOCATION_KAFKA + ", revocationWaitMs: -1 }");
+    IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> KafkaUtils.getRevocationWait(config));
+    assertTrue(e.getMessage(), e.getMessage().contains("kafka.revocationWaitMs"));
+  }
+
+  @Test
+  public void testRevocationWaitMustBeBelowTheMaxPollInterval() {
+    Config equal = ConfigFactory.parseString(REVOCATION_KAFKA + ", revocationWaitMs: 300000 }");
+    IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> KafkaUtils.getRevocationWait(equal));
+    assertTrue(e.getMessage(), e.getMessage().contains("max.poll.interval.ms (300000)"));
+
+    Config below = ConfigFactory.parseString(REVOCATION_KAFKA + ", revocationWaitMs: 299999 }");
+    assertEquals(Duration.ofMillis(299999), KafkaUtils.getRevocationWait(below));
+  }
+
+  @Test
+  public void testRevocationWaitIsCheckedAgainstAMaxPollIntervalSetInConsumerOverrides() {
+    Config config = ConfigFactory.parseString(REVOCATION_KAFKA
+        + ", revocationWaitMs: 45000, consumer { \"max.poll.interval.ms\": 30000 } }");
+    assertThrows(IllegalArgumentException.class, () -> KafkaUtils.getRevocationWait(config));
+  }
+
+  @Test
+  public void testRevocationWaitIsAcceptedByTheKafkaSpec() {
+    Config config = ConfigFactory.parseString(REVOCATION_KAFKA + ", revocationWaitMs: 45000 }");
+    KafkaUtils.SPEC.validate(config.getConfig("kafka"), "kafka");
+  }
+
+  @Test
+  public void testDefaultApiTimeout() {
+    Config byDefault = ConfigFactory.parseString(REVOCATION_KAFKA + " }");
+    assertEquals(Duration.ofMinutes(1), KafkaUtils.getDefaultApiTimeout(byDefault));
+
+    Config overridden = ConfigFactory.parseString(REVOCATION_KAFKA + ", consumer { \"default.api.timeout.ms\": 20000 } }");
+    assertEquals(Duration.ofSeconds(20), KafkaUtils.getDefaultApiTimeout(overridden));
+  }
+
+  private static final String REVOCATION_KAFKA = "kafka { bootstrapServers: \"localhost:9092\", consumerGroupId: \"test\", "
+      + "maxPollIntervalMs: 300000, maxRequestSize: 1048576";
 }

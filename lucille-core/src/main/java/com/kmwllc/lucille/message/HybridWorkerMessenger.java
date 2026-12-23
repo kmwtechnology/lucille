@@ -115,6 +115,8 @@ public class HybridWorkerMessenger implements WorkerMessenger {
   // As in KafkaIndexerMessenger: once the worker has gone max.poll.interval.ms without polling it has left its group, so
   // ownsInput stops confirming ownership. Written on the worker thread, read from the Indexer's send threads.
   private final long maxPollIntervalNanos;
+  // the consumer's default.api.timeout.ms, which a commit takes at most unless it is given less
+  private final long defaultApiTimeoutNanos;
   // kafka.revocationWaitMs: how long a revocation waits for the Indexer to report the revoked partitions' documents it
   // has already taken. 0, the default, is no wait.
   private final long revocationWaitNanos;
@@ -147,11 +149,15 @@ public class HybridWorkerMessenger implements WorkerMessenger {
       this.pollInterval = KafkaUtils.getPollInterval(config);
       this.maxPollIntervalNanos = KafkaUtils.getMaxPollInterval(config).toNanos();
       this.revocationWaitNanos = KafkaUtils.getRevocationWait(config).toNanos();
+      this.defaultApiTimeoutNanos = KafkaUtils.getDefaultApiTimeout(config).toNanos();
       this.pipelineName = pipelineName;
       this.pipelineDest = pipelineDest;
       this.consumerMetrics = KafkaConsumerMetrics.forWorker(pipelineName);
       this.offsetCommitTracker = new OffsetCommitTracker(sourceConsumer, consumerMetrics);
       this.trackerListener = offsetCommitTracker.rebalanceListener();
+      if (revocationWaitNanos > 0) {
+        offsetCommitTracker.setRevocationCommitTimeout(this::revocationCommitTimeout);
+      }
       KafkaUtils.subscribeToSource(sourceConsumer, pipelineName, config, new RebalanceListener());
       this.kafkaEventProducer = KafkaUtils.createEventProducer(config);
       this.failTopic = KafkaUtils.getFailTopicName(config, pipelineName);
@@ -195,6 +201,13 @@ public class HybridWorkerMessenger implements WorkerMessenger {
     drainBatchResults();
     ConsumerRecords<String, KafkaDocument> consumerRecords;
     long pollStartNanos = System.nanoTime();
+    // The consumer restarts its max.poll.interval.ms timer when poll() is called, and a revocation runs inside poll(), so
+    // the ownership clock restarts here too. Otherwise a revocation that waits for the Indexer (kafka.revocationWaitMs)
+    // would have its sends refused early, by however long the previous record took. Not once the interval has passed:
+    // this consumer has then left its group, and must not confirm ownership again before the poll has returned.
+    if (pollStartNanos - lastReturnedPollStartNanos < maxPollIntervalNanos) {
+      lastReturnedPollStartNanos = pollStartNanos;
+    }
     try (Timer.Context ignored = consumerMetrics.timePoll()) {
       consumerRecords = sourceConsumer.poll(pollInterval);
     } catch (RecordDeserializationException e) {
@@ -309,12 +322,14 @@ public class HybridWorkerMessenger implements WorkerMessenger {
     }
   }
 
-  // How many documents from the given partitions the Indexer has taken and not yet reported.
+  // How many documents from the given partitions the Indexer has taken and not yet reported. Only documents of records
+  // polled since the partition was last revoked, lost or rewound: an earlier one fails the ownership check at its next
+  // send, so there is nothing of it to wait for.
   private int countUnreported(Collection<TopicPartition> partitions) {
     synchronized (outputs) {
       int count = 0;
       for (PolledRecord source : outputs.values()) {
-        if (partitions.contains(source.partition)) {
+        if (partitions.contains(source.partition) && isCurrent(source)) {
           count++;
         }
       }
@@ -407,6 +422,18 @@ public class HybridWorkerMessenger implements WorkerMessenger {
     for (TopicPartition partition : partitions) {
       epochs.merge(partition, 1, Integer::sum);
     }
+  }
+
+  // How long the commit a revocation makes may take, when kafka.revocationWaitMs is set: what is left of
+  // max.poll.interval.ms since poll() was called, so that the wait and the commit share one budget, and at most
+  // default.api.timeout.ms, which is what the commit takes without a timeout. Zero when nothing is left. Null on close,
+  // which does not wait: the commit is then made as it is without kafka.revocationWaitMs.
+  private Duration revocationCommitTimeout() {
+    if (closing) {
+      return null;
+    }
+    long remaining = maxPollIntervalNanos - (System.nanoTime() - lastReturnedPollStartNanos);
+    return Duration.ofNanos(Math.max(0, Math.min(remaining, defaultApiTimeoutNanos)));
   }
 
   private void removeQueued(Collection<TopicPartition> partitions) {
