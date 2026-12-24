@@ -56,6 +56,11 @@ import org.slf4j.LoggerFactory;
  *   the filePathField set to a URI with one of those schemes. See FileConnector for necessary arguments.</li>
  * </ul>
  * <p>
+ * The stage keeps the stream of the file it is reading open until the next document is processed, or until the stage is
+ * stopped, whichever comes first. The stream is then closed, even if the handler's Iterator has not finished reading it.
+ * Children are only read from the file while the Worker processes the parent document, so a document's stream is not
+ * needed after its children have been consumed.
+ * <p>
  * The children follow the Iterator contract described on {@link FileHandler#processFile}, as with
  * {@link FileHandler#processFileAndPublish}: a record whose <code>next()</code> throws is logged and skipped, a null
  * from <code>next()</code> is skipped, and a <code>hasNext()</code> that throws stops the file and fails the parent
@@ -80,7 +85,9 @@ public class ApplyFileHandlers extends Stage {
 
   private Map<String, FileHandler> fileHandlers;
 
-
+  // the stream of the file most recently opened for processDocument, which the handler's Iterator may still be reading.
+  // Closed and cleared before the next document is processed, and when the stage is stopped.
+  private InputStream openStream = null;
 
   /**
    * Creates the ApplyFileHandlers stage from the given config.
@@ -124,11 +131,16 @@ public class ApplyFileHandlers extends Stage {
 
   @Override
   public void stop() {
+    // the stream must be closed before the fetcher stops, since the fetcher may hold the connection it came from
+    closeOpenStream();
     fileFetcher.stop();
   }
 
   @Override
   public Iterator<Document> processDocument(Document doc) throws StageException {
+    // the previous document's children have all been consumed by now, so its stream is done with
+    closeOpenStream();
+
     if (!doc.has(filePathField)) {
       return null;
     }
@@ -154,17 +166,31 @@ public class ApplyFileHandlers extends Stage {
         throw new StageException("Could not fetch InputStream for file " + filePath, e);
       }
     }
+    openStream = fileContentStream;
 
     try {
       return new SkippingIterator(handler.processFile(fileContentStream, filePath), filePath);
     } catch (FileHandlerException | RuntimeException e) {
       // no Iterator will close the stream, so close it here: a stream from cloud storage holds an HTTP connection
-      try {
-        fileContentStream.close();
-      } catch (IOException closeFailure) {
-        e.addSuppressed(closeFailure);
-      }
+      closeOpenStream();
       throw new StageException("Could not process file " + filePath, e);
+    }
+  }
+
+  /**
+   * Closes and clears the stream opened for the most recent document, if there is one. A failure to close is logged,
+   * since the document it belonged to has already been read.
+   */
+  private void closeOpenStream() {
+    if (openStream == null) {
+      return;
+    }
+    InputStream stream = openStream;
+    openStream = null;
+    try {
+      stream.close();
+    } catch (IOException e) {
+      log.warn("Error closing the stream for a file", e);
     }
   }
 
