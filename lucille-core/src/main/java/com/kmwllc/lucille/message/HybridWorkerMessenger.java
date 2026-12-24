@@ -247,7 +247,10 @@ public class HybridWorkerMessenger implements WorkerMessenger {
     queueBatchResult(true, batch);
   }
 
-  /** Called by the paired Indexer, on its thread, for a batch it did not send because it could not confirm ownership. */
+  /**
+   * Called by the paired Indexer, on its thread, for the documents of a batch that it did not send because it could not
+   * confirm ownership of them.
+   */
   void batchNotSent(List<Document> batch) {
     queueBatchResult(false, batch);
   }

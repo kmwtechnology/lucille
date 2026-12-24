@@ -75,7 +75,8 @@ public interface IndexerMessenger {
   void close();
 
   /**
-   * Provides a way to communicate to other components that a batch of documents has been completed.
+   * Provides a way to communicate to other components that a batch of documents has been completed. The documents are
+   * those of one batch that were sent, which is the whole batch unless some were left out (see {@link #batchNotSent}).
    *
    * @throws MessengerException if the messaging infrastructure failed, or the thread was interrupted while waiting
    *     (its interrupt flag is restored)
@@ -113,20 +114,25 @@ public interface IndexerMessenger {
    * Whether this indexer may still write the given polled document: false once the messenger knows, or must assume,
    * that another consumer may own the document's input — for a Kafka messenger, once the consumer has gone longer than
    * max.poll.interval.ms without polling (it has left its group), or once the document's partition was lost or revoked
-   * since it was polled. The Indexer checks every document of a batch before each send attempt and does not send a batch
-   * that fails the check, so an evicted indexer does not write documents a new owner may already have written (and
-   * perhaps deleted since). Called from send threads, so implementations must be thread-safe. The default is true: a
-   * messenger whose input cannot move to another consumer always owns it.
+   * since it was polled. The Indexer checks every document of a batch before each send attempt and leaves out the
+   * documents that fail the check, so an evicted indexer does not write documents a new owner may already have written
+   * (and perhaps deleted since). The rest of the batch is sent: a document that fails the check must not hold back the
+   * documents around it, which may come from other partitions, or be newer copies of the same records polled again
+   * after a rewind (see {@link #batchNotSent}). Called from send threads, so implementations must be thread-safe. The
+   * default is true: a messenger whose input cannot move to another consumer always owns it.
    */
   default boolean ownsInput(Document doc) {
     return true;
   }
 
   /**
-   * Reports, on the indexer thread, a batch the Indexer did not send (or stopped retrying) because {@link #ownsInput}
-   * returned false for one of its documents. The batch emits no events and is not marked complete, so its input stays
-   * uncommitted and is re-delivered: to another consumer, or, if this one turns out to own it still, to this one. The
-   * default does nothing.
+   * Reports, on the indexer thread, the documents of a batch that the Indexer did not send (or stopped retrying)
+   * because {@link #ownsInput} returned false for them: all of the batch, or only some of it, in which case the rest is
+   * reported through {@link #batchComplete} as usual. These documents emit no events and are not marked complete, so
+   * their input stays uncommitted and is re-delivered: to another consumer, or, if this one turns out to own it still,
+   * to this one. The default does nothing.
+   *
+   * @param batch the documents that were not sent; never empty
    */
   default void batchNotSent(List<Document> batch) {
   }

@@ -35,6 +35,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -430,7 +431,8 @@ public abstract class Indexer implements Runnable {
    * batch. If retries are configured (indexer.maxRetries), a retry calls this method again with only the documents that
    * are still pending, in their original order: those the previous attempt reported with a retryable failure or as
    * {@link IndexerFailure#notSent(Document) not sent}. A document that was applied, or that failed with a cause that is
-   * not retryable, is not sent again.
+   * not retryable, is not sent again. Any attempt, the first included, also lacks the documents whose input this
+   * indexer may no longer own (see {@link IndexerMessenger#ownsInput}): those are never sent.
    *
    * <p> The contract:
    * <ol>
@@ -617,33 +619,53 @@ public abstract class Indexer implements Runnable {
       // this one left a retryable per-document failure or threw a retryable exception. When retries are exhausted the
       // loop ends normally, and the per-document detail is preserved for the FAIL event path in completeBatch.
       if (retry != null) {
-        Retry.decorateCheckedSupplier(retry, () -> attemptSend(batchedDocs, progress)).get();
+        Retry.decorateCheckedSupplier(retry, () -> attemptSend(progress)).get();
       } else {
-        attemptSend(batchedDocs, progress);
+        attemptSend(progress);
       }
-      return new SendOutcome(progress.failures(), null, System.nanoTime() - start);
-    } catch (InputNotOwnedException e) {
-      return SendOutcome.inputNotOwned(System.nanoTime() - start);
+      return outcome(progress, progress.failures(), null, start);
     } catch (Exception e) {
       // The last attempt threw (an exception that is not retryable, or retries are exhausted). If an earlier attempt
-      // resolved some documents, only the pending ones fail. Otherwise the whole batch fails, through the error path.
+      // resolved some documents, only the pending ones fail. Otherwise every document that was sent fails, through the
+      // error path.
       if (progress.anyResolved()) {
-        return new SendOutcome(progress.failuresWithPendingFailedBy(e), null, System.nanoTime() - start);
+        return outcome(progress, progress.failuresWithPendingFailedBy(e), null, start);
       }
-      return new SendOutcome(null, e, System.nanoTime() - start);
+      return outcome(progress, null, e, start);
     } catch (Throwable t) {
-      return new SendOutcome(null, t, System.nanoTime() - start);
+      return outcome(progress, null, t, start);
     }
   }
 
-  // One send attempt, made only if the messenger confirms this indexer still owns every document's input. Checked on the
-  // whole batch before each attempt, retries included, since a send blocked or retrying past the consumer's poll
-  // deadline means the consumer has been evicted and its partitions may be written by a new owner; sending then could
-  // overwrite the new owner's later writes, or restore a document it has since deleted. A request already on the wire
-  // cannot be recalled. Returns whether another attempt is wanted.
-  private boolean attemptSend(List<Document> batchedDocs, SendProgress progress) throws Exception {
-    if (messenger != null && !batchedDocs.stream().allMatch(messenger::ownsInput)) {
-      throw new InputNotOwnedException();
+  // The outcome of a send that has ended, with the documents the ownership check left out of it. If it left out every
+  // document, nothing was sent and the batch is not sent as a whole.
+  private static SendOutcome outcome(SendProgress progress, List<IndexerFailure> failures, Throwable error, long startNanos) {
+    long elapsedNanos = System.nanoTime() - startNanos;
+    List<Document> notOwned = progress.notOwned();
+    if (notOwned.size() == progress.batchSize()) {
+      return SendOutcome.inputNotOwned(elapsedNanos);
+    }
+    return new SendOutcome(failures, error, elapsedNanos, notOwned);
+  }
+
+  // One send attempt, of the pending documents whose input the messenger confirms this indexer still owns. Every
+  // document of the batch is checked before each attempt, retries included, since a send blocked or retrying past the
+  // consumer's poll deadline means the consumer has been evicted and its partitions may be written by a new owner;
+  // sending then could overwrite the new owner's later writes, or restore a document it has since deleted. A request
+  // already on the wire cannot be recalled.
+  //
+  // The check is per document: one that fails it is left out of this attempt and every later one, and the rest of the
+  // batch is still sent. Refusing the whole batch instead would keep refusing batches for as long as one stale document
+  // is in them: a document whose partition was rewound stays in the open batch, the documents polled again after the
+  // rewind join it there, and refusing those rewinds the partition again (LC-1138).
+  //
+  // Returns whether another attempt is wanted. No attempt is made, and none is wanted, once no owned document is pending.
+  private boolean attemptSend(SendProgress progress) throws Exception {
+    if (messenger != null) {
+      progress.leaveOutNotOwned(messenger::ownsInput);
+    }
+    if (!progress.hasPending()) {
+      return false;
     }
     PendingSend send = progress.nextSend();
     return progress.recordAttemptResult(send, sendToIndex(send));
@@ -654,14 +676,19 @@ public abstract class Indexer implements Runnable {
    * call, and used by one thread. {@link PendingSend} is what the subclass sees for one attempt; this is what the base
    * class remembers between attempts.
    *
-   * <p>Each attempt: {@link #nextSend()} builds the PendingSend from the pending documents, the subclass's sendToIndex
-   * returns failures, and {@link #recordAttemptResult} updates this from them. When no attempt follows,
+   * <p>Each attempt: {@link #leaveOutNotOwned} drops the documents whose input is no longer owned, {@link #nextSend()}
+   * builds the PendingSend from the pending documents, the subclass's sendToIndex returns failures, and
+   * {@link #recordAttemptResult} updates this from them. When no attempt follows,
    * {@link #failures()} produces the batch's failures, or {@link #failuresWithPendingFailedBy} if the last attempt threw.
    * An attempt that throws never reaches recordAttemptResult, so it changes nothing: every document of its send stays
    * pending.
    *
-   * <p>A document is in one of three states, tracked by identity:
+   * <p>A document is in one of four states, tracked by identity:
    * <ul>
+   *   <li>not owned: the ownership check failed for it before an attempt. It is never sent again and has no result:
+   *   whatever an earlier attempt did with it (applied it, failed it, left it pending) is dropped, so that it gets no
+   *   event and is not marked complete, and its input is delivered again. It stays not owned even if a later check
+   *   would pass.</li>
    *   <li>applied: an attempt did not report it. It leaves pending and is never sent again.</li>
    *   <li>permanently failed: an attempt reported a cause that is not retryable. It leaves pending, and is reported at
    *   the end. Failures accumulate in {@code permanent} across attempts.</li>
@@ -686,11 +713,45 @@ public abstract class Indexer implements Runnable {
     // attempt were not in that send and keep their results.
     private IndexerFailure unmatched = null;
     private Set<Document> unreportedWithUnmatched = Set.of();
+    // Documents the ownership check has left out, which only grows.
+    private final Set<Document> notOwned = Collections.newSetFromMap(new IdentityHashMap<>());
     private int attempts = 0;
 
     SendProgress(List<Document> batchedDocs) {
       this.batchedDocs = batchedDocs;
       this.pending = batchedDocs;
+    }
+
+    /**
+     * Checks every document of the batch that has not been left out yet, and leaves out those the check fails for:
+     * resolved or pending, they are never sent again and have no result.
+     */
+    void leaveOutNotOwned(Predicate<Document> ownsInput) {
+      boolean any = false;
+      for (Document doc : batchedDocs) {
+        if (!notOwned.contains(doc) && !ownsInput.test(doc)) {
+          notOwned.add(doc);
+          permanent.remove(doc);
+          latest.remove(doc);
+          any = true;
+        }
+      }
+      if (any) {
+        pending = pending.stream().filter(doc -> !notOwned.contains(doc)).toList();
+      }
+    }
+
+    /** The documents the ownership check has left out, in batch order. */
+    List<Document> notOwned() {
+      return notOwned.isEmpty() ? List.of() : batchedDocs.stream().filter(notOwned::contains).toList();
+    }
+
+    int batchSize() {
+      return batchedDocs.size();
+    }
+
+    boolean hasPending() {
+      return !pending.isEmpty();
     }
 
     PendingSend nextSend() {
@@ -731,8 +792,9 @@ public abstract class Indexer implements Runnable {
       return anyRetryable && unmatched == null;
     }
 
+    /** Whether an attempt applied or permanently failed a document that is still owned. */
     boolean anyResolved() {
-      return pending.size() < batchedDocs.size();
+      return pending.size() + notOwned.size() < batchedDocs.size();
     }
 
     /** The batch's failures once no further attempt will be made: each failed document once, in batch order. */
@@ -752,6 +814,9 @@ public abstract class Indexer implements Runnable {
 
       List<IndexerFailure> result = new ArrayList<>();
       for (Document doc : batchedDocs) {
+        if (notOwned.contains(doc)) {
+          continue;
+        }
         IndexerFailure failure = permanent.getOrDefault(doc, latest.get(doc));
         if (failure == null) {
           if (unreportedWithUnmatched.contains(doc)) {
@@ -799,33 +864,47 @@ public abstract class Indexer implements Runnable {
     }
   }
 
-  // Thrown by attemptSend to stop a send and its retries. Not retryable (the retry policy retries only
-  // IndexerRetryableException), so it reaches sendWithRetry directly.
-  private static final class InputNotOwnedException extends Exception {
-    InputNotOwnedException() {
-      super(null, null, false, false);
-    }
-  }
-
   /**
    * Records metrics and sends FAIL / FINISH events for a sent batch, then marks it complete. Always runs on the indexer
    * thread.
    */
-  private void completeBatch(List<Document> batchedDocs, SendOutcome outcome) {
+  private void completeBatch(List<Document> dispatchedDocs, SendOutcome outcome) {
+    // Documents not sent (or whose retries stopped) because this indexer may no longer own their input get no events
+    // and are not marked complete: whichever consumer owns the input now re-delivers them and emits their events. The
+    // messenger is told, so it can re-poll them if it turns out to own them still.
     if (outcome.notSent()) {
-      // Not sent (or retries stopped) because this indexer may no longer own the input. Its documents get no events and
-      // the batch is not marked complete: whichever consumer owns the input now re-delivers them and emits their
-      // events. The messenger is told, so it can re-poll them if it turns out to own them still.
       log.warn("Did not send {} document(s): this indexer may no longer own their input (its consumer was evicted from "
-          + "its group or lost the partition). They are left uncommitted for re-delivery.", batchedDocs.size());
-      try {
-        messenger.batchNotSent(batchedDocs);
-      } catch (Exception e) {
-        restoreInterrupt(e);
-        log.error("Error reporting a batch that was not sent.", e);
-      }
+          + "its group or lost the partition). They are left uncommitted for re-delivery.", dispatchedDocs.size());
+      reportNotSent(dispatchedDocs);
       return;
     }
+    // The rest of this method is about the documents that were sent, which is the whole batch unless the ownership
+    // check left some out.
+    List<Document> batchedDocs = dispatchedDocs;
+    if (!outcome.notOwned().isEmpty()) {
+      Set<Document> notOwned = Collections.newSetFromMap(new IdentityHashMap<>());
+      notOwned.addAll(outcome.notOwned());
+      batchedDocs = dispatchedDocs.stream().filter(doc -> !notOwned.contains(doc)).toList();
+      log.warn("Left {} of a batch's {} document(s) out of its send: this indexer may no longer own their input (its "
+          + "consumer was evicted from its group, or the partition was lost or is being read again). They are left "
+          + "uncommitted for re-delivery.",
+          outcome.notOwned().size(), dispatchedDocs.size());
+      reportNotSent(outcome.notOwned());
+    }
+    completeSent(batchedDocs, outcome);
+  }
+
+  private void reportNotSent(List<Document> docs) {
+    try {
+      messenger.batchNotSent(docs);
+    } catch (Exception e) {
+      restoreInterrupt(e);
+      log.error("Error reporting documents that were not sent.", e);
+    }
+  }
+
+  // Completes the documents of a batch that were sent: all of it, or all but those the ownership check left out.
+  private void completeSent(List<Document> batchedDocs, SendOutcome outcome) {
     // An Error (OutOfMemoryError, etc.) means the send did not run to a defined conclusion — the batch's documents were
     // not indexed. Two things must happen on that path, and they are deliberately split:
     //  - FAIL events are still sent for every document, so the run's publisher stops tracking them and does not hang

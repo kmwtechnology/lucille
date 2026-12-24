@@ -141,7 +141,7 @@ public class ExampleIndexer extends Indexer {
 
 | Method | Returns |
 |---|---|
-| `documents()` | The documents to send now, in the order they were batched. On the first attempt this is the whole batch; on a retry it is only the documents still pending. The list is unmodifiable, and the documents are the same instances on every attempt. |
+| `documents()` | The documents to send now, in the order they were batched. On the first attempt this is the whole batch; on a retry it is only the documents still pending. With a Kafka messenger, any attempt can also lack documents whose input the Indexer no longer owns: those are not sent at all. The list is unmodifiable, and the documents are the same instances on every attempt. |
 | `attempt()` | This attempt's number, starting at 1. |
 | `isFinal()` | `true` when no retry can follow this attempt, whatever its outcome. Always `true` when `indexer.maxRetries` is not set. |
 | `PendingSend.of(documents)` | A send made once, with no retry (`attempt()` is 1, `isFinal()` is `true`). Use it to call `sendToIndex()` directly in a test. |
@@ -172,7 +172,7 @@ A cause is retryable if it is an `IndexerRetryableException` whose status code i
 - **A not-sent document** never causes a retry by itself. If no further attempt is made, it fails, and its FAIL event names the first retryable failure of the last attempt.
 - **A thrown retryable exception** leads to another attempt with the same documents.
 - **A thrown exception that ends the attempts** (it is not retryable, or retries have run out) fails the documents that are still pending. Documents that an earlier attempt applied still get FINISH events. If no earlier attempt applied or permanently failed anything, the whole batch fails.
-- **Without `indexer.maxRetries`** there is one call, with the whole batch.
+- **Without `indexer.maxRetries`** there is one call, with the whole batch (less any document whose input is no longer owned).
 
 ### Order across attempts
 
