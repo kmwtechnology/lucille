@@ -33,7 +33,9 @@ public interface FileContentFetcher {
   public void start() throws IOException;
 
   /**
-   * Stops all the underlying resources associated with this FileContentFetcher.
+   * Stops all the underlying resources associated with this FileContentFetcher. This may be called when {@link #start()}
+   * was never called, as when a stage was constructed only to validate its config, or when {@link #start()} failed.
+   * Release only what was acquired.
    */
   public void stop();
 

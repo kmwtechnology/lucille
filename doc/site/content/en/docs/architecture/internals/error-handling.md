@@ -60,7 +60,7 @@ The connector runs inside a `ConnectorThread`. If `execute()` throws, the except
 
 ### 5. Stage start() Throws
 
-`Pipeline.startStages()` is called during `Pipeline.fromConfig()`, which is called inside the `Worker` constructor. If any Stage's `start()` throws a `StageException`, the Worker constructor throws, which propagates up to `WorkerPool.start()`. The WorkerPool catches the exception, calls `stop()` on any threads that were already started, and re-throws. The Runner catches this in `runConnectorWithComponents()` and returns a failing `ConnectorResult` with message "Error starting workers for pipeline X." The run is aborted.
+`Pipeline.startStages()` is called during `Pipeline.fromConfig()`, which is called inside the `Worker` constructor. If any Stage's `start()` throws a `StageException` or a `RuntimeException`, `startStages()` calls `stop()` on that Stage and on the Stages started before it, then rethrows. The Worker constructor throws, which propagates up to `WorkerPool.start()`. The WorkerPool catches the exception, calls `stop()` on any threads that were already started, and re-throws. The Runner catches this in `runConnectorWithComponents()` and returns a failing `ConnectorResult` with message "Error starting workers for pipeline X." The run is aborted.
 
 **Severity:** Fatal to the run. No documents are processed.
 
