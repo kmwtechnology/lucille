@@ -56,7 +56,6 @@
     <!-- CVE floor: fixed in 3.8.7 (no patched 3.7.x line) -->
     <reactor-core.version>3.8.7</reactor-core.version>
     <elasticsearch.version>9.0.0</elasticsearch.version>
-    <aws-java-sdk.version>1.12.769</aws-java-sdk.version>
     <log4j.version>2.26.1</log4j.version>
     <slf4j.version>2.0.17</slf4j.version>
     <apache-commons-lang3.version>3.18.0</apache-commons-lang3.version>
@@ -153,14 +152,6 @@
         <groupId>com.google.protobuf</groupId>
         <artifactId>protobuf-bom</artifactId>
         <version>${protobuf.version}</version>
-        <type>pom</type>
-        <scope>import</scope>
-      </dependency>
-
-      <dependency>
-        <groupId>com.amazonaws</groupId>
-        <artifactId>aws-java-sdk-bom</artifactId>
-        <version>${aws-java-sdk.version}</version>
         <type>pom</type>
         <scope>import</scope>
       </dependency>
