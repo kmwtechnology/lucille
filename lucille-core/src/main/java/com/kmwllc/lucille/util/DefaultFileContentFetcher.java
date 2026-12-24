@@ -50,6 +50,9 @@ public class DefaultFileContentFetcher implements FileContentFetcher {
         stop();
 
         throw new IOException("Unable to start StorageClient.", e);
+      } catch (Throwable t) {
+        stop();
+        throw t;
       }
     }
 

@@ -89,8 +89,9 @@ public class KafkaWorkerMessenger implements WorkerMessenger {
       if (KafkaUtils.workerFailTopicEnabled(config)) {
         KafkaUtils.requireFailTopic(kafkaDocumentProducer, failTopic, config, KafkaUtils.workerFailTopicSettings(config));
       }
-    } catch (RuntimeException e) {
-      throw KafkaUtils.closeAfterFailedConstruction(e, this::close);
+    } catch (Throwable t) {
+      KafkaUtils.closeAfterFailedConstruction(t, this::close);
+      throw t;
     }
   }
 

@@ -132,9 +132,9 @@ public final class Py4JRuntime {
     try {
       gateway = startGateway(ports[0], ports[1], gatewayToken, callbackToken);
       startPythonProcess(gateway.getListeningPort(), ports[1], gatewayToken, callbackToken);
-    } catch (StageException | RuntimeException e) {
+    } catch (Throwable t) {
       cleanupFailedStart();
-      throw e;
+      throw t;
     }
 
     if (shutdownHook == null) {

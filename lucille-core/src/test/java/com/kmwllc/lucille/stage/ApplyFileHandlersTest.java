@@ -330,9 +330,26 @@ public class ApplyFileHandlersTest {
     assertThrows(IOException.class, () -> ThrowingFileHandler.given.available());
   }
 
+  @Test
+  public void testTheStreamIsClosedWhenProcessFileThrowsAnError() throws Exception {
+    // as when an optional dependency is missing; the Worker needs to see the Error itself
+    Stage stage = factory.get("ApplyFileHandlersTest/throwingCustom.conf");
+    Document doc = Document.create("doc");
+    doc.setField("file_path", secretCSVTXTPath.toString());
+
+    ThrowingFileHandler.error = new NoClassDefFoundError("optional/Dependency");
+    try {
+      assertThrows(NoClassDefFoundError.class, () -> stage.processDocument(doc));
+    } finally {
+      ThrowingFileHandler.error = null;
+    }
+    assertThrows(IOException.class, () -> ThrowingFileHandler.given.available());
+  }
+
   /** Throws from processFile, keeping the stream it was given. */
   public static class ThrowingFileHandler implements FileHandler {
     static InputStream given;
+    static Error error;
 
     public ThrowingFileHandler(Config config) {
     }
@@ -340,6 +357,9 @@ public class ApplyFileHandlersTest {
     @Override
     public Iterator<Document> processFile(InputStream inputStream, String pathStr) {
       given = inputStream;
+      if (error != null) {
+        throw error;
+      }
       throw new IllegalStateException("can't set up");
     }
   }

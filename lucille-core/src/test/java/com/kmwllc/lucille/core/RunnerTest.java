@@ -11,6 +11,10 @@ import com.kmwllc.lucille.connector.PostCompletionFileConnector;
 import com.kmwllc.lucille.connector.RunSummaryMessageConnector;
 import com.kmwllc.lucille.connector.SequenceConnector;
 import com.kmwllc.lucille.core.Runner.RunType;
+import com.kmwllc.lucille.core.spec.Spec;
+import com.kmwllc.lucille.core.spec.SpecBuilder;
+import com.kmwllc.lucille.message.IndexerMessenger;
+import com.kmwllc.lucille.message.IndexerMessengerFactory;
 import com.kmwllc.lucille.message.MessengerException;
 import com.kmwllc.lucille.message.TestMessenger;
 import com.kmwllc.lucille.stage.StartStopCaptureStage;
@@ -872,6 +876,64 @@ public class RunnerTest {
     // deleteByQuery without deletionMarker would never apply, so it is rejected
     assertFalse(Runner.run(ConfigFactory.load("RunnerTest/indexerDeleteByQueryNoMarker.conf"), Runner.RunType.LOCAL).getStatus());
     assertTrue(Runner.run(ConfigFactory.load("RunnerTest/indexerDeleteByFieldValid.conf"), Runner.RunType.LOCAL).getStatus());
+  }
+
+  @Test
+  public void testIndexerMessengerIsClosedWhenTheIndexerCannotBeCreated() throws Exception {
+    // the deletion marker has no value
+    assertIndexerMessengerClosed(ConfigFactory.load("RunnerTest/indexerDeleteInvalid1.conf"));
+  }
+
+  @Test
+  public void testIndexerIsClosedWhenItCannotConnect() throws Exception {
+    UnreachableIndexer.connectionsClosed = 0;
+    assertIndexerMessengerClosed(ConfigFactory.parseString("indexer { class: \"" + UnreachableIndexer.class.getName() + "\" }")
+        .withFallback(ConfigFactory.load("RunnerTest/indexerDeleteInvalid1.conf").withoutPath("indexer")));
+    assertEquals(1, UnreachableIndexer.connectionsClosed);
+  }
+
+  // Runs the config, whose Indexer must fail to start, with a messenger that only the Indexer uses.
+  private static void assertIndexerMessengerClosed(Config config) throws Exception {
+    IndexerMessenger messenger = mock(IndexerMessenger.class);
+    IndexerMessengerFactory factory = () -> messenger;
+    try (MockedStatic<IndexerMessengerFactory> factories = mockStatic(IndexerMessengerFactory.class)) {
+      factories.when(() -> IndexerMessengerFactory.getConstantFactory(any())).thenReturn(factory);
+      // without the pre-run validation, which would reject an invalid indexer before the run creates one
+      assertFalse(Runner.run(config, Runner.RunType.LOCAL, null, false).getStatus());
+    }
+    verify(messenger, times(1)).close();
+    assertFalse(areLucilleThreadsRunning());
+  }
+
+  public static class UnreachableIndexer extends Indexer {
+
+    public static final Spec SPEC = SpecBuilder.indexer().build();
+
+    static int connectionsClosed = 0;
+
+    public UnreachableIndexer(Config config, IndexerContext context) {
+      super(config, context);
+    }
+
+    @Override
+    protected String getIndexerConfigKey() {
+      return null;
+    }
+
+    @Override
+    protected boolean checkConnection() {
+      return false;
+    }
+
+    @Override
+    public void closeConnection() {
+      connectionsClosed++;
+    }
+
+    @Override
+    protected List<IndexerFailure> sendToIndex(PendingSend send) {
+      return List.of();
+    }
   }
 
   @Test

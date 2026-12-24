@@ -158,13 +158,22 @@ public class ApplyFileHandlers extends Stage {
     try {
       return new SkippingIterator(handler.processFile(fileContentStream, filePath), filePath);
     } catch (FileHandlerException | RuntimeException e) {
-      // no Iterator will close the stream, so close it here: a stream from cloud storage holds an HTTP connection
-      try {
-        fileContentStream.close();
-      } catch (IOException closeFailure) {
-        e.addSuppressed(closeFailure);
-      }
+      closeAfterFailure(fileContentStream, e);
       throw new StageException("Could not process file " + filePath, e);
+    } catch (Error e) {
+      // the Worker decides which Errors fail only the document, so it must see the Error itself
+      closeAfterFailure(fileContentStream, e);
+      throw e;
+    }
+  }
+
+  // Closes the stream of a file whose handler returned no Iterator, since no Iterator will close it: a stream from cloud
+  // storage holds an HTTP connection. A failure to close is added to the given failure as a suppressed exception.
+  private static void closeAfterFailure(InputStream stream, Throwable failure) {
+    try {
+      stream.close();
+    } catch (Exception closeFailure) {
+      failure.addSuppressed(closeFailure);
     }
   }
 

@@ -24,14 +24,14 @@ public final class Py4JRuntimeManager {
       Py4JRuntime newRuntime = new Py4JRuntime(pythonExecutable, scriptPath, requirementsPath, port);
       try {
         newRuntime.start();
-      } catch (Exception e) {
+      } catch (Throwable t) {
         // Cleanup the runtime before rethrowing the error, so future invocations can retry Runtime creation
         try {
           newRuntime.stop();
         } catch (StageException stopError) {
-          e.addSuppressed(stopError);
+          t.addSuppressed(stopError);
         }
-        throw e;
+        throw t;
       }
       runtime = newRuntime;
     } else {

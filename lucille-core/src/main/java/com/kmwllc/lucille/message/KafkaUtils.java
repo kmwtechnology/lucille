@@ -692,24 +692,22 @@ public class KafkaUtils {
   }
 
   /**
-   * Closes a messenger whose constructor failed, and returns the failure for the constructor to throw. The caller of
-   * a constructor that throws gets no messenger to close, so the Kafka clients built before the failure would
-   * otherwise stay open. A failure to close is added to the given failure as a suppressed exception.
+   * Closes a messenger whose constructor failed; the constructor then rethrows the failure. The caller of a
+   * constructor that throws gets no messenger to close, so the Kafka clients built before the failure would otherwise
+   * stay open. A failure to close is added to the given failure as a suppressed exception.
    *
    * <p>The messenger's <code>close()</code> runs on a partly built messenger, so it must allow for fields that were
    * never assigned.
    *
    * @param failure What the constructor failed with.
    * @param close The messenger's <code>close()</code>.
-   * @return The given failure.
    */
-  static RuntimeException closeAfterFailedConstruction(RuntimeException failure, AutoCloseable close) {
+  static void closeAfterFailedConstruction(Throwable failure, AutoCloseable close) {
     try {
       close.close();
     } catch (Exception closeException) {
       failure.addSuppressed(closeException);
     }
-    return failure;
   }
 
   /**

@@ -20,6 +20,7 @@ import com.typesafe.config.Config;
 import com.typesafe.config.ConfigFactory;
 
 import java.util.Arrays;
+import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -330,6 +331,44 @@ public class WorkerIndexerPoolTest {
     assertFalse("the Indexer thread was started and left running", RecordingIndexer.ran);
     assertTrue("the Indexer's connection was not closed", RecordingIndexer.closed);
     assertFalse(areLucilleThreadsRunning());
+  }
+
+  @Test
+  public void testErrorDuringStartClosesTheIndexer() throws Exception {
+    // as when a stage's native library is missing
+    Config config = ConfigFactory.parseString("pipelines: [{name: \"pipeline1\", stages: "
+        + "[{class: \"" + ErrorOnStartStage.class.getName() + "\"}]}]\n"
+        + "indexer { class: \"" + RecordingIndexer.class.getName() + "\" }\n"
+        + "kafka { bootstrapServers: \"localhost:9090\", consumerGroupId: \"lucille_workers\", "
+        + "maxPollIntervalMs: 600000, maxRequestSize: 250000000, events: false }");
+    RecordingIndexer.ran = false;
+    RecordingIndexer.closed = false;
+
+    assertThrows(UnsatisfiedLinkError.class,
+        () -> new WorkerIndexer().start(config, "pipeline1", new LinkedBlockingQueue<>(), true, null));
+
+    assertFalse(RecordingIndexer.ran);
+    assertTrue("the Indexer's connection was not closed", RecordingIndexer.closed);
+    assertFalse(areLucilleThreadsRunning());
+  }
+
+  public static class ErrorOnStartStage extends Stage {
+
+    public static final Spec SPEC = SpecBuilder.stage().build();
+
+    public ErrorOnStartStage(Config config) {
+      super(config);
+    }
+
+    @Override
+    public void start() {
+      throw new UnsatisfiedLinkError("no such library");
+    }
+
+    @Override
+    public Iterator<Document> processDocument(Document doc) {
+      return null;
+    }
   }
 
   // An indexer that records whether it was run and whether its connection was closed.

@@ -122,21 +122,38 @@ public class WorkerPool {
 
         String name = ThreadNameUtils.createName("Worker-" + (i + 1), localRunId);
         // will throw exception if pipeline has errors
-        Worker worker = new Worker(config, messenger, localRunId, pipelineName, metricsPrefix);
+        Worker worker;
+        try {
+          worker = new Worker(config, messenger, localRunId, pipelineName, metricsPrefix);
+        } catch (Throwable t) {
+          // a Worker closes its messenger as its thread ends; without a Worker that is left to do here
+          closeMessenger(messenger);
+          throw t;
+        }
         workers.add(worker);
         // start workerThread
         threads.add(Worker.startThread(worker, name));
       }
 
       watcherService = startWatcher(maxProcessingSecs);
-    } catch (Exception e) {
+    } catch (Throwable t) {
       log.error("Exception caught when starting Worker threads; aborting");
       try {
         stop();
       } catch (Exception e2) {
         log.error("Exception caught when attempting to stop Worker threads because of a startup problem", e2);
       }
-      throw e;
+      throw t;
+    }
+  }
+
+  private static void closeMessenger(WorkerMessenger messenger) {
+    if (messenger != null) {
+      try {
+        messenger.close();
+      } catch (Exception e) {
+        log.error("Error closing the messenger of a Worker that could not be created", e);
+      }
     }
   }
 
