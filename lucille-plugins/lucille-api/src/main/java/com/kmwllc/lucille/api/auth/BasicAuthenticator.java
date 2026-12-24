@@ -4,6 +4,8 @@ import io.dropwizard.auth.AuthenticationException;
 import io.dropwizard.auth.Authenticator;
 import io.dropwizard.auth.PrincipalImpl;
 import io.dropwizard.auth.basic.BasicCredentials;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.Optional;
 
 /**
@@ -33,7 +35,8 @@ public class BasicAuthenticator implements Authenticator<BasicCredentials, Princ
    */
   @Override
   public Optional<PrincipalImpl> authenticate(BasicCredentials credentials) throws AuthenticationException {
-    if (password != null && password.equals(credentials.getPassword())) {
+    if (password != null
+        && MessageDigest.isEqual(password.getBytes(StandardCharsets.UTF_8), credentials.getPassword().getBytes(StandardCharsets.UTF_8))) {
       return Optional.of(new PrincipalImpl(credentials.getUsername()));
     } else {
       return Optional.empty();

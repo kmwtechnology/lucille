@@ -3,6 +3,7 @@ package com.kmwllc.lucille.api.config;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import io.dropwizard.core.Configuration;
+import io.dropwizard.util.DataSize;
 import io.federecio.dropwizard.swagger.SwaggerBundleConfiguration;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
@@ -51,6 +52,30 @@ public class LucilleAPIConfiguration extends Configuration {
    */
   @Valid
   private PresetConfigConfiguration presetConfigConfiguration;
+
+  /**
+   * The largest request body the API accepts.
+   */
+  @NotNull
+  private DataSize maxRequestBodySize = DataSize.mebibytes(1);
+
+  /**
+   * Returns the largest request body the API accepts.
+   * @return the request body size limit
+   */
+  @JsonProperty("maxRequestBodySize")
+  public DataSize getMaxRequestBodySize() {
+    return maxRequestBodySize;
+  }
+
+  /**
+   * Sets the largest request body the API accepts.
+   * @param maxRequestBodySize the request body size limit, such as <code>5MiB</code>
+   */
+  @JsonProperty("maxRequestBodySize")
+  public void setMaxRequestBodySize(DataSize maxRequestBodySize) {
+    this.maxRequestBodySize = maxRequestBodySize;
+  }
 
   /**
    * Returns the Swagger/OpenAPI configuration.
