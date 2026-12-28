@@ -271,8 +271,8 @@ public interface FileContentFetcher {
 
 ### Lifecycle
 
-- `start()` is called once when the stage's `start()` method runs (once per worker thread). Open connections here.
-- `stop()` is called when the stage's `stop()` method runs. Close connections here.
+- `start()` is called once when the stage's `start()` method runs (once per worker thread). Open connections here, not in the constructor, which also runs when Lucille validates a config.
+- `stop()` is called when the stage's `stop()` method runs. Close connections here. It may be called when `start()` was never called or failed, so release only what was opened.
 - `getInputStream()` / `getReader()` are called per document during `processDocument()`.
 
 ### Skeleton
@@ -311,7 +311,7 @@ public class CmsFetcher implements FileContentFetcher {
 
   @Override
   public void stop() {
-    // Close any persistent connections
+    // Close any persistent connections. Check for null: stop() also runs when start() did not.
   }
 
   @Override

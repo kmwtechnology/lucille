@@ -17,7 +17,7 @@ A Stage implementation must provide one method: `processDocument(Document doc)`.
 
 The framework handles everything else:
 - **Instantiation** — Stages are created from class names in configuration via reflection.
-- **Lifecycle** — `start()` is called once before processing begins (for resource acquisition); `stop()` is called once after processing ends (for cleanup).
+- **Lifecycle** — `start()` is called once before processing begins (for resource acquisition); `stop()` is called once after processing ends (for cleanup). `stop()` is also called when `start()` was never called or failed; see [Developing Stages]({{< relref "docs/developer-guide/developing-stages" >}}).
 - **Condition evaluation** — The framework checks conditions before calling `processDocument()`. If conditions are not met, the Stage is skipped entirely.
 - **Thread isolation** — Each Worker thread gets its own Stage instance. No synchronization is needed.
 - **Error handling** — If `processDocument()` throws, the framework catches the exception, marks the document as failed, and continues processing other documents.
@@ -30,8 +30,8 @@ Conditions are evaluated by the framework before invoking the Stage. A Stage aut
 
 ## Disabling Stages
 
-As a convenience, you can set `enabled: false` on any Stage in your Config. By doing so, the Stage is _not_ instantiated, `start()` and `stop()` are never called,
-and no Document is processed by that Stage. The Stage will still be validated against its Spec, warning you of any missing, invalid, or unknown properties in the Config.  
+As a convenience, you can set `enabled: false` on any Stage in your Config. The Stage is then left out of the pipeline: it is never started, and it processes no Documents.
+Its Config is still validated, which reports any missing, invalid, or unknown properties. As with any Stage, validation constructs the Stage and calls `stop()` on it without calling `start()`.
 
 ## Child Document Emission
 

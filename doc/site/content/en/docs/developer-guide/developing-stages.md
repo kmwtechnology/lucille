@@ -34,6 +34,8 @@ Your constructor must call `super(config)` — this triggers SPEC validation and
 
 Acquire resources in `start()`, not in the constructor. Lucille constructs every stage when it validates a config, then calls `stop()` on it without calling `start()`. It also calls `stop()` on a stage whose `start()` threw. So `stop()` must release only what was actually acquired, for example by checking fields for `null`, and must not do anything that assumes the stage ran, such as deleting files the stage would have created.
 
+An exception thrown from `stop()` is logged. It does not fail the run or prevent the pipeline's other stages from being stopped.
+
 **What's in `config`:** The `Config` passed to your Stage constructor contains only the properties defined inside your stage's config block — the `{ ... }` element from the `stages` list. It does not contain the full Lucille config. You read your parameters directly: `config.getString("myParam")`. Your SPEC should declare only the properties that belong to your stage.
 
 ---
@@ -149,11 +151,16 @@ For the Document API — reading fields, writing fields, update modes, nested JS
 If your stage needs to read file content from a path stored on a document (e.g., fetching a PDF for text extraction, loading a dictionary file, reading a template), use `FileContentFetcher` rather than opening files directly. This gives your stage transparent support for local files, classpath resources, and cloud storage (S3, Azure, GCS) — and allows users to plug in a custom fetcher via the `fetcherClass` config property.
 
 ```java
-private FileContentFetcher fileFetcher;
+private final FileContentFetcher fileFetcher;
+
+public MyStage(Config config) {
+  super(config);
+  // only constructs the fetcher; start() acquires its resources
+  this.fileFetcher = FileContentFetcher.create(config);
+}
 
 @Override
 public void start() throws StageException {
-  this.fileFetcher = FileContentFetcher.create(config);
   try {
     fileFetcher.start();
   } catch (IOException e) {
@@ -177,6 +184,8 @@ public void stop() throws StageException {
   fileFetcher.stop();
 }
 ```
+
+Create the fetcher in the constructor, as above, so that `stop()` can call it even when `start()` never ran.
 
 By using `FileContentFetcher.create(config)`, your stage automatically supports the `fetcherClass` config property — users can substitute a custom implementation that resolves paths differently (e.g., fetching from a CMS API). See [Custom File Content Fetchers]({{< relref "docs/developer-guide/developing-file-handlers#custom-file-content-fetchers" >}}) for details on implementing a custom fetcher.
 

@@ -33,10 +33,10 @@ import java.util.stream.Collectors;
  * <p> A {@link SpecBuilder#stage()} always has "name", "class", "conditions", "enabled", and "conditionPolicy" as legal properties.
  *
  * <p> Stages can be disabled by setting <code>enabled: false</code>. Stages default to being enabled.
- * When <code>enabled</code> is <code>false</code>, the Stage should not even be instantiated.
- * {@link Stage#start()} and {@link Stage#stop()} must not be called. So, it is the responsibility for <b>users</b> of the Stage
- * class to ensure that Stages are <code>enabled</code> when appropriate. The Stage class itself holds no information pertaining
- * to the <code>enabled</code> property.
+ * When <code>enabled</code> is <code>false</code>, the Stage is left out of the Pipeline: it is never started and processes no
+ * Documents. Its config is still validated, for which the Stage is constructed and then stopped without being started. It is the
+ * responsibility of <b>users</b> of the Stage class to check <code>enabled</code>. The Stage class itself holds no information
+ * pertaining to the <code>enabled</code> property.
  *
  * <p> Config Parameters (Conditions):
  * <ul>
@@ -56,9 +56,11 @@ import java.util.stream.Collectors;
  * Document, is counted in the Stage's error metric. A Stage should not throw for ordinary variation in its input, such
  * as a missing source field; it should leave the Document unchanged instead.
  *
- * <p> Threads: each Worker thread has its own instance of each Stage, and calls {@link #start()},
- * {@link #processDocument(Document)} and {@link #stop()} on it from that thread only, so a Stage's instance fields need
- * no synchronization. State shared between instances, such as a static field, must be thread-safe.
+ * <p> Threads: each Worker thread has its own instance of each Stage. The thread that creates the Worker calls
+ * {@link #start()} before the Worker thread begins. The Worker thread then makes every call to
+ * {@link #processDocument(Document)}, and calls {@link #stop()} when it ends. These calls never overlap, so a Stage's
+ * instance fields need no synchronization, but a resource that must be used on the thread that created it should not be
+ * created in {@link #start()}. State shared between instances, such as a static field, must be thread-safe.
  */
 public abstract class Stage {
 
@@ -128,7 +130,8 @@ public abstract class Stage {
    * Stops this stage, freeing any resources / closing any connections as needed. This may be called when
    * {@link #start()} was never called, as when the stage was constructed only to validate its config, or when
    * {@link #start()} failed partway. Release only what was acquired, and do nothing else that assumes the stage ran.
-   * @throws StageException If an error occurs.
+   * @throws StageException If an error occurs. It is logged, and does not fail the run or prevent other stages from being
+   *     stopped.
    */
   public void stop() throws StageException {
   }

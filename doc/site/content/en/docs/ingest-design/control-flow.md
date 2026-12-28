@@ -323,7 +323,9 @@ public void start() throws StageException {
 
 ### stop()
 
-`stop()` is called once per worker thread after all documents have been processed, during pipeline shutdown. Use it to release whatever `start()` acquired.
+`stop()` is called once per worker thread when the worker shuts down, normally after all documents have been processed. Use it to release whatever `start()` acquired.
+
+`stop()` is also called on a stage whose `start()` was never called or threw an exception, so check that a resource was acquired before releasing it, as the example below does. See [Developing Stages]({{< relref "docs/developer-guide/developing-stages" >}}) for the full contract.
 
 Use `stop()` for:
 
@@ -344,9 +346,9 @@ public void stop() throws StageException {
 
 ### What belongs in the constructor vs. start()
 
-The constructor runs once when the stage is instantiated (before worker threads are assigned). `start()` runs once per worker thread just before processing begins. In practice:
+The constructor runs once when Lucille validates the config, and once more for each worker thread. `start()` runs once per worker thread, before processing begins, and does not run during validation. In practice:
 
-- **Constructor:** Read config values into instance fields. Do not open connections or load large resources here — the constructor is called during pipeline validation and startup, before workers are ready.
+- **Constructor:** Read config values into instance fields. Do not open connections or load large resources here — the constructor also runs during validation, when no documents will be processed.
 - **start():** Open connections, load resources, compile expressions, validate runtime constraints.
-- **stop():** Release everything acquired in `start()`.
+- **stop():** Release whatever `start()` acquired, which may be nothing.
 - **processDocument():** Use the resources prepared in `start()`. Do not open or close connections per document.
