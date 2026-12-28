@@ -48,7 +48,7 @@ Request bodies over 1 MiB are rejected. To change the limit, set `maxRequestBody
 maxRequestBodySize: 5MiB
 ```
 
-A request that declares its size in `Content-Length` gets a 413. One sent without it (chunked) gets a 500.
+A larger request gets a 413 with the message `Request body is too large.`, whether or not it declares its size in `Content-Length`.
 
 ### Logging
 
@@ -250,6 +250,7 @@ Every error response is JSON in one shape, the same one Dropwizard uses for unkn
 | `GET /v1/run/{runId}` | 404 | No run has that ID. |
 | `POST /v1/login` | 401 | Wrong password. |
 | any authenticated endpoint | 401 | Missing or invalid credentials. |
+| any endpoint | 413 | The request body is larger than `maxRequestBodySize` (1 MiB by default). |
 
 ---
 

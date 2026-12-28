@@ -6,7 +6,6 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import org.eclipse.jetty.server.handler.SizeLimitHandler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import com.kmwllc.lucille.api.auth.BasicAuthenticator;
@@ -204,7 +203,7 @@ public class APIApplication extends Application<LucilleAPIConfiguration> {
     env.jersey().register(new AuthInfoResource(authEnabled));
 
     // reject oversized request bodies, so a few large posts cannot exhaust the heap
-    env.getApplicationContext().insertHandler(new SizeLimitHandler(config.getMaxRequestBodySize().toBytes(), -1));
+    env.jersey().register(new RequestSizeLimitFilter(config.getMaxRequestBodySize().toBytes()));
 
     registerAdminUi(env);
     restrictAdminConnectors(config);
