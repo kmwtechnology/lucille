@@ -345,6 +345,68 @@ public class ApplyFileHandlersTest {
   }
 
   @Test
+  public void testStreamIsClosedWhenNextDocumentIsProcessed() throws Exception {
+    Stage stage = factory.get("ApplyFileHandlersTest/keepingCustom.conf");
+
+    Document first = Document.create("first");
+    first.setField("file_path", secretCSVTXTPath.toString());
+    Iterator<Document> firstChildren = stage.processDocument(first);
+    assertEquals("held", firstChildren.next().getId());
+    // the handler's Iterator has not finished, so the stream is still open
+    HeldStreamFileHandler.given.available();
+
+    // a document with no handler still starts by closing the previous document's stream
+    Document unhandled = Document.create("unhandled");
+    unhandled.setField("file_path", testCsvPath.toString());
+    assertNull(stage.processDocument(unhandled));
+    assertThrows(IOException.class, () -> HeldStreamFileHandler.given.available());
+
+    // a document that is handled closes its predecessor's stream, and holds its own
+    Document second = Document.create("second");
+    second.setField("file_path", secretCSVTXTPath.toString());
+    stage.processDocument(second);
+    InputStream secondStream = HeldStreamFileHandler.given;
+    secondStream.available();
+
+    Document third = Document.create("third");
+    third.setField("file_path", secretCSVTXTPath.toString());
+    stage.processDocument(third);
+    assertThrows(IOException.class, () -> secondStream.available());
+    stage.stop();
+  }
+
+  @Test
+  public void testStreamIsClosedWhenStageIsStopped() throws Exception {
+    Stage stage = factory.get("ApplyFileHandlersTest/keepingCustom.conf");
+
+    Document doc = Document.create("doc");
+    doc.setField("file_path", secretCSVTXTPath.toString());
+    stage.processDocument(doc);
+    // the stream is open until the stage stops
+    HeldStreamFileHandler.given.available();
+
+    stage.stop();
+    assertThrows(IOException.class, () -> HeldStreamFileHandler.given.available());
+
+    // stopping again, with no stream open, is harmless
+    stage.stop();
+  }
+
+  /** Returns one child, and keeps the stream it was given open, as a handler whose Iterator has not finished would. */
+  public static class HeldStreamFileHandler implements FileHandler {
+    static InputStream given;
+
+    public HeldStreamFileHandler(Config config) {
+    }
+
+    @Override
+    public Iterator<Document> processFile(InputStream inputStream, String pathStr) {
+      given = inputStream;
+      return List.of(Document.create("held")).iterator();
+    }
+  }
+
+  @Test
   public void testInvalidConfs() {
     assertThrows(StageException.class, () -> factory.get("ApplyFileHandlersTest/empty.conf"));
     assertThrows(StageException.class, () -> factory.get("ApplyFileHandlersTest/noHandlers.conf"));
@@ -390,11 +452,9 @@ public class ApplyFileHandlersTest {
     })) {
       Stage stage = factory.get("ApplyFileHandlersTest/allTypesAndCloud.conf");
 
+      // each document's children are consumed before the next document is processed, as the Worker does: processing a
+      // document closes the stream of the one before it
       Iterator<Document> googleCsvResults = stage.processDocument(googleCsvDoc);
-      Iterator<Document> googleJsonlResults = stage.processDocument(googleJsonlDoc);
-      Iterator<Document> localCsvResults = stage.processDocument(localCsvDoc);
-      Iterator<Document> localJsonlResults = stage.processDocument(localJsonlDoc);
-
       int docsCount = 0;
       while (googleCsvResults.hasNext()) {
         Document d = googleCsvResults.next();
@@ -404,6 +464,7 @@ public class ApplyFileHandlersTest {
       }
       assertEquals(4, docsCount);
 
+      Iterator<Document> googleJsonlResults = stage.processDocument(googleJsonlDoc);
       docsCount = 0;
       while (googleJsonlResults.hasNext()) {
         Document d = googleJsonlResults.next();
@@ -413,6 +474,7 @@ public class ApplyFileHandlersTest {
       }
       assertEquals(4, docsCount);
 
+      Iterator<Document> localCsvResults = stage.processDocument(localCsvDoc);
       docsCount = 0;
       while (localCsvResults.hasNext()) {
         Document d = localCsvResults.next();
@@ -422,6 +484,7 @@ public class ApplyFileHandlersTest {
       }
       assertEquals(4, docsCount);
 
+      Iterator<Document> localJsonlResults = stage.processDocument(localJsonlDoc);
       docsCount = 0;
       while (localJsonlResults.hasNext()) {
         Document d = localJsonlResults.next();

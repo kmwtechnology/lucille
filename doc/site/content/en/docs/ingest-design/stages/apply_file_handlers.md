@@ -11,6 +11,8 @@ Applies FileHandlers to the file referenced by `filePathField`, generating a chi
 
 The file is read from the bytes in `fileContentField` when the document has that field; otherwise it is fetched from the path, which can be a local path, a `classpath:` path, or a cloud storage URI. If the file cannot be fetched or processed, the document fails. Records the handler can't read are skipped and logged, as when the FileConnector reads the file; if the handler can't read the rest of the file, the document fails, after the children read before that point have been sent on.
 
+The stage keeps the file's stream open while the children are read. When the next document is processed, or when the stage stops, that stream is closed, even if the handler has not finished reading the file. A stage that is stopped before a document's children are all read therefore does not leak the file's stream.
+
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `fileHandlers` | Object | Yes | FileHandler configuration, keyed by file extension. Same structure as the `fileHandlers` block in the [FileConnector]({{< relref "docs/ingest-design/connectors/file_connector#file-handlers" >}}). At least one handler must be declared. `csv`, `json` and `jsonl` use Lucille's built-in handlers unless a `class` is given; other extensions require a `class`. Configuring only one of `json` or `jsonl` handles both. The built-in `xml` handler, and any handler that can only publish, is not supported by this stage, which fails to start if one is configured. |

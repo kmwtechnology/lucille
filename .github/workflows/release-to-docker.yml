@@ -45,9 +45,11 @@ jobs:
           distribution: temurin
           cache: maven
 
-      # -Padmin-ui adds the UI jar to the lucille-server and lucille-all libs
+      # -Padmin-ui adds the UI jar to the lucille-server and lucille-all libs.
+      # -Djavacpp.platform keeps only the linux-x86_64 JavaCPP natives (FFmpeg, Tesseract, Leptonica) in lucille-all.
+      # This covers the amd64 image; the arm64 lib is rebuilt in its own step below.
       - name: Build with Maven (No Tests)
-        run: mvn -B install --file pom.xml -DskipTests -Padmin-ui
+        run: mvn -B install --file pom.xml -DskipTests -Padmin-ui -Djavacpp.platform=linux-x86_64
 
       - name: Verify the admin UI jar
         run: |

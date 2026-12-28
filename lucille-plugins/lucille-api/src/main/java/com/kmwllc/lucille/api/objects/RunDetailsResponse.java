@@ -2,7 +2,6 @@ package com.kmwllc.lucille.api.objects;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.kmwllc.lucille.core.RunDetails;
-import com.kmwllc.lucille.core.RunResult;
 import com.kmwllc.lucille.core.Runner.RunType;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
@@ -30,7 +29,7 @@ public class RunDetailsResponse {
   private final Instant endTime;
 
   @Schema(description = "Run result. Null while the run is in progress, or if it failed before producing one.")
-  private final RunResult runResult;
+  private final RunResultResponse runResult;
 
   @Schema(description = "Run type")
   private final RunType runType;
@@ -49,7 +48,7 @@ public class RunDetailsResponse {
     this.configId = details.getConfigId();
     this.startTime = details.getStartTime();
     this.endTime = details.getEndTime();
-    this.runResult = details.getRunResult();
+    this.runResult = RunResultResponse.from(details.getRunResult());
     this.runType = details.getRunType();
     this.error = RunError.from(details.getThrowable());
   }
@@ -80,7 +79,7 @@ public class RunDetailsResponse {
     return endTime;
   }
 
-  public RunResult getRunResult() {
+  public RunResultResponse getRunResult() {
     return runResult;
   }
 

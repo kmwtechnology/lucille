@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeNotNull;
 import static org.mockito.Mockito.mock;
@@ -32,6 +33,7 @@ import java.util.UUID;
 import org.junit.Before;
 import org.junit.Test;
 import com.kmwllc.lucille.api.objects.RunDetailsResponse;
+import com.kmwllc.lucille.api.objects.RunResultResponse;
 import com.kmwllc.lucille.core.Connector;
 import com.kmwllc.lucille.core.ConnectorResult;
 import com.kmwllc.lucille.core.RunDetails;
@@ -309,8 +311,7 @@ public class LucilleResourceTest {
     JsonNode json = Jackson.newObjectMapper().valueToTree(RunDetailsResponse.from(details));
     Set<String> fields = new HashSet<>();
     json.get("runResult").fieldNames().forEachRemaining(fields::add);
-    assertEquals(Set.of("runId", "status", "hasFailingDocs", "connectorResults", "message", "history"), fields);
-    assertEquals("run1", json.get("runResult").get("runId").asText());
+    assertEquals(Set.of("status", "hasFailingDocs", "connectorResults", "message"), fields);
     assertTrue(json.get("runResult").get("status").asBoolean());
     assertTrue(json.get("runResult").get("hasFailingDocs").asBoolean());
     JsonNode connectorJson = json.get("runResult").get("connectorResults").get(0);
@@ -320,7 +321,9 @@ public class LucilleResourceTest {
     assertEquals(7, connectorJson.get("numSucceeded").asLong());
     assertEquals(2, connectorJson.get("numFailed").asLong());
     assertEquals(1, connectorJson.get("numDropped").asLong());
-    assertTrue(json.get("runResult").get("message").asText().contains("Partial success."));
+    String message = json.get("runResult").get("message").asText();
+    assertTrue(message.startsWith("RUN SUMMARY: Partial success."));
+    assertEquals(runResult.getMessage().strip(), message);
   }
 
   @Test
@@ -355,6 +358,11 @@ public class LucilleResourceTest {
     JsonNode json = Jackson.newObjectMapper().valueToTree(RunDetailsResponse.from(details));
 
     assertTrue(json.get("endTime").isNull());
+  }
+
+  @Test
+  public void testRunResultResponseFromNull() {
+    assertNull(RunResultResponse.from(null));
   }
 
   private static Set<String> fieldNames(JsonNode node) {

@@ -341,7 +341,7 @@ fileHandlers: {
 
 ### Video File Handler
 
-Available via the `lucille-video` plugin (`com.kmwllc:lucille-video`) as `com.kmwllc.lucille.video.VideoFileHandler`. It uses FFmpeg through JavaCV (`javacv-platform`, which bundles the native libraries).
+Available via the `lucille-video` plugin (`com.kmwllc:lucille-video`) as `com.kmwllc.lucille.video.VideoFileHandler`. It uses FFmpeg through JavaCV (`javacv`, with the native libraries coming from `ffmpeg-platform`).
 
 Extracts frames from video files, publishing one Document per sampled frame with the frame encoded as PNG bytes. It has no default extension, so configure it under each video extension with `class` set, and add the plugin jar to the classpath.
 

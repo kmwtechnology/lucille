@@ -1,4 +1,4 @@
-// Tests run-status: mapping a run to Running/Succeeded/Failed and rendering the badge label.
+// Tests run-status: mapping a run to Running/Succeeded/Partial success/Failed and rendering the badge label.
 import { describe, it, expect } from "vitest"
 import { render, screen } from "@testing-library/react"
 import type { Run } from "@/types/api"
@@ -26,13 +26,25 @@ describe("runStatus", () => {
 
   // Done with a result status of true -> Succeeded.
   it("is Succeeded when done with a successful result", () => {
-    const r = run({ done: true, runResult: { status: true, connectorResults: [], message: "ok", runId: "r1" } })
+    const r = run({ done: true, runResult: { status: true, hasFailingDocs: false, connectorResults: [], message: "ok" } })
     expect(runStatus(r)).toEqual({ label: "Succeeded", tone: "success" })
   })
 
   // Done with a result status of false -> Failed.
   it("is Failed when done with a failed result", () => {
-    const r = run({ done: true, runResult: { status: false, connectorResults: [], message: "err", runId: "r1" } })
+    const r = run({ done: true, runResult: { status: false, hasFailingDocs: false, connectorResults: [], message: "err" } })
+    expect(runStatus(r)).toEqual({ label: "Failed", tone: "failure" })
+  })
+
+  // A successful run in which some documents failed is a partial success.
+  it("is Partial success when done with a successful result and failing docs", () => {
+    const r = run({ done: true, runResult: { status: true, hasFailingDocs: true, connectorResults: [], message: "" } })
+    expect(runStatus(r)).toEqual({ label: "Partial success", tone: "warning" })
+  })
+
+  // A failed run stays Failed even if documents also failed.
+  it("is Failed when the run failed and has failing docs", () => {
+    const r = run({ done: true, runResult: { status: false, hasFailingDocs: true, connectorResults: [], message: "" } })
     expect(runStatus(r)).toEqual({ label: "Failed", tone: "failure" })
   })
 
@@ -54,7 +66,13 @@ describe("RunStatusBadge", () => {
 
   // A successful completed run renders the Succeeded badge.
   it("renders Succeeded for a successful completed run", () => {
-    render(<RunStatusBadge run={run({ done: true, runResult: { status: true, connectorResults: [], message: "", runId: "r1" } })} />)
+    render(<RunStatusBadge run={run({ done: true, runResult: { status: true, hasFailingDocs: false, connectorResults: [], message: "" } })} />)
     expect(screen.getByText("Succeeded")).toBeInTheDocument()
+  })
+
+  // A run with failing documents renders the Partial success badge.
+  it("renders Partial success for a run with failing docs", () => {
+    render(<RunStatusBadge run={run({ done: true, runResult: { status: true, hasFailingDocs: true, connectorResults: [], message: "" } })} />)
+    expect(screen.getByText("Partial success")).toBeInTheDocument()
   })
 })

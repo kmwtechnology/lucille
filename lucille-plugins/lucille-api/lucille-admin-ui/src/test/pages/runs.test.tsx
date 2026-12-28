@@ -18,12 +18,12 @@ describe("Runs page", () => {
             endTime: "2023-11-14T22:13:32.345Z",
             runResult: {
               status: true,
+              hasFailingDocs: true,
               connectorResults: [
                 { connectorName: "c1", status: true, numSucceeded: 5, numFailed: 0, numDropped: 1 },
                 { connectorName: "c2", status: true, numSucceeded: 3, numFailed: 2, numDropped: 4 },
               ],
               message: "",
-              runId: "run-1",
             },
             runType: "LOCAL",
             done: true,
@@ -46,7 +46,7 @@ describe("Runs page", () => {
             configId: "cfg-1",
             startTime: "2023-11-14T22:13:20Z",
             endTime: "2023-11-14T22:13:21Z",
-            runResult: { status: false, connectorResults: [], message: "", runId: "run-3" },
+            runResult: { status: false, hasFailingDocs: false, connectorResults: [], message: "" },
             runType: "LOCAL",
             done: true,
           },
