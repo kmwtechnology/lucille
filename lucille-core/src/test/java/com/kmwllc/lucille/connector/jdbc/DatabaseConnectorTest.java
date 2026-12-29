@@ -20,6 +20,7 @@ import java.sql.Timestamp;
 import java.sql.Statement;
 import java.text.SimpleDateFormat;
 import java.util.Arrays;
+import java.util.Properties;
 import java.util.TimeZone;
 import org.junit.AfterClass;
 import org.junit.Before;
@@ -43,8 +44,11 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.times;
@@ -694,6 +698,62 @@ public class DatabaseConnectorTest {
     assertEquals(Arrays.asList(1, 2, 3), mealIds(docs.get(0)));
     assertFalse("animal 2 has no meals in the child query", docs.get(1).hasChildren());
     assertFalse("animal 3 has no meals in the child query", docs.get(2).hasChildren());
+  }
+
+  /** While streaming, MariaDB's getRow() says 0 ("not on a row") even when it is on one. */
+  @Test
+  public void testJoinKeepsEveryChildWhenGetRowIsAlwaysZero() throws Exception {
+    Answer<Integer> mariaDbGetRow = invocation -> 0;
+
+    List<Document> docs = joinAnimalsToMeals(mariaDbGetRow);
+
+    assertEquals(3, docs.size());
+    assertEquals(List.of(1, 2, 3), mealIds(docs.get(0)));
+    assertEquals(List.of(4, 5), mealIds(docs.get(1))); // meal 4 used to be lost
+    assertEquals(List.of(6, 7), mealIds(docs.get(2))); // meal 6 used to be lost
+  }
+
+  /** While streaming, MySQL's getRow() throws. */
+  @Test
+  public void testJoinSucceedsWhenGetRowThrows() throws Exception {
+    Answer<Integer> mySqlGetRow = invocation -> {
+      throw new SQLException("getRow() is not supported when streaming");
+    };
+
+    List<Document> docs = joinAnimalsToMeals(mySqlGetRow);
+
+    assertEquals(3, docs.size());
+    assertEquals(List.of(1, 2, 3), mealIds(docs.get(0)));
+    assertEquals(List.of(4, 5), mealIds(docs.get(1)));
+    assertEquals(List.of(6, 7), mealIds(docs.get(2)));
+  }
+
+  // Runs the join on H2 with getRow() replaced, because H2's own getRow() works and wouldn't show the problem.
+  private List<Document> joinAnimalsToMeals(Answer<Integer> getRow) throws Exception {
+    try (MockedStatic<DriverManager> mockDriverManager = mockStatic(DriverManager.class)) {
+      mockDriverManager.when(() -> DriverManager.getConnection("jdbc:h2:mem:test", "", ""))
+          .thenAnswer(invocation -> connectionWithGetRow(getRow));
+      return runJoin(
+          "select id,name from animal order by id",
+          "select id as meal_id, animal_id, name from meal order by animal_id, id");
+    }
+  }
+
+  // A real H2 connection, except that getRow() on its result sets gives the supplied answer.
+  private static Connection connectionWithGetRow(Answer<Integer> getRow) throws SQLException {
+    Connection h2 = new org.h2.Driver().connect("jdbc:h2:mem:test", new Properties());
+    Connection connection = mock(Connection.class, delegatesTo(h2));
+    doAnswer(createStatement -> {
+      Statement h2Statement = h2.createStatement();
+      Statement statement = mock(Statement.class, delegatesTo(h2Statement));
+      doAnswer(executeQuery -> {
+        ResultSet rs = mock(ResultSet.class, delegatesTo(h2Statement.executeQuery(executeQuery.getArgument(0))));
+        doAnswer(getRow).when(rs).getRow();
+        return rs;
+      }).when(statement).executeQuery(anyString());
+      return statement;
+    }).when(connection).createStatement(anyInt(), anyInt());
+    return connection;
   }
 
   /**

@@ -356,6 +356,13 @@
       <version>${mysql-connector-j.version}</version>
       <scope>test</scope>
     </dependency>
+    <!-- Test-only: DatabaseConnectorJoinIT -->
+    <dependency>
+      <groupId>org.mariadb.jdbc</groupId>
+      <artifactId>mariadb-java-client</artifactId>
+      <version>${mariadb-java-client.version}</version>
+      <scope>test</scope>
+    </dependency>
 
     <dependency>
         <groupId>org.jsoup</groupId>
