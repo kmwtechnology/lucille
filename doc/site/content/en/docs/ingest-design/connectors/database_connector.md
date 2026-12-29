@@ -123,6 +123,8 @@ On PostgreSQL, any positive `fetchSize` streams the main query and each of `othe
 
 Each of these connections stays in a transaction for the whole run. While the pipeline is busy and the connector waits to publish, the sessions sit idle in transaction, so a server with `idle_in_transaction_session_timeout` set (common on managed PostgreSQL) can end them and fail the run partway through. Raise or disable that timeout for the Lucille database user, for example `ALTER ROLE lucille SET idle_in_transaction_session_timeout = 0`. The open transaction also holds back vacuum on the tables being read until the run finishes.
 
+On MariaDB, any positive `fetchSize` streams. A `fetchSize` of `Integer.MIN_VALUE` (-2147483648) requires columns to be read in order, which can fail the run.
+
 On MySQL, set `fetchSize` to `Integer.MIN_VALUE`:
 
 ```hocon

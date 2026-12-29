@@ -22,6 +22,7 @@ import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -94,6 +95,9 @@ public class DatabaseConnector extends AbstractConnector {
   // the join key most recently read from each otherSQL result set during execute(); used to detect child
   // result sets that are not ordered by their join field (which would make the merge drop rows silently)
   private final Map<ResultSet, Object> lastOtherJoinIds = new IdentityHashMap<>();
+  // the otherSQL result sets currently positioned on a row. Tracked here because drivers need not support
+  // ResultSet.getRow() when streaming: MariaDB always returns 0 and MySQL throws.
+  private final Set<ResultSet> otherResultsOnRow = Collections.newSetFromMap(new IdentityHashMap<>());
   // the join key of the previous primary row during execute(), for the same ordering check on the parent side
   private Object lastPrimaryJoinId;
   private final Set<String> ignoreColumns;
@@ -216,6 +220,7 @@ public class DatabaseConnector extends AbstractConnector {
       otherResults = new ArrayList<>();
       List<String[]> otherColumns = new ArrayList<>();
       lastOtherJoinIds.clear();
+      otherResultsOnRow.clear();
       lastPrimaryJoinId = null;
 
       for (String otherSQL : otherSqls) {
@@ -224,6 +229,7 @@ public class DatabaseConnector extends AbstractConnector {
         String[] columns2 = getColumnNames(rs2);
         otherResults.add(rs2);
         otherColumns.add(columns2);
+        advanceOther(rs2);
       }
       log.info("Processing rows...");
       long rowNum = 0;
@@ -340,15 +346,13 @@ public class DatabaseConnector extends AbstractConnector {
    * Attaches to {@code doc} every row of {@code rs2} whose {@code joinField} equals {@code joinId}, as child
    * documents with ids of the form {@code <parentId>_<n>}, numbering from {@code nextChildIndex}. Returns the
    * next unused index so that children from several otherSqls are numbered continuously. Rows whose join key
-   * is SQL NULL match no parent and are skipped. Both result sets are consumed forward only, so the cursor is
-   * left on the first row whose key is greater than {@code joinId} (or past the end) for the next primary row
-   * to continue from.
+   * is SQL NULL match no parent and are skipped. Both result sets are consumed forward only: {@code rs2} starts on
+   * its next unused row, and is left on the first row whose key is greater than {@code joinId} (or past the end) for
+   * the next primary row to continue from.
    */
   private int iterateOtherSQL(ResultSet rs2, String[] columns2, Document doc, Object joinId, int nextChildIndex, String joinField) throws Exception {
-    // getRow() is 0 when there is no current row: before the first row, after the last row, or for an
-    // empty result set (where isBeforeFirst() and isAfterLast() are both false). In all three cases try to
-    // advance; if there is no row to advance to, this parent has no children in this result set.
-    if (rs2.getRow() == 0 && !rs2.next()) {
+    // empty or already used up: this parent has no children in this result set
+    if (!otherResultsOnRow.contains(rs2)) {
       return nextChildIndex;
     }
 
@@ -356,7 +360,7 @@ public class DatabaseConnector extends AbstractConnector {
       Object otherJoinId = rs2.getObject(joinField);
       if (otherJoinId == null) {
         // a NULL join key (e.g. a nullable foreign key) can match no parent: skip the row
-        if (!rs2.next()) {
+        if (!advanceOther(rs2)) {
           return nextChildIndex;
         }
         continue;
@@ -380,7 +384,7 @@ public class DatabaseConnector extends AbstractConnector {
       if (comparison < 0) {
         // this child row belongs to no parent in the primary result set (or to one already passed);
         // advance exactly one row, returning if the result set is exhausted.
-        if (!rs2.next()) {
+        if (!advanceOther(rs2)) {
           return nextChildIndex;
         }
         continue;
@@ -398,10 +402,20 @@ public class DatabaseConnector extends AbstractConnector {
         parseColumn(child, rs2, columns2[i].trim(), i + 1);
       }
       doc.addChild(child);
-      if (!rs2.next()) {
+      if (!advanceOther(rs2)) {
         return nextChildIndex;
       }
     }
+  }
+
+  // Moves an otherSQL result set to its next row, recording whether there was one. Use this instead of next().
+  private boolean advanceOther(ResultSet rs2) throws SQLException {
+    if (rs2.next()) {
+      otherResultsOnRow.add(rs2);
+      return true;
+    }
+    otherResultsOnRow.remove(rs2);
+    return false;
   }
 
   private void parseColumn(Document doc, ResultSet rs, String fieldName, int columnIndex) throws ConnectorException {

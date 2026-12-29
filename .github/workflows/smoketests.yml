@@ -7,8 +7,9 @@ name: Smoke Tests
 #                         reactor-netty / Netty version split reintroducing NoClassDefFoundError: MultiThreadIoEventLoopGroup.
 #   api-docker            The lucille-server Docker image running the API, driven by the API example's compose stack.
 #   distributed-mode      Kafka and Solr in Docker Compose, with Lucille in distributed mode.
-#   state-db              FileConnectorStateManagerDatabaseIT against PostgreSQL and MySQL, and
-#                         DatabaseConnectorPostgresIT against PostgreSQL.
+#   state-db              FileConnectorStateManagerDatabaseIT against PostgreSQL and MySQL,
+#                         DatabaseConnectorPostgresIT against PostgreSQL, and DatabaseConnectorJoinIT against
+#                         PostgreSQL, MySQL and MariaDB.
 #   opensearch            Bulk indexing, delete by id, and delete by query against OpenSearch.
 #   elasticsearch         The same three checks against Elasticsearch.
 #   kafka-multibroker     An external-mode run on a three-broker Kafka cluster, with one broker stopped mid-run.
@@ -128,6 +129,20 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_DATABASE: lucille
+          MARIADB_USER: lucille
+          MARIADB_PASSWORD: lucille
+          MARIADB_ROOT_PASSWORD: root
+        ports:
+          - 3307:3306
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
 
     steps:
       - uses: actions/checkout@v4
@@ -169,6 +184,36 @@ jobs:
           mvn -B -pl lucille-core
           failsafe:integration-test failsafe:verify
           -Dit.test=FileConnectorStateManagerDatabaseIT
+          --file pom.xml
+      - name: Run DatabaseConnector join IT against PostgreSQL
+        env:
+          JOIN_IT_URL: "jdbc:postgresql://localhost:5432/lucille"
+          JOIN_IT_USER: "lucille"
+          JOIN_IT_PASSWORD: "lucille"
+        run: >
+          mvn -B -pl lucille-core
+          failsafe:integration-test failsafe:verify
+          -Dit.test=DatabaseConnectorJoinIT
+          --file pom.xml
+      - name: Run DatabaseConnector join IT against MySQL
+        env:
+          JOIN_IT_URL: "jdbc:mysql://localhost:3306/lucille"
+          JOIN_IT_USER: "lucille"
+          JOIN_IT_PASSWORD: "lucille"
+        run: >
+          mvn -B -pl lucille-core
+          failsafe:integration-test failsafe:verify
+          -Dit.test=DatabaseConnectorJoinIT
+          --file pom.xml
+      - name: Run DatabaseConnector join IT against MariaDB
+        env:
+          JOIN_IT_URL: "jdbc:mariadb://localhost:3307/lucille"
+          JOIN_IT_USER: "lucille"
+          JOIN_IT_PASSWORD: "lucille"
+        run: >
+          mvn -B -pl lucille-core
+          failsafe:integration-test failsafe:verify
+          -Dit.test=DatabaseConnectorJoinIT
           --file pom.xml
 
   opensearch:
