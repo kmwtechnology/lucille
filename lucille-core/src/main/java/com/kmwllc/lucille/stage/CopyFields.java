@@ -60,7 +60,7 @@ public class CopyFields extends Stage {
     this.updateMode = UpdateMode.fromConfig(config);
     this.useNestedPaths = ConfigUtils.getOrDefault(config, "useNestedPaths", false);
     if (useNestedPaths && config.hasPath("updateMode")) {
-      log.info("Cannot set both useNestedPaths and updateMode in Copy Fields at the same time. Ignoring updateMode, fields will be overwritten.");
+      log.warn("Cannot set both useNestedPaths and updateMode in Copy Fields at the same time. Ignoring updateMode, fields will be overwritten.");
     }
   }
 
@@ -113,7 +113,7 @@ public class CopyFields extends Stage {
           // copy, or a later in-place edit to either field would show up in the other
           doc.setNestedJson(fieldPair.getValue(), sourceVal.deepCopy());
         } catch (IllegalArgumentException ex) {
-          log.error("Failed to set field {} on doc {}.\n {}",
+          log.warn("Failed to set field {} on doc {}.\n {}",
               Document.Segment.stringify(fieldPair.getValue()), doc.getId(), ex.getMessage());
         }
       }
