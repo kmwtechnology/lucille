@@ -62,6 +62,15 @@ public interface PublisherMessenger {
   default void flush() throws MessengerException {}
 
   /**
+   * Whether a document sent for processing can be delivered to a Worker more than once, as Kafka does after a rebalance
+   * or a crash. If so, the Publisher can receive more than one CREATE event for the same child, and it ignores one that
+   * arrives while the child is still pending.
+   */
+  default boolean mayRedeliver() {
+    return false;
+  }
+
+  /**
    * Closes any connections opened by this PublisherMessenger.
    *
    * <p> Declares no checked exception: it runs during shutdown, where a caller can only log a failure. An

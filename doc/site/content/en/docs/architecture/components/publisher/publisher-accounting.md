@@ -62,6 +62,19 @@ if (!decrementOrRemove(docIdsIndexedBeforeTracking, docId)) {
 
 If the ID is found in `docIdsIndexedBeforeTracking`, the Publisher knows the child already completed — no need to start tracking it.
 
+## Repeated `CREATE` Events
+
+With Kafka, a parent document can be redelivered: a Worker or WorkerIndexer stops, or a rebalance moves its partition, before the parent's offset is committed. The next Worker processes the parent again and sends a second `CREATE` event for each child. In hybrid mode this is common, because children still waiting in the in-memory queue are discarded when the partition moves. Such a child is announced twice but indexed once, so counting both announcements would leave it pending until `runner.connectorTimeoutMs`.
+
+`PublisherMessenger.mayRedeliver()` tells the Publisher whether this can happen:
+
+- **Kafka (`true`):** a `CREATE` event for a child that is already pending is ignored. If the child has already finished, it is tracked again, and its second terminal event completes it.
+- **Local (`false`):** nothing is redelivered, so a second `CREATE` event means another child with the same ID, such as one from a different parent. Both are counted.
+
+With Kafka, the Publisher can't tell a redelivered child from a different child with the same ID. If two parents create children with the same ID, the run can end before the second one is indexed. That child is not lost: it is still in Kafka or being handled by a Worker or Indexer. The number of children created and the number of successes reported at the end of a run include redelivered documents.
+
+A run can still wait until the timeout if a redelivered parent does not create the same children again, for example because it fails the second time or because a stage gives children random IDs. Child IDs should be [deterministic]({{< relref "docs/architecture/components/document/document-ids" >}}).
+
 ## The `waitForCompletion` Polling Loop
 
 This is the method that blocks the main thread until all work is done:

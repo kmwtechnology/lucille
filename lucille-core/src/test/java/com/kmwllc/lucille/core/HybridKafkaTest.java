@@ -28,9 +28,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.AdminClientConfig;
 import org.apache.kafka.clients.admin.NewTopic;
@@ -625,6 +629,109 @@ public class HybridKafkaTest {
     } finally {
       BlockingIndexer.release.countDown();
       pool.stop();
+    }
+  }
+
+  /**
+   * A batch run completes when a WorkerIndexer is added during it. The first WorkerIndexer gives up its partitions and
+   * discards the children it has announced but not indexed, so they are announced again when their parents are
+   * redelivered, but each is indexed once.
+   */
+  @Test
+  public void testBatchRunCompletesWhenWorkerIndexerIsAdded() throws Exception {
+    Config config = batchRunConfig("batch_run_add_topic");
+    embeddedKafka.addTopics(new NewTopic(config.getString("kafka.sourceTopic"), 2, (short) 1));
+
+    BlockingIndexer.reset();
+    RecordingLinkedBlockingQueue<Document> queue1 = new RecordingLinkedBlockingQueue<>();
+    RecordingLinkedBlockingQueue<Document> queue2 = new RecordingLinkedBlockingQueue<>();
+    WorkerIndexer workerIndexer1 = new WorkerIndexer();
+    WorkerIndexer workerIndexer2 = new WorkerIndexer();
+    try {
+      workerIndexer1.start(config, "pipeline1", queue1, false, null);
+      CompletableFuture<RunResult> run = startBatchRun(config);
+      awaitAllQueuedBehindBlockedIndexer(queue1);
+      int numQueued = queue1.size();
+
+      workerIndexer2.start(config, "pipeline1", queue2, false, null);
+      await("the first WorkerIndexer to discard documents", () -> queue1.size() < numQueued);
+      BlockingIndexer.release.countDown();
+
+      assertBatchRunSucceeds(run, queue1, queue2);
+    } finally {
+      BlockingIndexer.release.countDown();
+      workerIndexer1.stop();
+      workerIndexer2.stop();
+    }
+  }
+
+  /**
+   * As {@link #testBatchRunCompletesWhenWorkerIndexerIsAdded}, but the first WorkerIndexer is stopped and replaced.
+   */
+  @Test
+  public void testBatchRunCompletesWhenWorkerIndexerIsReplaced() throws Exception {
+    Config config = batchRunConfig("batch_run_replace_topic");
+    embeddedKafka.addTopics(new NewTopic(config.getString("kafka.sourceTopic"), 1, (short) 1));
+
+    BlockingIndexer.reset();
+    RecordingLinkedBlockingQueue<Document> queue1 = new RecordingLinkedBlockingQueue<>();
+    RecordingLinkedBlockingQueue<Document> queue2 = new RecordingLinkedBlockingQueue<>();
+    WorkerIndexer workerIndexer1 = new WorkerIndexer();
+    WorkerIndexer workerIndexer2 = new WorkerIndexer();
+    try {
+      workerIndexer1.start(config, "pipeline1", queue1, false, null);
+      CompletableFuture<RunResult> run = startBatchRun(config);
+      awaitAllQueuedBehindBlockedIndexer(queue1);
+
+      workerIndexer1.stop(500);
+      BlockingIndexer.release.countDown();
+      workerIndexer2.start(config, "pipeline1", queue2, false, null);
+
+      assertBatchRunSucceeds(run, queue1, queue2);
+    } finally {
+      BlockingIndexer.release.countDown();
+      workerIndexer1.stop();
+      workerIndexer2.stop();
+    }
+  }
+
+  private static Config batchRunConfig(String topicName) {
+    return loadTestConfig("HybridKafkaTest/batchRunConfig.conf")
+        .withValue("kafka.sourceTopic", ConfigValueFactory.fromAnyRef(topicName));
+  }
+
+  private static CompletableFuture<RunResult> startBatchRun(Config config) {
+    return CompletableFuture.supplyAsync(() -> {
+      try {
+        return Runner.run(config, Runner.RunType.DISTRIBUTED);
+      } catch (Exception e) {
+        throw new CompletionException(e);
+      }
+    });
+  }
+
+  // Waits until the 10 parents and their 20 children have been processed and queued. The indexer has taken a document or
+  // two and is blocked sending the first, so the rest stay in the queue until it is released.
+  private static void awaitAllQueuedBehindBlockedIndexer(RecordingLinkedBlockingQueue<Document> queue) throws Exception {
+    await("all documents to be queued", () -> queue.getHistory().size() == 30);
+    awaitSendsStarted(1);
+  }
+
+  private static void assertBatchRunSucceeds(CompletableFuture<RunResult> run, RecordingLinkedBlockingQueue<Document> queue1,
+      RecordingLinkedBlockingQueue<Document> queue2) throws Exception {
+    RunResult result = run.get(60, TimeUnit.SECONDS);
+    // otherwise nothing was redelivered, and the test did not cover what it is meant to
+    assertTrue(queue1.getHistory().size() + queue2.getHistory().size() > 30);
+    assertTrue(result.toString(), result.getStatus());
+  }
+
+  private static void await(String what, BooleanSupplier condition) throws Exception {
+    long deadline = System.currentTimeMillis() + 15000;
+    while (!condition.getAsBoolean()) {
+      if (System.currentTimeMillis() > deadline) {
+        fail("Timed out waiting for " + what);
+      }
+      Thread.sleep(20);
     }
   }
 

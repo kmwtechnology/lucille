@@ -60,6 +60,71 @@ public class PublisherImplTest {
     assertEquals(1, publisher.numPending());
   }
 
+  // as the Kafka messenger, whose documents can be redelivered
+  private static class RedeliveringMessenger extends TestMessenger {
+    @Override
+    public boolean mayRedeliver() {
+      return true;
+    }
+  }
+
+  private static Event event(String docId, Event.Type type) {
+    return new Event(docId, "run1", "", type);
+  }
+
+  @Test
+  public void testRepeatedCreateIsIgnoredWhenDocsMayBeRedelivered() throws Exception {
+    PublisherImpl publisher = new PublisherImpl(ConfigFactory.empty(), new RedeliveringMessenger(), "run1", "pipeline1");
+
+    publisher.publish(Document.create("parent"));
+    publisher.handleEvent(event("child", Event.Type.CREATE));
+    // the parent is redelivered before the child is indexed, so the child is announced again but indexed once
+    publisher.handleEvent(event("child", Event.Type.CREATE));
+    assertEquals(2, publisher.numPending());
+    publisher.handleEvent(event("child", Event.Type.FINISH));
+    assertEquals(1, publisher.numPending());
+    publisher.handleEvent(event("parent", Event.Type.FINISH));
+    assertFalse(publisher.hasPending());
+  }
+
+  @Test
+  public void testChildRedeliveredAfterItFinishedIsTrackedAgain() throws Exception {
+    PublisherImpl publisher = new PublisherImpl(ConfigFactory.empty(), new RedeliveringMessenger(), "run1", "pipeline1");
+
+    publisher.handleEvent(event("child", Event.Type.CREATE));
+    publisher.handleEvent(event("child", Event.Type.FINISH));
+    assertFalse(publisher.hasPending());
+    publisher.handleEvent(event("child", Event.Type.CREATE));
+    assertTrue(publisher.hasPending());
+    publisher.handleEvent(event("child", Event.Type.FINISH));
+    assertFalse(publisher.hasPending());
+  }
+
+  @Test
+  public void testDocPublishedTwiceIsCountedTwiceWhenDocsMayBeRedelivered() throws Exception {
+    PublisherImpl publisher = new PublisherImpl(ConfigFactory.empty(), new RedeliveringMessenger(), "run1", "pipeline1");
+
+    publisher.publish(Document.create("doc1"));
+    publisher.publish(Document.create("doc1"));
+    publisher.handleEvent(event("doc1", Event.Type.FINISH));
+    assertTrue(publisher.hasPending());
+    publisher.handleEvent(event("doc1", Event.Type.FINISH));
+    assertFalse(publisher.hasPending());
+  }
+
+  @Test
+  public void testChildrenSharingAnIdAreCountedSeparatelyWithoutRedelivery() throws Exception {
+    PublisherImpl publisher = new PublisherImpl(ConfigFactory.empty(), new TestMessenger(), "run1", "pipeline1");
+
+    // two parents each created a child with this ID; the run must wait for both, since ending it stops the local indexer
+    publisher.handleEvent(event("child", Event.Type.CREATE));
+    publisher.handleEvent(event("child", Event.Type.CREATE));
+    publisher.handleEvent(event("child", Event.Type.FINISH));
+    assertTrue(publisher.hasPending());
+    publisher.handleEvent(event("child", Event.Type.FINISH));
+    assertFalse(publisher.hasPending());
+  }
+
   @Test
   public void testCreateAndFinish() throws Exception {
 
