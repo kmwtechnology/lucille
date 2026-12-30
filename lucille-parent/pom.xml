@@ -53,7 +53,7 @@
     <opensearch.version>0.1.0</opensearch.version>
     <opensearch-java.version>3.9.0</opensearch-java.version>
     <httpcore5.version>5.4.3</httpcore5.version>
-    <httpclient5.version>5.6.4</httpclient5.version>
+    <httpclient5.version>5.6.6</httpclient5.version>
     <!-- CVE floor: fixed in 3.8.7 (no patched 3.7.x line) -->
     <reactor-core.version>3.8.7</reactor-core.version>
     <elasticsearch.version>9.0.0</elasticsearch.version>
