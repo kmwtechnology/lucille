@@ -99,6 +99,11 @@ public class KafkaPublisherMessenger implements PublisherMessenger {
     checkException();
   }
 
+  @Override
+  public boolean mayRedeliver() {
+    return true;
+  }
+
   private void checkException() throws MessengerException {
     Exception e = sendException.get();
     if (e != null) {
