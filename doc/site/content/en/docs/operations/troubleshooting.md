@@ -177,6 +177,23 @@ The standalone Indexer (distributed mode) does not poll Kafka while it waits on 
 * Set `kafka.maxPollIntervalMs` to at least three times the slowest bulk request, including retries. See [maxPollIntervalMs]({{< relref "docs/operations/performance-tuning#maxpollintervalms" >}}) for how to estimate it.
 * Or shorten the slowest bulk request: lower `indexer.maxRetries` or `indexer.retryMaxWaitDurationMs`, or the client's `socketTimeoutMs`.
 
+### Run Never Completes After a Worker Is Restarted or Added
+
+**Symptoms:**
+
+* The Runner keeps logging `Connector complete. Waiting on N docs.` and N stops going down, although the Workers and Indexers are idle.
+* A Worker or WorkerIndexer was stopped, restarted or added during the run.
+
+**Cause:**
+
+This is a known limitation. When a parent document is redelivered, the Publisher expects it to produce the same children as before. If it fails the second time, exceeds `worker.maxRetries`, or produces children with different IDs, the children announced the first time may never finish, and the run waits for them until `runner.connectorTimeoutMs` (default: 24 hours). See [Repeated CREATE Events]({{< relref "docs/architecture/components/publisher/publisher-accounting#repeated-create-events" >}}).
+
+**Fix:**
+
+* Stop the run, check the logs for [failed documents](#debugging-failed-documents), and run it again.
+* Set `runner.connectorTimeoutMs` somewhat above your longest normal connector run, so that a stuck run fails sooner.
+* If a custom stage creates children, give them [deterministic IDs]({{< relref "docs/architecture/components/document/document-ids" >}}).
+
 ## Solr / Elasticsearch / OpenSearch Connectivity
 
 ### Cannot Connect to Solr / Elasticsearch / OpenSearch
