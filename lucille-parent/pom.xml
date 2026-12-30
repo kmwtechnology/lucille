@@ -71,7 +71,7 @@
     <dropwizard-core.version>5.0.2</dropwizard-core.version>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <junit4.version>4.13.2</junit4.version>
-    <aws-sdk.version>2.52.1</aws-sdk.version>
+    <aws-sdk.version>2.61.8</aws-sdk.version>
     <hadoop.version>3.5.0</hadoop.version>
     <!-- CVE floor: hadoop-common (via lucille-parquet) pulls kerby 2.0.3; kerby-asn1 is vulnerable
          (GHSA-x6vc-x4v4-hjhr), fixed in 2.1.2. Managed as a family here, not in lucille-parquet: managed
