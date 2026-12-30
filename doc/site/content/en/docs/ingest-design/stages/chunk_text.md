@@ -41,6 +41,7 @@ Documents where `source` is missing, null, or blank are skipped. If `source` is 
 | `preMergeMinChunkLength` | Integer | No | Before merging, consecutive initial chunks are joined until they reach this many characters. A short final remainder is appended to the previous chunk. Ignored if not positive. |
 | `preMergeMaxChunkLength` | Integer | No | Initial chunks longer than this are truncated (and trimmed) before merging. Ignored if not positive. |
 | `cleanChunks` | Boolean | No | Replace each line break, with its surrounding whitespace, by a single space and trim each initial chunk. Default: `false`. |
+| `idLabel` | String | No | Label to include in the child IDs. Needed when a pipeline has more than one `ChunkText` stage; see [Chunking More Than One Field](#chunking-more-than-one-field). Must not be blank. |
 
 ## Chunking Methods
 
@@ -109,7 +110,7 @@ Each final chunk becomes an attached child document with these fields:
 
 | Field | Description |
 |---|---|
-| `id` | `{parent_id}-chunk-{chunk_number}` (e.g., `doc-42-chunk-1`). |
+| `id` | `{parent_id}-chunk-{chunk_number}` (e.g., `doc-42-chunk-1`), or `{parent_id}-chunk-{idLabel}-{chunk_number}` if `idLabel` is set (e.g., `doc-42-chunk-title-1`). |
 | `parent_id` | ID of the parent document. |
 | `chunk_number` | One-based index of this chunk. |
 | `total_chunks` | Total number of chunks from this parent. |
@@ -118,6 +119,21 @@ Each final chunk becomes an attached child document with these fields:
 | `{dest}` | The chunk text (default field name: `text`). |
 
 All other fields from the parent document are **not** copied to child documents. `EmitNestedChildren` can copy parent fields with its `fieldMapping` option.
+
+## Chunking More Than One Field
+
+Every `ChunkText` stage numbers its chunks from 1, so two of them give the same IDs to the chunks of one Document. Set a different `idLabel` on each stage to keep the IDs apart. One of the stages can go without a label.
+
+```hocon
+{ class: "ChunkText", source: "title", idLabel: "title" }   # doc-42-chunk-title-1, ...
+{ class: "ChunkText", source: "body" }                      # doc-42-chunk-1, ...
+```
+
+If a chunk's ID is already used by an attached child with different contents, the Document fails, because one would overwrite the other when indexed. If the contents are the same, the existing child is kept, so a Document that failed in a later stage can be replayed with its chunks attached.
+
+This check only sees children that are still attached. If `EmitNestedChildren` runs between two `ChunkText` stages, the first stage's chunks have already left the Document and a collision is **not** detected, so set `idLabel` in that case too.
+
+Adding or changing `idLabel` changes the chunk IDs. Chunks indexed under the old IDs are not replaced and need to be deleted.
 
 ## Typical RAG Pipeline
 

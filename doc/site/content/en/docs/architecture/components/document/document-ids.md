@@ -160,12 +160,12 @@ The DatabaseConnector reads the ID from a column specified in config (`idField`)
 **ChunkText: Parent ID + chunk number.**
 
 ```java
-String id = parentId + "-" + (i + 1);
+String id = parentId + "-chunk-" + (i + 1);
 Document childDoc = Document.create(id);
 ```
 
 Child documents derive their IDs from the parent ID plus a positional suffix. This ensures:
-- Children have unique IDs (parent ID is unique, suffix is unique within the parent)
+- Children have unique IDs (parent ID is unique, suffix is unique within the parent). A pipeline with more than one `ChunkText` stage needs [`idLabel`]({{< relref "docs/ingest-design/stages/chunk_text#chunking-more-than-one-field" >}}) for this to hold
 - The relationship to the parent is visible in the ID itself
 - Re-chunking the same parent produces the same child IDs (deterministic)
 

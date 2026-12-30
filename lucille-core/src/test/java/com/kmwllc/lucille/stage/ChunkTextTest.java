@@ -11,6 +11,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
 public class ChunkTextTest {
 
@@ -504,5 +505,85 @@ public class ChunkTextTest {
     doc2.setField("text", "One. Two.");
     factory.get(config).processDocument(doc2);
     assertEquals(List.of("One. Two."), doc2.getChildren().stream().map(c -> c.getString("text")).toList());
+  }
+
+  private static Document titleAndBodyDoc() {
+    Document doc = Document.create("doc1");
+    doc.setField("title", "title one\n\ntitle two");
+    doc.setField("body", "body one\n\nbody two\n\nbody three");
+    return doc;
+  }
+
+  private static List<String> childIds(Document doc) {
+    return doc.getChildren().stream().map(Document::getId).toList();
+  }
+
+  @Test
+  public void testIdLabelKeepsChunksOfTwoStagesApart() throws StageException {
+    Stage title = factory.get(Map.of("source", "title", "chunkingMethod", "paragraph", "idLabel", "title"));
+    Stage body = factory.get(Map.of("source", "body", "chunkingMethod", "paragraph"));
+
+    Document doc = titleAndBodyDoc();
+    title.processDocument(doc);
+    body.processDocument(doc);
+
+    assertEquals(List.of("doc1-chunk-title-1", "doc1-chunk-title-2", "doc1-chunk-1", "doc1-chunk-2", "doc1-chunk-3"),
+        childIds(doc));
+    assertEquals(List.of("title one", "title two", "body one", "body two", "body three"),
+        doc.getChildren().stream().map(c -> c.getString("text")).toList());
+  }
+
+  @Test
+  public void testCollidingChunkIdsFailTheDocument() throws StageException {
+    Stage title = factory.get(Map.of("source", "title", "chunkingMethod", "paragraph"));
+    Stage body = factory.get(Map.of("source", "body", "chunkingMethod", "paragraph"));
+
+    Document doc = titleAndBodyDoc();
+    title.processDocument(doc);
+    StageException e = assertThrows(StageException.class, () -> body.processDocument(doc));
+
+    assertTrue(e.getMessage(), e.getMessage().contains("doc1-chunk-1"));
+    assertTrue(e.getMessage(), e.getMessage().contains("idLabel"));
+    assertEquals(List.of("doc1-chunk-1", "doc1-chunk-2"), childIds(doc));
+  }
+
+  @Test
+  public void testCollidingChunkIdsFailWhenDestDiffers() throws StageException {
+    Stage title = factory.get(Map.of("source", "title", "chunkingMethod", "paragraph", "dest", "title_chunk"));
+    Stage body = factory.get(Map.of("source", "body", "chunkingMethod", "paragraph", "dest", "body_chunk"));
+
+    Document doc = titleAndBodyDoc();
+    title.processDocument(doc);
+    assertThrows(StageException.class, () -> body.processDocument(doc));
+  }
+
+  // a document that fails after it was chunked is saved with its chunks attached, and may be replayed through the pipeline
+  @Test
+  public void testRechunkingAReplayedDocumentKeepsItsChunks() throws Exception {
+    Stage body = factory.get(Map.of("source", "body", "chunkingMethod", "paragraph"));
+
+    Document doc = titleAndBodyDoc();
+    body.processDocument(doc);
+    Document replayed = Document.createFromJson(doc.toString());
+    body.processDocument(replayed);
+
+    assertEquals(doc.getChildren(), replayed.getChildren());
+    assertEquals(3, replayed.getChildren().size());
+  }
+
+  @Test
+  public void testUnrelatedChildrenDoNotCollide() throws StageException {
+    Stage body = factory.get(Map.of("source", "body", "chunkingMethod", "paragraph"));
+
+    Document doc = titleAndBodyDoc();
+    doc.addChild(Document.create("doc1_0"));
+    body.processDocument(doc);
+
+    assertEquals(List.of("doc1_0", "doc1-chunk-1", "doc1-chunk-2", "doc1-chunk-3"), childIds(doc));
+  }
+
+  @Test
+  public void testBlankIdLabelIsRejected() {
+    assertThrows(StageException.class, () -> factory.get(Map.of("source", "body", "idLabel", " ")));
   }
 }
