@@ -183,10 +183,11 @@ The standalone Indexer (distributed mode) does not poll Kafka while it waits on 
 
 * The Runner keeps logging `Connector complete. Waiting on N docs.` and N stops going down, although the Workers and Indexers are idle.
 * A Worker or WorkerIndexer was stopped, restarted or added during the run.
+* The pipeline creates child documents, for example with `EmitNestedChildren` or `ApplyFileHandlers`.
 
-**Cause:**
+**Possible Cause:**
 
-This is a known limitation. When a parent document is redelivered, the Publisher expects it to produce the same children as before. If it fails the second time, exceeds `worker.maxRetries`, or produces children with different IDs, the children announced the first time may never finish, and the run waits for them until `runner.connectorTimeoutMs` (default: 24 hours). See [Repeated CREATE Events]({{< relref "docs/architecture/components/publisher/publisher-accounting#repeated-create-events" >}}).
+If all of these apply, the run may have hit a known limitation. When a parent document is redelivered, the Publisher expects it to produce the same children as before. If it fails the second time, exceeds `worker.maxRetries`, or produces children with different IDs, the children announced the first time may never finish, and the run would then wait for them until `runner.connectorTimeoutMs` (default: 24 hours). See [Repeated CREATE Events]({{< relref "docs/architecture/components/publisher/publisher-accounting#repeated-create-events" >}}).
 
 **Fix:**
 
