@@ -243,7 +243,7 @@ If two different records get the same ID, the one indexed last replaces the othe
 | `DatabaseConnector` | A SQL join returns several rows with the same `idField` value | Select a unique column, or use `otherSqls` to attach the joined rows as children |
 | `ParquetConnector` | The `idField` values repeat within a file or across files | Use a column that is unique across all files |
 | Several connectors feeding one index | Each source has its own record `1` | Set a different `docIdPrefix` on each. The RSS and Parquet connectors don't apply it, and a File Handler uses its own `docIdPrefix`, not the connector's |
-| Several `ChunkText` stages on one document | Each numbers its chunks from 1, so both produce `{parent_id}-chunk-1`, `{parent_id}-chunk-2`, ... | Use one `ChunkText` stage per document, for example by combining the fields first with `Concatenate` |
+| Several `ChunkText` stages on one document | Each numbers its chunks from 1, so both produce `{parent_id}-chunk-1`, `{parent_id}-chunk-2`, ... | Set a different [`idLabel`]({{< relref "docs/ingest-design/stages/chunk_text#chunking-more-than-one-field" >}}) on each. Without it, a collision between attached chunks fails the document |
 | `indexer.idOverrideField` | Two documents have the same override value | Use a field that is unique across the index |
 
 A stage that creates children should include the parent's ID in each child's ID, as `ChunkText` does, so that children of different parents can't collide.
