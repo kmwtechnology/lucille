@@ -12,8 +12,10 @@ import com.typesafe.config.Config;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 import opennlp.tools.sentdetect.SentenceDetector;
@@ -58,15 +60,23 @@ import org.slf4j.LoggerFactory;
  *   { chunk1/chunk2/chunk3, chunk2/chunk3/chunk4, chunk3/chunk4/chunk5}</li>
  *   <li>characterLimit (Integer, optional) : hard limit number of characters in the final chunk. Truncate rest. Performed after
  *   merging and overlapping if they are set.</li>
+ *   <li>idLabel (String, optional) : a label to include in the child ids, so that a pipeline can use more than one ChunkText stage
+ *   on the same document. Each of those stages needs a different label; one of them may have none. Not set by default.</li>
  * </ul>
  * <p>  - child document fields:
- * <p>       - "id" : the child id, in the format of "parent_id-chunk-chunk_number", e.g. "doc1-chunk-1"
+ * <p>       - "id" : the child id, in the format of "parent_id-chunk-chunk_number", e.g. "doc1-chunk-1", or
+ *              "parent_id-chunk-idLabel-chunk_number" if idLabel is set, e.g. "doc1-chunk-title-1"
  * <p>       - "parent_id" : id of parent Document
  * <p>       - "offset" : number of character offset from start of document
  * <p>       - "length" : number of characters in this chunk
  * <p>       - "chunk_number" : chunk number
  * <p>       - "total_chunks" : total chunk number produced from parent document
  * <p>       - "text" : the chunk contents. field name can be changed with config option "dest"
+ * <p>
+ * If the document already has an attached child with the id of one of the new chunks, but different contents, the document fails,
+ * since one would overwrite the other when they are indexed. If the contents are the same, as when a document that was chunked
+ * before is replayed, the existing child is kept. Children that were already emitted by EmitNestedChildren are no longer attached,
+ * so they are not checked.
  *
  *  e.g. of paragraph chunking configuration, with a minimum size of 50 characters per chunk, followed by emitting the children
  *       documents
@@ -98,7 +108,7 @@ public class ChunkText extends Stage {
 
   public static final Spec SPEC = SpecBuilder.stage()
       .requiredString("source")
-      .optionalString("dest", "chunkingMethod", "regex")
+      .optionalString("dest", "chunkingMethod", "regex", "idLabel")
       .optionalNumber("chunksToMerge", "characterLimit", "percentOverlap", "lengthToSplit",
           "preMergeMinChunkLength", "preMergeMaxChunkLength", "chunksToOverlap")
       .optionalBoolean("cleanChunks").build();
@@ -115,6 +125,7 @@ public class ChunkText extends Stage {
   private final Integer chunksToOverlap;
   private final Integer overlapPercentage;
   private final Integer characterLimit;
+  private final String idLabel;
   private SentenceDetector sentenceDetector;
   private static final Logger log = LoggerFactory.getLogger(ChunkText.class);
 
@@ -142,6 +153,10 @@ public class ChunkText extends Stage {
     this.chunksToOverlap = ConfigUtils.getIntOrDefault(config, "chunksToOverlap", null);
     this.overlapPercentage = ConfigUtils.getIntOrDefault(config, "percentOverlap", 0);
     this.characterLimit = ConfigUtils.getIntOrDefault(config, "characterLimit", -1);
+    this.idLabel = ConfigUtils.getStringOrDefault(config, "idLabel", null);
+    if (idLabel != null && idLabel.isBlank()) {
+      throw new StageException("idLabel must not be blank if set.");
+    }
     if (chunksToMerge < 1) {
       throw new StageException("Chunks to merge configuration must be greater than 1 if merging chunks is desired or equal to 1 if undesired.");
     }
@@ -410,7 +425,7 @@ public class ChunkText extends Stage {
     return result;
   }
 
-  private void createChildrenDocsWithChunks(Document doc, String[] chunks) {
+  private void createChildrenDocsWithChunks(Document doc, String[] chunks) throws StageException {
     if (chunks.length == 0) {
       return;
     }
@@ -418,11 +433,29 @@ public class ChunkText extends Stage {
     String parentId = doc.getString(Document.ID_FIELD);
     int totalChunks = chunks.length;
     int offset = 0;
+    // "-chunk-" rather than "-" so that chunk ids don't collide with ordinary hyphenated parent ids, and so a prefix of
+    // "{parentId}-chunk-" matches only this parent's chunks (unless parent ids themselves contain "-chunk-")
+    String idPrefix = parentId + "-chunk-" + (idLabel == null ? "" : idLabel + "-");
+
+    Map<String, Document> attachedChildren = new HashMap<>();
+    for (Document child : doc.getChildren()) {
+      attachedChildren.put(child.getId(), child);
+    }
 
     for (int i = 0; i < totalChunks; i++) {
-      // "-chunk-" rather than "-" so that chunk ids don't collide with ordinary hyphenated parent ids, and so a prefix of
-      // "{parentId}-chunk-" matches only this parent's chunks (unless parent ids themselves contain "-chunk-")
-      String id = parentId + "-chunk-" + (i + 1);
+      String id = idPrefix + (i + 1);
+      Document attached = attachedChildren.get(id);
+      if (attached != null) {
+        if (!isSameChunk(attached, chunks[i], totalChunks)) {
+          throw new StageException("Document " + parentId + " already has a child with id " + id + " and different contents, "
+              + "so one would overwrite the other when indexed. If the pipeline has more than one ChunkText stage, set a "
+              + "different idLabel on each.");
+        }
+        // the document was chunked before, such as one replayed after it failed in a later stage
+        offset += chunks[i].length();
+        continue;
+      }
+
       Document childDoc = Document.create(id);
 
       childDoc.setField("parent_id", parentId);
@@ -439,5 +472,9 @@ public class ChunkText extends Stage {
 
       doc.addChild(childDoc);
     }
+  }
+
+  private boolean isSameChunk(Document child, String chunk, int totalChunks) {
+    return chunk.equals(child.getString(dest)) && Integer.valueOf(totalChunks).equals(child.getInt("total_chunks"));
   }
 }
