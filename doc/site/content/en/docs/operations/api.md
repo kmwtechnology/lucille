@@ -104,6 +104,8 @@ For setting the admin password, signing in, and running with Docker, see [UI]({{
 
 ## Authentication
 
+The API is intended to be deployed only in a trusted internal network, so don't expose it to the public internet. It does not limit failed sign-in attempts, so anyone who can reach it can keep guessing the password.
+
 The shipped `conf/api.yml` enables authentication and reads the password from the `LUCILLE_API_PASSWORD` environment variable:
 
 ```yaml
@@ -240,6 +242,7 @@ Every error response is JSON in one shape, the same one Dropwizard uses for unkn
 | `GET /v1/run/{runId}` | 404 | No run has that ID. |
 | `POST /v1/login` | 401 | Wrong password. |
 | any authenticated endpoint | 401 | Missing or invalid credentials. |
+| any endpoint | 413 | The request body is larger than `maxRequestBodySize` (1 MiB by default). |
 
 ---
 
@@ -293,3 +296,15 @@ preventConcurrentRuns: true
 
 Concurrent runs of the same Config are allowed by default. When this option is enabled, each configId may only be used for one run at a time.
 In other words, requests that would create concurrent runs with the same configId will fail.
+
+---
+
+### Request Size Limit
+
+Request bodies over 1 MiB are rejected. To change the limit, set `maxRequestBodySize` at the top level of the API's YAML file:
+
+```yaml
+maxRequestBodySize: 5MiB
+```
+
+A larger request gets a 413 with the message `Request body is too large.`, whether or not it declares its size in `Content-Length`.

@@ -105,7 +105,7 @@ public class LucilleResource {
    * Creates a new Lucille config, which can be used later by its referenced UUID.
    * @param configBody the config as a string
    * @return HTTP 200 with config ID; 400 if the config cannot be parsed or is invalid; 409 if the config store is full or
-   *     the key already exists; 500 for an unexpected failure. Errors are {@code {"code", "message"}}.
+   *     the key already exists; 413 if the body is too large; 500 for an unexpected failure. Errors are {@code {"code", "message"}}.
    */
   @POST
   @Tag(name = "Config")
@@ -117,6 +117,7 @@ public class LucilleResource {
           @ApiResponse(responseCode = "200", description = "Config created; returns its ID."),
           @ApiResponse(responseCode = "400", description = "The config could not be parsed or failed validation."),
           @ApiResponse(responseCode = "409", description = "The config store is at capacity."),
+          @ApiResponse(responseCode = "413", description = "The request body is larger than maxRequestBodySize."),
           @ApiResponse(responseCode = "500", description = "Unexpected failure.")})
   public Response createConfig(@RequestBody(description = "Run configuration as a HOCON string", required = true,
           content = @Content(mediaType = "application/hocon", schema = @Schema(

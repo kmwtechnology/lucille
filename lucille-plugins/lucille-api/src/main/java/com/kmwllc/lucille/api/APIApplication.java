@@ -202,6 +202,9 @@ public class APIApplication extends Application<LucilleAPIConfiguration> {
     env.jersey().register(new LoginResource(jwtService, config.getAuthConfig().getPassword()));
     env.jersey().register(new AuthInfoResource(authEnabled));
 
+    // reject oversized request bodies, so a few large posts cannot exhaust the heap
+    env.jersey().register(new RequestSizeLimitFilter(config.getMaxRequestBodySize().toBytes()));
+
     registerAdminUi(env);
     restrictAdminConnectors(config);
   }
