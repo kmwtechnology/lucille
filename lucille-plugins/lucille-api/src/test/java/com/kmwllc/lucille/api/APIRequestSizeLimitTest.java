@@ -1,6 +1,7 @@
 package com.kmwllc.lucille.api;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 import com.kmwllc.lucille.api.config.LucilleAPIConfiguration;
 import io.dropwizard.testing.ConfigOverride;
@@ -12,6 +13,11 @@ import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import java.io.ByteArrayInputStream;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Base64;
 import org.glassfish.jersey.client.ClientProperties;
@@ -84,5 +90,23 @@ public class APIRequestSizeLimitTest {
     assertTooLarge(post("/v1/config", MediaType.APPLICATION_JSON, body(LIMIT + 1), true));
     assertTooLarge(post("/v1/login", MediaType.APPLICATION_JSON, body(LIMIT + 1), true));
     assertTooLarge(post("/v1/run", MediaType.APPLICATION_JSON, body(LIMIT + 1), true));
+  }
+
+  @Test
+  public void testContentLengthTooBigForAnIntIsRejected() throws IOException {
+    try (Socket socket = new Socket("localhost", RULE.getLocalPort())) {
+      socket.setSoTimeout(30_000);
+      String headers = "POST /v1/config HTTP/1.1\r\n"
+          + "Host: localhost\r\n"
+          + "Authorization: " + BASIC + "\r\n"
+          + "Content-Type: application/hocon\r\n"
+          + "Content-Length: 3000000000\r\n"
+          + "Connection: close\r\n\r\n";
+      socket.getOutputStream().write(headers.getBytes(StandardCharsets.US_ASCII));
+      socket.getOutputStream().flush();
+      var reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
+      String status = reader.readLine();
+      assertTrue(status, status.startsWith("HTTP/1.1 413"));
+    }
   }
 }

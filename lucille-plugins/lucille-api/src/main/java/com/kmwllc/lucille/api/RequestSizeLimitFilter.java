@@ -8,6 +8,7 @@ import jakarta.ws.rs.core.Response;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import org.glassfish.jersey.server.ContainerRequest;
 
 /**
  * Rejects request bodies over a size limit with a 413, so a few large posts cannot exhaust the heap.
@@ -29,7 +30,8 @@ public class RequestSizeLimitFilter implements ContainerRequestFilter {
 
   @Override
   public void filter(ContainerRequestContext request) {
-    if (request.getLength() > maxBytes) {
+    // ContainerRequestContext.getLength() returns an int, and throws (a 500) for lengths of 2 GiB or more
+    if (((ContainerRequest) request).getLengthLong() > maxBytes) {
       throw tooLarge();
     }
     request.setEntityStream(new LimitedInputStream(request.getEntityStream()));
