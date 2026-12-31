@@ -104,4 +104,18 @@ describe("Runs page", () => {
     const cells = within(row).getAllByRole("cell")
     expect(cells.slice(4).map((c) => c.textContent)).toEqual(["—", "—", "—", "In progress"])
   })
+  // The run ID and config ID are links to the run summary and the config page.
+  it("links each row's run and config to their pages", async () => {
+    mockFetch({
+      "/v1/run": {
+        json: [
+          { runId: "run 1", configId: "cfg/1", startTime: "2023-11-14T22:13:20Z", runType: "LOCAL", done: false },
+        ],
+      },
+    })
+    renderWithRouter(<Runs />)
+    const runLink = await screen.findByRole("link", { name: "run 1" })
+    expect(runLink).toHaveAttribute("href", "/runs/run%201")
+    expect(screen.getByRole("link", { name: "cfg/1" })).toHaveAttribute("href", "/configs/cfg%2F1")
+  })
 })
