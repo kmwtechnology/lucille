@@ -77,11 +77,11 @@
          (GHSA-x6vc-x4v4-hjhr), fixed in 2.1.2. Managed as a family here, not in lucille-parquet: managed
          versions don't carry over through a dependency. -->
     <kerby.version>2.1.2</kerby.version>
-    <!-- Must match the version Tika's PDF parser was built against (tika 3.3.1 -> pdfbox 3.0.7). -->
-    <pdfbox.version>3.0.7</pdfbox.version>
+    <!-- Must match the version Tika's PDF parser was built against (tika 3.3.3 -> pdfbox 3.0.8). -->
+    <pdfbox.version>3.0.8</pdfbox.version>
     <!-- Tika 3.x uses the jakarta JAXB stack. Hadoop (via lucille-parquet) otherwise drags in the javax 2.3.x runtime,
          which mismatches jakarta.xml.bind-api 4.x on the lucille-all classpath. -->
-    <jaxb.version>4.0.8</jaxb.version>
+    <jaxb.version>4.0.10</jaxb.version>
     <!-- Tika's crypto module needs the newer line; Hadoop pulls an older one. Also a CVE floor: both pull
     vulnerable 1.84 (GHSA-9pwp-9qqc-pr26, GHSA-qp49-qgx5-5m26), fixed in 1.85. -->
     <bouncycastle.version>1.87</bouncycastle.version>
