@@ -48,11 +48,12 @@
     <!-- todo if updated to version 9 will need to add solr-solrj-zookeeper dependency -->
     <lucene.version>10.3.2</lucene.version>
     <solr.version>10.0.0</solr.version>
+    <zookeeper.version>3.9.7</zookeeper.version>
     <opensearch-rest-client.version>1.2.0</opensearch-rest-client.version>
     <opensearch.version>0.1.0</opensearch.version>
     <opensearch-java.version>3.9.0</opensearch-java.version>
     <httpcore5.version>5.4.3</httpcore5.version>
-    <httpclient5.version>5.6.4</httpclient5.version>
+    <httpclient5.version>5.6.6</httpclient5.version>
     <!-- CVE floor: fixed in 3.8.7 (no patched 3.7.x line) -->
     <reactor-core.version>3.8.7</reactor-core.version>
     <elasticsearch.version>9.0.0</elasticsearch.version>
@@ -70,17 +71,17 @@
     <dropwizard-core.version>5.0.2</dropwizard-core.version>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <junit4.version>4.13.2</junit4.version>
-    <aws-sdk.version>2.52.1</aws-sdk.version>
+    <aws-sdk.version>2.61.8</aws-sdk.version>
     <hadoop.version>3.5.0</hadoop.version>
     <!-- CVE floor: hadoop-common (via lucille-parquet) pulls kerby 2.0.3; kerby-asn1 is vulnerable
          (GHSA-x6vc-x4v4-hjhr), fixed in 2.1.2. Managed as a family here, not in lucille-parquet: managed
          versions don't carry over through a dependency. -->
     <kerby.version>2.1.2</kerby.version>
-    <!-- Must match the version Tika's PDF parser was built against (tika 3.3.1 -> pdfbox 3.0.7). -->
-    <pdfbox.version>3.0.7</pdfbox.version>
+    <!-- Must match the version Tika's PDF parser was built against (tika 3.3.3 -> pdfbox 3.0.8). -->
+    <pdfbox.version>3.0.8</pdfbox.version>
     <!-- Tika 3.x uses the jakarta JAXB stack. Hadoop (via lucille-parquet) otherwise drags in the javax 2.3.x runtime,
          which mismatches jakarta.xml.bind-api 4.x on the lucille-all classpath. -->
-    <jaxb.version>4.0.8</jaxb.version>
+    <jaxb.version>4.0.10</jaxb.version>
     <!-- Tika's crypto module needs the newer line; Hadoop pulls an older one. Also a CVE floor: both pull
     vulnerable 1.84 (GHSA-9pwp-9qqc-pr26, GHSA-qp49-qgx5-5m26), fixed in 1.85. -->
     <bouncycastle.version>1.87</bouncycastle.version>
